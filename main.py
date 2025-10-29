@@ -17,7 +17,8 @@ def main():
             pair_info = fetch_all_prices()
             for pair, details in pair_info.items():
                 res = check_trading_possibility(pair, details)
-                trade(pair, details)
+                if res:
+                    pass#trade(pair, details)
 
         except requests.HTTPError as e:
             print(f"HTTP error: {e} (will retry in {interval}s)")

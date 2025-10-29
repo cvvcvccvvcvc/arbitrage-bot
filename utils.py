@@ -20,8 +20,6 @@ def fetch_price_binance(symbol, api_key, timeout):
     data = resp.json()
     return float(data["price"])
 
-
-
 def fetch_price_graph(pool_id, graphql_url, timeout):
     global GRAPHQL_KEY
     pool_id = pool_id.lower()
@@ -37,7 +35,7 @@ def fetch_price_graph(pool_id, graphql_url, timeout):
       }}
     }}
     """
-    resp = requests.post(graphql_url, json={"query": query}, headers={'Accept': 'application/json','Authorization': 'Bearer {GRAPHQL_KEY}',},  timeout=timeout)
+    resp = requests.post(graphql_url, json={"query": query}, headers={'Accept': 'application/json','Authorization': f'Bearer {GRAPHQL_KEY}',},  timeout=timeout)
     resp.raise_for_status()
     data = resp.json()
     pool = data.get("data", {}).get("pool")
