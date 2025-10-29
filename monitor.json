@@ -1,0 +1,9 @@
+{
+    "THE-USDT":{
+        "symbol": "THEUSDT",
+        "pool_id": "0x98A0004b8E9fE161369528A2e07De56c15A27D76",
+        "graphql_url": "https://gateway.thegraph.com/api/subgraphs/id/Hnjf3ipVMCkQze3jmHp8tpSMgPmtPnXBR38iM4ix1cLt",
+        "binance_fee": 0.001,
+        "allowed_deposit": "USDT"
+    }
+}
