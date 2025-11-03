@@ -183,7 +183,7 @@ def trade(amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
   price = 1 / (sqrt_price/2**96)**2
   returned_value_in_pct = (the_r/10**18 * price + usdt_r/10**18) / (dep_token_amnt/10**18)
   logger.info(f'realized_price {realized_price} (true:{price})  deped {usdt_d} returned {returned_value_in_pct}')
-  return the_r, (usdt_r, the_r, realized_price)
+  return (usdt_r, the_r, realized_price, price)
 
 
 from decimal import Decimal, ROUND_DOWN
@@ -321,6 +321,7 @@ def rebalance_futures(the_r_mistake):
     return None
 
 def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrepancy_pct):
+    safe_mode = False
     # get from order get_usdt_binance sell_the_binance
     sell_the_binance = float(sell_order['origQty'])
     get_usdt_binance = float(sell_order['cummulativeQuoteQty'])
@@ -354,14 +355,35 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
             realized_discrepancy_pct, USDT_left, THE_left, VALUE_left, gas_fees, PnL_with_gas, PnL_with_gas_pct
         ])
         if realized_discrepancy_pct < 0:
-            logger.info("⚠️ Сделка с убытком! ⚠️")
+            safe_mode = True
+            logger.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
             if realized_sell_price < realized_buy_price:
-                logger.info(f'Потому что купили за {realized_buy_price:.2f} < {realized_sell_price:.2f} ')
-            return True # safe_mode
-    return False # safe_mode
+                logger.info(f'Потому что купили за {realized_buy_price:.5f} < {realized_sell_price:.5f} ')
+            return safe_mode 
+    return safe_mode 
 
-def test_trade():
-    return True
+def test_trade(test_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
+    logger.info("safe_mode. Тестовая сделка для проверки цены...")
+    safe_mode = False
+    delay = 360
+    trade_info = trade(test_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+    realized_buy_price = trade_info[2]
+    real_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
+    realized_discrepancy_pct = (realized_buy_price - real_price) / real_price * 100
+    
+    if realized_discrepancy_pct > 0:
+        if realized_discrepancy_pct > 0.002 * 100:
+            safe_mode = True
+            logger.warning(f"🚨 Реализованная цена выше реальной на {realized_discrepancy_pct:.3f}%! Остаемся в safe_mode. Следующий тестовый депозит через {delay} сек")
+            time.sleep(delay)
+            return safe_mode
+        else:
+            safe_mode = True
+            logger.warning(f"Реализованная цена ниже реальной, но не значительно: {realized_discrepancy_pct:.3f}%. Задержимся в safe_mode. Следующий тестовый депозит через {delay} сек")
+            time.sleep(delay)
+            return safe_mode
+    else:
+        return safe_mode
 
 
 # print("Reading vault token0/token1...")

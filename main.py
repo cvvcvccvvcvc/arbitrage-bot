@@ -75,17 +75,18 @@ if __name__ == "__main__":
                 pair_info = fetch_all_prices(monitor, client)
                 pair = 'THE-USDT'
                 details = pair_info[pair]
-                
+
+                logger.info(f"Проверка возможности арбитража для {pair}. safe_mode={safe_mode}")
                 res = check_trading_possibility(pair, details)
                 if res['THE-USDT'] > 0.4:
                     if safe_mode:
-                        safe_mode = test_trade()
+                        safe_mode = test_trade(1, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                     else:
                         logger.info(f"discrepancy = {res['THE-USDT']}. TRADE!")
-                        the_r, trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
-                        if the_r:
-                            qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(the_r/10**18, 4), price=None)
-                        the_r_mistake += the_r/10**18 - float(qty_str)
+                        trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+                        if trade_info[1]:
+                            qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
+                        the_r_mistake += trade_info[1]/10**18 - float(qty_str)
                         counter += 1
                         balance_state = 'changed'
                         safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, res['THE-USDT'])
