@@ -5,20 +5,18 @@ import datetime
 import json
 import requests
 from dotenv import load_dotenv
+from web3 import Web3
+import logging
+import csv
 
+logger = logging.getLogger("arb")
 load_dotenv()
 GRAPHQL_KEY = os.getenv("GRAPHQL_KEY")
 
-def fetch_price_binance(symbol, api_key, timeout):
-    url = "https://api.binance.com/api/v3/ticker/price"
-    params = {"symbol": symbol}
-    headers = {}
-    if api_key:
-        headers["X-MBX-APIKEY"] = api_key
-    resp = requests.get(url, params=params, headers=headers, timeout=timeout)
-    resp.raise_for_status()
-    data = resp.json()
-    return float(data["price"])
+def fetch_price_binance(client, symbol):
+    """Возвращает текущую цену токена на Binance (spot)."""
+    ticker = client.get_symbol_ticker(symbol=symbol)
+    return float(ticker["price"])
 
 def fetch_price_graph(pool_id, graphql_url, timeout):
     global GRAPHQL_KEY
@@ -47,20 +45,14 @@ def fetch_price_graph(pool_id, graphql_url, timeout):
     t1p = pool.get("token1Price")
     return float(t0p)
 
-
-
-def fetch_all_prices():
-    monitor_file_path = "monitor.json"
-    with open(monitor_file_path, "r") as f:
-        monitor = json.load(f)
-
+def fetch_all_prices(monitor, client):
     pair_info = {}
     for pair, details in monitor.items():
         pair_info[pair] = {}
         symbol = details['symbol']
         pool_id = details['pool_id']
         graphql_url = details['graphql_url']
-        price_bin = fetch_price_binance(symbol, api_key=None, timeout=5)
+        price_bin = fetch_price_binance(client, symbol)
         price_pool = fetch_price_graph(pool_id, graphql_url, timeout=5)
         now = datetime.datetime.now(datetime.UTC)
 
@@ -109,27 +101,282 @@ def check_trading_possibility(pair, details, calc_additional_info=False):
 
     up_ntr = price_bin * (1 + binance_fee)
     dn_ntr = price_bin * (1 - binance_fee)
-    in_ntr_1 = dn_ntr < price_pool < up_ntr
-    if in_ntr_1:
-        return False
-    discrepancy = abs(dn_ntr / price_pool - 1) * 100
-    print(f'{beautified_now}. {pair} has {discrepancy:.4f} % discrepancy')
+    tradeble = dn_ntr > price_pool
+    if tradeble:
+      discrepancy = abs(dn_ntr / price_pool - 1) * 100
+    else:
+      discrepancy = 0
+    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy')
     res[pair] = discrepancy
     return res
-    # if price_pool < dn_ntr: # need USDT vault (upper one)
-    #     pass
-    # elif price_pool > up_ntr: # need THE vault (lower one)
-    #     pass
-    # return res
 
 
-def trade(pair):
-    pair_info = fetch_particular_prices(pair)
-    pair, details = pair_info.items()
-    res = check_trading_possibility(pair, details)
-    if res:
-        # deposit USDT
-        
-        # withdraw USDT + THE
-        # sell THE on binance
-        pass
+def get_sqrt_price(w3, POOL_ADDRESS):
+    # СВЕРЯТЬ ТИК В global state ПУЛА и tick VAULT
+    abi_path = f"abis/{POOL_ADDRESS}.json"
+    abi = json.load(open(abi_path))
+    contract = w3.eth.contract(address=POOL_ADDRESS, abi=abi)
+    g_s = contract.functions.globalState().call()
+    return g_s[0]
+
+def get_nonce(address, w3):
+  return w3.eth.get_transaction_count(address)
+
+def build_sign_send(func_tx, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS, value=0):
+  tx_dict = {
+    "from": MY_ADDRESS,
+    "nonce": get_nonce(MY_ADDRESS, w3),
+    "value": value,
+    "chainId": CHAIN_ID,
+    "gasPrice": w3.eth.generate_gas_price() or w3.eth.gas_price,
+  }
+  tx = func_tx.build_transaction(tx_dict)
+  try:
+    gas_est = w3.eth.estimate_gas(tx)
+  except Exception as e:
+    logger.info(f"estimate_gas failed: {e}")
+    gas_est = 300_000
+  tx["gas"] = int(gas_est * 2.5)
+  signed = w3.eth.account.sign_transaction(tx, PRIVATE_KEY)
+  tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
+  logger.info(f"tx sent: {tx_hash.hex()}")
+  receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
+#   logger.info("receipt status:", receipt.status)
+  return receipt
+
+def fetch_output(receipt, MY_ADDRESS):
+  transfer_topic = Web3.keccak(text="Transfer(address,address,uint256)").hex()
+  result = {}
+  for log in receipt.logs:
+    if log.topics[0].hex() == transfer_topic:
+      from_addr = "0x" + log.topics[1].hex()[-40:]
+      to_addr = "0x" + log.topics[2].hex()[-40:]
+      token_address = log.address
+      value = int.from_bytes(log.data, byteorder='big')
+      if to_addr.lower() == MY_ADDRESS.lower():
+        if token_address not in result:
+          result[token_address] = 0
+        result[token_address] += value
+        # print(f"From: {from_addr}, To: {to_addr}, Value (raw): {value}")
+  return result
+
+def trade(amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
+  dep_token_amnt = int(amnt * 10**18)
+  logger.info(f'deposit {dep_token_amnt} USDT to vault')
+  func = vault.functions.deposit(dep_token_amnt, 0, Web3.to_checksum_address(MY_ADDRESS))
+  receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
+
+  lp_balance = lp_contract.functions.balanceOf(MY_ADDRESS).call()
+
+  logger.info(F'withdraw {lp_balance/10**18} LP from vault')
+
+  func = vault.functions.withdraw(lp_balance, Web3.to_checksum_address(MY_ADDRESS))
+  withdraw_receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
+
+  output = fetch_output(withdraw_receipt, MY_ADDRESS)
+
+  sqrt_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
+  usdt_d = dep_token_amnt
+  usdt_r = output.get('0x55d398326f99059fF775485246999027B3197955', 0)
+  the_r  = output.get('0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', 0)
+  realized_price = (usdt_d - usdt_r) / the_r
+  price = 1 / (sqrt_price/2**96)**2
+  returned_value_in_pct = (the_r/10**18 * price + usdt_r/10**18) / (dep_token_amnt/10**18)
+  logger.info(f'realized_price {realized_price} (true:{price})  deped {usdt_d} returned {returned_value_in_pct}')
+  return the_r, (usdt_r, the_r, realized_price)
+
+
+from decimal import Decimal, ROUND_DOWN
+from binance.client import Client
+
+def _get_lot_filters(client: Client, symbol: str):
+    info = client.get_symbol_info(symbol)
+    if not info:
+        raise ValueError(f"Symbol info not found: {symbol}")
+    for f in info.get("filters", []):
+        if f["filterType"] == "LOT_SIZE":
+            return {
+                "minQty": Decimal(f["minQty"]),
+                "maxQty": Decimal(f["maxQty"]),
+                "stepSize": Decimal(f["stepSize"])
+            }
+    raise ValueError("LOT_SIZE filter not found for symbol " + symbol)
+
+def _floor_to_step(qty: Decimal, step: Decimal):
+    # rounds down to nearest multiple of step
+    if step == 0:
+        return qty
+    # compute number of steps (integer)
+    n = (qty / step).to_integral_value(rounding=ROUND_DOWN)
+    return (n * step).normalize()
+
+def trade_binance(client: Client, symbol: str, side: str, quantity: float, price: float = None):
+    try:
+        symbol = symbol.upper()
+        qty = Decimal(str(quantity))
+
+        filters = _get_lot_filters(client, symbol)
+        min_q = filters["minQty"]
+        max_q = filters["maxQty"]
+        step = filters["stepSize"]
+
+        adj_qty = _floor_to_step(qty, step)
+
+        if adj_qty < min_q:
+            logger.info(f"После округления количество {adj_qty} < minQty {min_q}. Попробуйте увеличить quantity.")
+            return None
+        if adj_qty > max_q:
+            logger.info(f"После округления количество {adj_qty} > maxQty {max_q}. Уменьшите quantity.")
+            return None
+
+        qty_str = format(adj_qty, 'f')
+
+        if price is None:
+            order = client.create_order(
+                symbol=symbol,
+                side=side,
+                type='MARKET',
+                quantity=qty_str
+            )
+        else:
+            order = client.create_order(
+                symbol=symbol,
+                side=side,
+                type='LIMIT',
+                timeInForce='GTC',
+                quantity=qty_str,
+                price=str(price)
+            )
+        logger.info(f"Ордер успешно создан: {order.get("orderId")}")
+        return qty_str, order
+
+    except Exception as e:
+        logger.info(f"Ошибка при создании ордера:{e}")
+        return None
+    
+def rebalance(w3, client, MY_ADDRESS, usdt_balance, the_contract, PRIVATE_KEY, CHAIN_ID):
+    # весь usdt выводим с биржи
+    network = 'BSC'
+    if usdt_balance < 10:
+        logger.info("USDT на бирже меньше 10, пропускаем ребалансировку")
+        return False
+    result = client.withdraw(
+        coin='USDT',
+        address=MY_ADDRESS,
+        amount=usdt_balance,
+        network=network
+    )
+    logger.info(f'Withdraw {usdt_balance:.2f} USDT from Binance')
+
+    # всю тену на биржу заводим
+    the_wallet = the_contract.functions.balanceOf(MY_ADDRESS).call()
+    logger.info(f'THE in wallet: {the_wallet / 10**18:.2f}')
+    dep_address = Web3.to_checksum_address('0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e')
+    logger.info(f'transfer {the_wallet/10**18:.2f} THE to binance')
+    transfer_func = the_contract.functions.transfer(dep_address, the_wallet)
+    receipt = build_sign_send(transfer_func, w3, CHAIN_ID=CHAIN_ID, PRIVATE_KEY=PRIVATE_KEY, MY_ADDRESS=MY_ADDRESS)
+    delay = 350
+    logger.info(f'Transfer done. {delay} sec break')
+    time.sleep(delay)  # wait for deposit to appear on binance
+    return True
+
+def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_contract, initial_dep_amnt, min_dep_pct, CHAIN_ID, PRIVATE_KEY):
+    # check lp balance. if exists - withdraw
+    lp_balance = lp_contract.functions.balanceOf(MY_ADDRESS).call()
+    if lp_balance > 0.01:
+        try:
+            func = vault.functions.withdraw(lp_balance, Web3.to_checksum_address(MY_ADDRESS))
+            receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
+        except:
+            return False
+    
+    # CHECK WALLET
+    usdt_balance_wallet = usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18
+    wallet = initial_dep_amnt * min_dep_pct <= usdt_balance_wallet
+
+    # CHECK BINANCE
+    account_info = client.get_account()
+    usdt_balance_binance = float(next((asset['free'] for asset in account_info['balances'] if asset['asset'] == 'USDT'), None))
+    the_balance_binance =float(next((asset['free'] for asset in account_info['balances'] if asset['asset'] == 'THE'), None))
+    the_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
+    the_balance_in_usdt = the_balance_binance * the_price # it must be at least 50 % of wallet balance
+    binance = the_balance_in_usdt > usdt_balance_wallet * 0.3
+
+    if wallet and binance:
+        logger.info(f'Reserves are Good. Wallet:{usdt_balance_wallet:.2f} USDT. MinDep amnt:{initial_dep_amnt * min_dep_pct:.2f}. Binance:{the_balance_in_usdt:.2f} THE (in USD). It is {the_balance_in_usdt/usdt_balance_wallet*100:.2f} %')
+        return 'ok'
+    else:
+        logger.info(f'Reserves are Bad. Rebalance triggered!\nWallet:{usdt_balance_wallet:.2f} USDT. MinDep amnt:{initial_dep_amnt * min_dep_pct:.2f}. Binance:{the_balance_in_usdt:.2f} THE (in USD). It is {the_balance_in_usdt/usdt_balance_wallet*100:.2f} %')
+        try:
+            res = rebalance(w3, client, MY_ADDRESS, usdt_balance_binance, the_contract, PRIVATE_KEY, CHAIN_ID)
+            if res:
+                return 'ok'
+            else:
+                return False
+        except:
+            logger.info('Reserves are Bad. Rebalance unknown error!')
+            return False
+
+def rebalance_futures(the_r_mistake):
+    return None
+
+def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrepancy_pct):
+    # get from order get_usdt_binance sell_the_binance
+    sell_the_binance = float(sell_order['origQty'])
+    get_usdt_binance = float(sell_order['cummulativeQuoteQty'])
+    realized_sell_price = get_usdt_binance/sell_the_binance
+    get_usdt_wallet = float(trade_info[0]) / 10**18
+    get_the_wallet = float(trade_info[1]) / 10**18
+    realized_buy_price = float(trade_info[2])
+    realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100
+    USDT_left = get_usdt_wallet + get_usdt_binance
+    THE_left = get_the_wallet - sell_the_binance
+    VALUE_left = USDT_left + THE_left * realized_sell_price
+    gas_fees = 0.034565 #### МОЖНО ВЫТАЩИТЬ ИЗ РЕСИПТА
+    PnL_with_gas = VALUE_left - dep_amnt - gas_fees
+    PnL_with_gas_pct = ((VALUE_left - gas_fees) / dep_amnt) * 100 - 100
+
+    ts = sell_order.get("transactTime", int(time.time()))
+    if ts > 1e12:
+        ts /= 1000
+    timestamp_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+
+    file_exists = os.path.exists(TRADE_LOG_PATH)
+    with open(TRADE_LOG_PATH, "a", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        if not file_exists:
+            writer.writerow(["timestamp", 'deposit_usdt', 'get_usdt', 'get_the', 'realized_buy_price', 
+                             'sell_the_binance', 'get_usdt_binance', 'realized_sell_price', 'expected_discrepancy_pct', 
+                             'realized_discrepancy_pct', 'USDT_left', 'THE_left', 'VALUE_left', 'gas_fees', 'PnL_with_gas', 'PnL_with_gas_pct'])
+        writer.writerow([
+            timestamp_str, dep_amnt, get_usdt_wallet, get_the_wallet, realized_buy_price, 
+            sell_the_binance, get_usdt_binance, realized_sell_price, expected_discrepancy_pct, 
+            realized_discrepancy_pct, USDT_left, THE_left, VALUE_left, gas_fees, PnL_with_gas, PnL_with_gas_pct
+        ])
+        if realized_discrepancy_pct < 0:
+            logger.info("⚠️ Сделка с убытком! ⚠️")
+            if realized_sell_price < realized_buy_price:
+                logger.info(f'Потому что купили за {realized_buy_price:.2f} < {realized_sell_price:.2f} ')
+            return True # safe_mode
+    return False # safe_mode
+
+def test_trade():
+    return True
+
+
+# print("Reading vault token0/token1...")
+# token0 = vault.functions.token0().call()
+# token1 = vault.functions.token1().call()
+# print("token0:", token0)
+# print("token1:", token1)
+# if token0 == '0x55d398326f99059fF775485246999027B3197955':  # USDT
+#     print("t0 is usd")
+# elif token1 == '0x55d398326f99059fF775485246999027B3197955':
+#     print("t1 is usd")
+
+# print("Approving vault to spend tokens...")
+# token0_contract = w3.eth.contract(address='0x55d398326f99059fF775485246999027B3197955', abi=erc20_abi)
+# amount_to_approve = 1000 * 10**18  # example
+# approve_tx = token0_contract.functions.approve(VAULT_ADDRESS, amount_to_approve)
+# build_sign_send(approve_tx)
+# print("Approved vault to spend tokens")
