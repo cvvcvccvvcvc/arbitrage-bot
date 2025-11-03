@@ -1,55 +1,44 @@
-from utils import fetch_all_prices, check_trading_possibility, trade, trade_binance, build_sign_send, reset_state
-import signal
-import time
-import requests
-import os
-import datetime
-import json
-from web3 import Web3
-from binance.client import Client
-from dotenv import load_dotenv
+import numpy as np
+def compute_annual_volatility(data, window_seconds, interval=1):
+    if len(data) < 2:
+        return 0.0
 
-load_dotenv()
-GRAPHQL_KEY = os.getenv("GRAPHQL_KEY")
-MY_ADDRESS = Web3.to_checksum_address(os.getenv("MY_ADDRESS"))
-TO_ADDRESS = MY_ADDRESS
-BSC_RPC = os.getenv("BSC_RPC")
-PRIVATE_KEY = os.getenv("PRIVATE_KEY")
-BSCSCAN_API_KEY = os.getenv("BSCSCAN_API_KEY")
-CHAIN_ID = 56  
-API_KEY = os.getenv("BINANCE_API_KEY")
-API_SECRET = os.getenv("BINANCE_API_SECRET")
+    times = np.array([t for t, p in data], dtype=int)
+    prices = np.array([p for t, p in data], dtype=float)
 
-monitor_file_path = "monitor.json"
-with open(monitor_file_path, "r") as f:
-    monitor = json.load(f)
+    end_t = times[-1]
+    start_t = end_t - window_seconds
+    mask = times >= start_t
+    times = times[mask]
+    prices = prices[mask]
 
-print("Connecting to BSC RPC...")
-w3 = Web3(Web3.HTTPProvider(BSC_RPC))
-assert w3.is_connected(), "Не удалось подключиться к BSC RPC"
-print("Подключено к BSC")
+    # 2. интерполируем на равные секунды
+    interpolated = []
+    ts_start, ts_end = times[0], times[-1]
+    grid = np.arange(ts_start, ts_end + 1, interval)
+    last_price = prices[-1]
+    i = 0
+    for ts in grid:
+        while i < len(prices) and times[i] <= ts:
+            last_price = prices[i]
+            i += 1
+        interpolated.append(last_price)
+
+    interpolated = np.array(interpolated, dtype=float)
+    
+    # 3. лог-доходности
+    logrets = np.diff(np.log(interpolated))
+    if len(logrets) == 0:
+        return 0.0
+    
+    # 4. стандартное отклонение * sqrt(annualizer)
+    sigma = np.std(logrets, ddof=1) * np.sqrt(365 * 24 * 60 * 60)
+    
+    # защита от NaN
+    if not np.isfinite(sigma):
+        return 0.0
+    return float(sigma)
 
 
-print("Loading  ABIs...")
-VAULT_ADDRESS = monitor['THE-USDT']['vault_address']
-with open(monitor['THE-USDT']['abi_path'], "r") as f:
-    contract_abi = json.load(f)
-vault = w3.eth.contract(address=VAULT_ADDRESS, abi=contract_abi)
-with open(monitor['THE-USDT']['abi_path_token'], "r") as f:
-    erc20_abi = json.load(f)
-lp_contract = w3.eth.contract(address=VAULT_ADDRESS, abi=erc20_abi)
-usdt_contract = w3.eth.contract(address='0x55d398326f99059fF775485246999027B3197955', abi=erc20_abi)
-the_contract = w3.eth.contract(address='0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', abi=erc20_abi)
-print("ABIs загружены")
-
-client = Client(API_KEY, API_SECRET, requests_params={'timeout': 30})
-
-initial_dep_amnt = usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18
-dep_amnt = initial_dep_amnt
-min_dep_pct = 0.7 # in %
-interval = 60
-counter = 0
-balance_state = None
-the_r_mistake = 0
-
-print(time.time())
+data = [(1, 100.0), (3, 101.0), (5, 102.0), (7, 103.0)]
+print(compute_annual_volatility(data, window_seconds=10))

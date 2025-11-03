@@ -1,14 +1,18 @@
 from utils import fetch_all_prices, check_trading_possibility, trade, trade_binance, reset_state, rebalance_futures, log_trade, test_trade
 import signal
-import time
 import requests
-import os
+import csv, os, time
 import datetime
 import json
 from web3 import Web3
 from binance.client import Client
 from dotenv import load_dotenv
 from logger import setup_logger
+import threading
+import collections
+import time as _time
+import numpy as np
+from binance import ThreadedWebsocketManager
 
 STOP = False
 def handle_sigint(signum, frame):
@@ -17,6 +21,112 @@ def handle_sigint(signum, frame):
 signal.signal(signal.SIGINT, handle_sigint)
 signal.signal(signal.SIGTERM, handle_sigint)
 
+# --- callback для тиков (aggTrade) ---
+def _aggtrade_callback(msg):
+    """
+    msg формат aggTrade от python-binance: содержит ключ 'p' (price) и 'T' (tradeTime)
+    """
+    try:
+        # price может быть строкой
+        price = None
+        if 'p' in msg:
+            price = float(msg['p'])
+            ts = float(msg.get('T', _time.time() * 1000)) / 1000.0
+        else:
+            # иногда структура другая (вложено в 'data')
+            data = msg.get('data', {})
+            if 'p' in data:
+                price = float(data['p'])
+                ts = float(data.get('T', _time.time() * 1000)) / 1000.0
+            else:
+                return
+        with price_lock:
+            # храним (timestamp_seconds, price)
+            price_window.append((ts, price))
+    except Exception as e:
+        # не ломаем поток из-за ошибок парсинга
+        # можно логировать при необходимости
+        pass
+
+def compute_annual_volatility(window_seconds, interval=1):
+    with price_lock: 
+        data = list(price_window)
+    if len(data) < 2:
+        logger.info(f"Недостаточно данных для расчета волатильности {len(data)} < 2")
+        return 0.0
+    
+    times = np.array([t for t, p in data], dtype=int)
+    prices = np.array([p for t, p in data], dtype=float)
+
+    if (times[-1] - times[0]) < window_seconds:
+        logger.info(f"Недостаточно данных для расчета волатильности {times[-1] - times[0]} < {window_seconds}.")
+        return 0
+    
+    end_t = times[-1]
+    start_t = end_t - window_seconds
+    mask = times >= start_t
+    times = times[mask]
+    prices = prices[mask]
+
+    # 2. интерполируем на равные секунды
+    interpolated = []
+    ts_start, ts_end = times[0], times[-1]
+    grid = np.arange(ts_start, ts_end + 1, interval)
+    last_price = prices[-1]
+    i = 0
+    for ts in grid:
+        while i < len(prices) and times[i] <= ts:
+            last_price = prices[i]
+            i += 1
+        interpolated.append(last_price)
+
+    interpolated = np.array(interpolated, dtype=float)
+    
+    # 3. лог-доходности
+    logrets = np.diff(np.log(interpolated))
+    if len(logrets) == 0:
+        return 0.0
+    
+    # 4. стандартное отклонение * sqrt(annualizer)
+    sigma = np.std(logrets, ddof=1) * np.sqrt(365 * 24 * 60 * 60)
+    
+    # защита от NaN
+    if not np.isfinite(sigma):
+        return 0.0
+    
+    vol = float(sigma)
+    csv_path = "volatility.csv"
+    if start_t > 0:
+        try:
+            need_header = not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0
+            with open(csv_path, "a", newline="") as f:
+                writer = csv.writer(f)
+                if need_header:
+                    writer.writerow(["timestamp_utc", "window_seconds", "n_ticks", "volatility_annual"])
+                writer.writerow([
+                    datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    window_seconds,
+                    len(prices),
+                    vol
+                ])
+        except Exception as e:
+            print(f"[WARN] Failed to write volatility log: {e}")
+        return vol
+
+# --- запуск WebsocketManager до основного цикла ---
+def start_price_ws(api_key, api_secret, symbol='THEUSDT'):
+    """
+    Запускает ThreadedWebsocketManager в отдельном потоке; возвращает объект twm.
+    symbol — как в Binance (например 'THEUSDT').
+    """
+    twm = ThreadedWebsocketManager(api_key=api_key, api_secret=api_secret)
+    twm.start()
+    # используем aggTrade stream — даёт частые тики с ключом 'p'
+    twm.start_aggtrade_socket(callback=_aggtrade_callback, symbol=symbol)
+    return twm
+
+price_window = collections.deque(maxlen=6000)  # храним до 6000 тиков (регулируйте)
+price_lock = threading.Lock()
 
 if __name__ == "__main__":
     logger = setup_logger()
@@ -31,6 +141,10 @@ if __name__ == "__main__":
     API_KEY = os.getenv("BINANCE_API_KEY")
     API_SECRET = os.getenv("BINANCE_API_SECRET")
     TRADE_LOG_PATH = "trade_logs/trades.csv"
+    VOL_WINDOW_SECONDS = 600
+    VOL_THRESHOLD = 1.6
+    MIN_TICKS_FOR_VOL = 5
+
 
     monitor_file_path = "monitor.json"
     with open(monitor_file_path, "r") as f:
@@ -55,6 +169,9 @@ if __name__ == "__main__":
 
     client = Client(API_KEY, API_SECRET, requests_params={'timeout': 30})
 
+    logger.info("Starting price websocket...")
+    twm = start_price_ws(API_KEY, API_SECRET, symbol='THEUSDT')
+
     initial_dep_amnt = 130532965053289938844 / 10**18 #usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18 # 10 ** 18
     dep_amnt = initial_dep_amnt
     min_dep_pct = 0.7 # in %
@@ -63,38 +180,38 @@ if __name__ == "__main__":
     balance_state = None
     the_r_mistake = 0
     safe_mode = False
+
     while not STOP:
         try:
-            dep_amnt = int(usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18) # 10 ** 18
-            if balance_state is None or balance_state == 'changed': 
-                balance_state = reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_contract, initial_dep_amnt, min_dep_pct, CHAIN_ID, PRIVATE_KEY)
-            if balance_state == 'ok':
-                rebalance_futures(the_r_mistake)
-            
-            if balance_state is not False:
-                pair_info = fetch_all_prices(monitor, client)
-                pair = 'THE-USDT'
-                details = pair_info[pair]
+            current_vol = compute_annual_volatility(VOL_WINDOW_SECONDS)
+            if current_vol >= VOL_THRESHOLD or current_vol == 0:
+                logger.info(f"High volatility detected ({current_vol:.4f} >= {VOL_THRESHOLD}). Skip market checks.")
+                time.sleep(300)
+            else:
+                dep_amnt = int(usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18) # 10 ** 18
+                if balance_state is None or balance_state == 'changed': 
+                    balance_state = reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_contract, initial_dep_amnt, min_dep_pct, CHAIN_ID, PRIVATE_KEY)
+                if balance_state == 'ok':
+                    rebalance_futures(the_r_mistake)
+                
+                if balance_state is not False:
+                    pair_info = fetch_all_prices(monitor, client)
+                    pair = 'THE-USDT'
+                    details = pair_info[pair]
 
-                logger.info(f"Проверка возможности арбитража для {pair}. safe_mode={safe_mode}")
-                res = check_trading_possibility(pair, details)
-                if res['THE-USDT'] > 0.4:
-                    if safe_mode:
-                        safe_mode = test_trade(1, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
-                    else:
-                        logger.info(f"discrepancy = {res['THE-USDT']}. TRADE!")
-                        trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
-                        if trade_info[1]:
-                            qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
-                        the_r_mistake += trade_info[1]/10**18 - float(qty_str)
-                        counter += 1
-                        balance_state = 'changed'
-                        safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, res['THE-USDT'])
-
-        except requests.HTTPError as e:
-            logger.info(f"HTTP error: {e} (will retry in {interval}s)")
-        except requests.RequestException as e:
-            logger.info(f"Network error: {e} (will retry in {interval}s)")
+                    res = check_trading_possibility(pair, details)
+                    if res['THE-USDT'] > 0.4:
+                        if safe_mode:
+                            safe_mode = test_trade(1, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+                        else:
+                            logger.info(f"discrepancy = {res['THE-USDT']}. TRADE!")
+                            trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+                            if trade_info[1]:
+                                qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
+                            the_r_mistake += trade_info[1]/10**18 - float(qty_str)
+                            counter += 1
+                            balance_state = 'changed'
+                            safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, res['THE-USDT'])
         except Exception as e:
             logger.info(f"Unexpected error: {e} (will retry in {interval}s)")
 
@@ -103,3 +220,8 @@ if __name__ == "__main__":
         while slept < interval and not STOP:
             time.sleep(min(step, interval - slept))
             slept += step
+        # Перед завершением
+    try:
+        twm.stop()
+    except Exception:
+        pass
