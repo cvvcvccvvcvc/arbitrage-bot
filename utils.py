@@ -362,17 +362,20 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
             return safe_mode 
     return safe_mode 
 
-def test_trade(test_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
+def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
     logger.info("safe_mode. Тестовая сделка для проверки цены...")
     safe_mode = False
     delay = 360
     trade_info = trade(test_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+    the_r = trade_info[1]
     realized_buy_price = trade_info[2]
     real_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
     realized_discrepancy_pct = (realized_buy_price - real_price) / real_price * 100
     
+    qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(test_amnt, 4), price=None)
+    
     if realized_discrepancy_pct > 0:
-        if realized_discrepancy_pct > 0.002 * 100:
+        if realized_discrepancy_pct > 0.001 * 100:
             safe_mode = True
             logger.warning(f"🚨 Реализованная цена выше реальной на {realized_discrepancy_pct:.3f}%! Остаемся в safe_mode. Следующий тестовый депозит через {delay} сек")
             time.sleep(delay)
@@ -384,6 +387,9 @@ def test_trade(test_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_
             return safe_mode
     else:
         return safe_mode
+
+
+
 
 
 # print("Reading vault token0/token1...")

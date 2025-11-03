@@ -141,10 +141,6 @@ if __name__ == "__main__":
     API_KEY = os.getenv("BINANCE_API_KEY")
     API_SECRET = os.getenv("BINANCE_API_SECRET")
     TRADE_LOG_PATH = "trade_logs/trades.csv"
-    VOL_WINDOW_SECONDS = 600
-    VOL_THRESHOLD = 1.6
-    MIN_TICKS_FOR_VOL = 5
-
 
     monitor_file_path = "monitor.json"
     with open(monitor_file_path, "r") as f:
@@ -174,12 +170,15 @@ if __name__ == "__main__":
 
     initial_dep_amnt = 130532965053289938844 / 10**18 #usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18 # 10 ** 18
     dep_amnt = initial_dep_amnt
-    min_dep_pct = 0.7 # in %
+    min_dep_pct = 0.5
     interval = 60
     counter = 0
     balance_state = None
     the_r_mistake = 0
     safe_mode = False
+    VOL_WINDOW_SECONDS = 600
+    VOL_THRESHOLD = 0.9
+    MIN_TICKS_FOR_VOL = 5
 
     while not STOP:
         try:
@@ -202,7 +201,7 @@ if __name__ == "__main__":
                     res = check_trading_possibility(pair, details)
                     if res['THE-USDT'] > 0.4:
                         if safe_mode:
-                            safe_mode = test_trade(1, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+                            safe_mode = test_trade(5.5, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                         else:
                             logger.info(f"discrepancy = {res['THE-USDT']}. TRADE!")
                             trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
@@ -222,6 +221,11 @@ if __name__ == "__main__":
             slept += step
         # Перед завершением
     try:
+        logger.info(f'накопилось расхождение {the_r_mistake}')
         twm.stop()
     except Exception:
         pass
+
+# 1. опустил порог дозволеного в тестовой сделке 
+# 2. увеличил размер тестовой сделки и начал продавать на бинансе чтобы соблюдать баланс (5$ свап)
+# 3. уменьшил позволенную волатильность
