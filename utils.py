@@ -247,7 +247,7 @@ def trade_binance(client: Client, symbol: str, side: str, quantity: float, price
                 quantity=qty_str,
                 price=str(price)
             )
-        logger.info(f"Ордер успешно создан: {order.get("orderId")}")
+        logger.info(f"Ордер успешно создан: {order.get('orderId')}")
         return qty_str, order
 
     except Exception as e:
