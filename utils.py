@@ -368,9 +368,9 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     trade_info = trade(test_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
     the_r = trade_info[1]
     realized_buy_price = trade_info[2]
-    real_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
+    real_price = 1 / (get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")/2**96)**2
     realized_discrepancy_pct = (realized_buy_price - real_price) / realized_buy_price * 100
-
+    
     # check spot - futures discrepancy
     spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
     spot_balance = client.get_asset_balance(asset='THE')
