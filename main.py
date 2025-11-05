@@ -1,6 +1,5 @@
-from utils import fetch_all_prices, check_trading_possibility, trade, trade_binance, reset_state, rebalance_futures, log_trade, test_trade
+from utils import fetch_price_binance, fetch_all_prices, check_trading_possibility, trade, trade_binance, reset_state, rebalance_futures, log_trade, test_trade
 import signal
-import requests
 import csv, os, time
 import datetime
 import json
@@ -48,19 +47,19 @@ def _aggtrade_callback(msg):
         # можно логировать при необходимости
         pass
 
-def compute_annual_volatility(window_seconds, interval=1):
+def compute_annual_volatility(window_seconds, TWAP_PERIOD, interval=1):
     with price_lock: 
         data = list(price_window)
     if len(data) < 2:
         logger.info(f"Недостаточно данных для расчета волатильности {len(data)} < 2")
-        return 0.0
+        return 0, 0
     
     times = np.array([t for t, p in data], dtype=int)
     prices = np.array([p for t, p in data], dtype=float)
 
-    if (times[-1] - times[0]) < window_seconds:
-        logger.info(f"Недостаточно данных для расчета волатильности {times[-1] - times[0]} < {window_seconds}.")
-        return 0
+    if (times[-1] - times[0]) < window_seconds and (times[-1] - times[0]) < TWAP_PERIOD:
+        logger.info(f"Недостаточно данных для расчета {times[-1] - times[0]} < {window_seconds} or < {TWAP_PERIOD}")
+        return 0, 0
     
     end_t = times[-1]
     start_t = end_t - window_seconds
@@ -90,6 +89,14 @@ def compute_annual_volatility(window_seconds, interval=1):
     # 4. стандартное отклонение * sqrt(annualizer)
     sigma = np.std(logrets, ddof=1) * np.sqrt(365 * 24 * 60 * 60)
     
+    try:
+        total_seconds = int(ts_end - ts_start + 1)
+        take_seconds = min(int(TWAP_PERIOD), total_seconds)
+        twap_vals = interpolated[-take_seconds:]
+        twap = float(np.mean(twap_vals))
+    except Exception as e:
+        logger.info(f"Ошибка при расчете TWAP: {e}")
+    
     # защита от NaN
     if not np.isfinite(sigma):
         return 0.0
@@ -111,7 +118,8 @@ def compute_annual_volatility(window_seconds, interval=1):
                 ])
         except Exception as e:
             print(f"[WARN] Failed to write volatility log: {e}")
-        return vol
+        return vol, twap
+        
 
 # --- запуск WebsocketManager до основного цикла ---
 def start_price_ws(api_key, api_secret, symbol='THEUSDT'):
@@ -177,15 +185,20 @@ if __name__ == "__main__":
     the_r_mistake = 0
     safe_mode = False
     VOL_WINDOW_SECONDS = 600
-    VOL_THRESHOLD = 0.9
+    VOL_THRESHOLD = 1.6
     MIN_TICKS_FOR_VOL = 5
+    TWAP_PERIOD = 1200 #
 
     while not STOP:
         try:
-            current_vol = compute_annual_volatility(VOL_WINDOW_SECONDS)
-            if current_vol >= VOL_THRESHOLD or current_vol == 0:
-                logger.info(f"High volatility detected ({current_vol:.4f} >= {VOL_THRESHOLD}). Skip market checks.")
-                time.sleep(300)
+            current_vol, twap = compute_annual_volatility(VOL_WINDOW_SECONDS, TWAP_PERIOD)
+            vol_decision = current_vol >= VOL_THRESHOLD or current_vol == 0 # True - не даем торговать (высокая вол)
+            if twap != 0:
+                current_price = fetch_price_binance(client, 'THEUSDT')
+                twap_decision = (twap - current_price) > 0 # True - не даем торговать (цена падает)
+            if vol_decision:
+                logger.info(f"High volatility ({current_vol:.4f} >= {VOL_THRESHOLD}) OR price decline twap {twap:.2f} > price {current_price:.2f}. Skip market checks.")
+                time.sleep(100)
             else:
                 dep_amnt = int(usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18) # 10 ** 18
                 if balance_state is None or balance_state == 'changed': 
@@ -201,7 +214,7 @@ if __name__ == "__main__":
                     res = check_trading_possibility(pair, details)
                     if res['THE-USDT'] > 0.4:
                         if safe_mode:
-                            safe_mode = test_trade(5.5, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+                            safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                         else:
                             logger.info(f"discrepancy = {res['THE-USDT']}. TRADE!")
                             trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
@@ -225,7 +238,3 @@ if __name__ == "__main__":
         twm.stop()
     except Exception:
         pass
-
-# 1. опустил порог дозволеного в тестовой сделке 
-# 2. увеличил размер тестовой сделки и начал продавать на бинансе чтобы соблюдать баланс (5$ свап)
-# 3. уменьшил позволенную волатильность

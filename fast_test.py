@@ -1,44 +1,48 @@
+from utils import fetch_all_prices, check_trading_possibility, trade, trade_binance, reset_state, rebalance_futures, log_trade, test_trade
+import signal
+import csv, os, time
+import datetime
+import json
+from web3 import Web3
+from binance.client import Client
+from dotenv import load_dotenv
+from logger import setup_logger
+import threading
+import collections
+import time as _time
 import numpy as np
-def compute_annual_volatility(data, window_seconds, interval=1):
-    if len(data) < 2:
-        return 0.0
-
-    times = np.array([t for t, p in data], dtype=int)
-    prices = np.array([p for t, p in data], dtype=float)
-
-    end_t = times[-1]
-    start_t = end_t - window_seconds
-    mask = times >= start_t
-    times = times[mask]
-    prices = prices[mask]
-
-    # 2. интерполируем на равные секунды
-    interpolated = []
-    ts_start, ts_end = times[0], times[-1]
-    grid = np.arange(ts_start, ts_end + 1, interval)
-    last_price = prices[-1]
-    i = 0
-    for ts in grid:
-        while i < len(prices) and times[i] <= ts:
-            last_price = prices[i]
-            i += 1
-        interpolated.append(last_price)
-
-    interpolated = np.array(interpolated, dtype=float)
-    
-    # 3. лог-доходности
-    logrets = np.diff(np.log(interpolated))
-    if len(logrets) == 0:
-        return 0.0
-    
-    # 4. стандартное отклонение * sqrt(annualizer)
-    sigma = np.std(logrets, ddof=1) * np.sqrt(365 * 24 * 60 * 60)
-    
-    # защита от NaN
-    if not np.isfinite(sigma):
-        return 0.0
-    return float(sigma)
+from binance import ThreadedWebsocketManager
 
 
-data = [(1, 100.0), (3, 101.0), (5, 102.0), (7, 103.0)]
-print(compute_annual_volatility(data, window_seconds=10))
+load_dotenv()
+GRAPHQL_KEY = os.getenv("GRAPHQL_KEY")
+MY_ADDRESS = Web3.to_checksum_address(os.getenv("MY_ADDRESS"))
+TO_ADDRESS = MY_ADDRESS
+BSC_RPC = os.getenv("BSC_RPC")
+PRIVATE_KEY = os.getenv("PRIVATE_KEY")
+BSCSCAN_API_KEY = os.getenv("BSCSCAN_API_KEY")
+CHAIN_ID = 56  
+API_KEY = os.getenv("BINANCE_API_KEY")
+API_SECRET = os.getenv("BINANCE_API_SECRET")
+TRADE_LOG_PATH = "trade_logs/trades.csv"
+
+client = Client(API_KEY, API_SECRET, requests_params={'timeout': 30})
+
+spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
+spot_balance = client.get_asset_balance(asset='THE')
+spot_qty = float(spot_balance['free'])  # доступные для торговли
+print(f"Спот-позиция (THE): {spot_qty}")
+futures_positions = client.futures_position_information()
+futures_qty = 0.0
+for pos in futures_positions:
+    if pos['symbol'] == 'THEUSDT':
+        futures_qty = float(pos['positionAmt'])  # может быть отрицательным (шорт)
+        break
+print(f"Фьючерсная позиция (THE): {futures_qty}")
+position_diff = spot_qty + futures_qty
+print(f"Разница позиций (спот − фьючерсы): {position_diff:.4f} THE")
+position_diff_usdt = position_diff * spot_price
+print(f"Разница позиций (спот − фьючерсы): {position_diff_usdt:.4f} USDT")
+
+if position_diff_usdt > 6.0:
+    trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(position_diff, 4), price=None)
