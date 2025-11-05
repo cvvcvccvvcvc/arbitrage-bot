@@ -289,23 +289,6 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
             receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
         except:
             return False
-        
-    # check spot - futures discrepancy
-    spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
-    spot_balance = client.get_asset_balance(asset='THE')
-    spot_qty = float(spot_balance['free'])  # доступные для торговли
-    futures_positions = client.futures_position_information()
-    futures_qty = 0.0
-    for pos in futures_positions:
-        if pos['symbol'] == 'THEUSDT':
-            futures_qty = float(pos['positionAmt'])  # может быть отрицательным (шорт)
-            break
-    position_diff = spot_qty + futures_qty
-    position_diff_usdt = position_diff * spot_price
-    if position_diff_usdt > 6.0:
-        logger.info(f"Разница спот − фьючерсы: {position_diff_usdt:.4f} USDT > 6. Продаю на бинансе")
-        trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(position_diff, 4), price=None)
-        
     
     
     # CHECK WALLET
@@ -389,9 +372,23 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     realized_buy_price = trade_info[2]
     real_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
     realized_discrepancy_pct = (realized_buy_price - real_price) / real_price * 100
-    
-    qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(test_amnt, 4), price=None)
-    
+
+    # check spot - futures discrepancy
+    spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
+    spot_balance = client.get_asset_balance(asset='THE')
+    spot_qty = float(spot_balance['free'])  # доступные для торговли
+    futures_positions = client.futures_position_information()
+    futures_qty = 0.0
+    for pos in futures_positions:
+        if pos['symbol'] == 'THEUSDT':
+            futures_qty = float(pos['positionAmt'])  # может быть отрицательным (шорт)
+            break
+    position_diff = spot_qty + futures_qty
+    position_diff_usdt = position_diff * spot_price
+    if position_diff_usdt > 6.0:
+        logger.info(f"Разница спот − фьючерсы: {position_diff_usdt:.4f} USDT > 6. Продаю на бинансе")
+        trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(position_diff, 4), price=None)
+        
     if realized_discrepancy_pct > 0:
         if realized_discrepancy_pct > 0.001 * 100:
             safe_mode = True
