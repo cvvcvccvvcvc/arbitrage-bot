@@ -211,19 +211,21 @@ if __name__ == "__main__":
                     pair = 'THE-USDT'
                     details = pair_info[pair]
 
-                    res = check_trading_possibility(pair, details)
-                    if res['THE-USDT'] > 0.4:
+                    res = check_trading_possibility(pair, details) 
+                    discrepancy = res['THE-USDT'] 
+                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}')      
+                    if discrepancy > 0.4:
                         if safe_mode:
                             safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                         else:
-                            logger.info(f"discrepancy = {res['THE-USDT']}. TRADE!")
+                            logger.info(f"discrepancy = {discrepancy}. TRADE!. twap {twap:.4f}, vol {current_vol:.4f}")
                             trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                             if trade_info[1]:
                                 qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
                             the_r_mistake += trade_info[1]/10**18 - float(qty_str)
                             counter += 1
                             balance_state = 'changed'
-                            safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, res['THE-USDT'])
+                            safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy)
         except Exception as e:
             logger.info(f"Unexpected error: {e} (will retry in {interval}s)")
 
