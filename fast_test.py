@@ -28,21 +28,6 @@ TRADE_LOG_PATH = "trade_logs/trades.csv"
 
 client = Client(API_KEY, API_SECRET, requests_params={'timeout': 30})
 
-spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
-spot_balance = client.get_asset_balance(asset='THE')
-spot_qty = float(spot_balance['free'])  # доступные для торговли
-print(f"Спот-позиция (THE): {spot_qty}")
-futures_positions = client.futures_position_information()
-futures_qty = 0.0
-for pos in futures_positions:
-    if pos['symbol'] == 'THEUSDT':
-        futures_qty = float(pos['positionAmt'])  # может быть отрицательным (шорт)
-        break
-print(f"Фьючерсная позиция (THE): {futures_qty}")
-position_diff = spot_qty + futures_qty
-print(f"Разница позиций (спот − фьючерсы): {position_diff:.4f} THE")
-position_diff_usdt = position_diff * spot_price
-print(f"Разница позиций (спот − фьючерсы): {position_diff_usdt:.4f} USDT")
-
-if position_diff_usdt > 6.0:
-    trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(position_diff, 4), price=None)
+current_price = 0.17
+twap = 0.17 
+print((current_price - twap) / current_price < -0.005)

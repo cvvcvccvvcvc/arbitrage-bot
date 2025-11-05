@@ -194,8 +194,9 @@ if __name__ == "__main__":
             current_vol, twap = compute_annual_volatility(VOL_WINDOW_SECONDS, TWAP_PERIOD)
             vol_decision = current_vol >= VOL_THRESHOLD or current_vol == 0 # True - не даем торговать (высокая вол)
             current_price = fetch_price_binance(client, 'THEUSDT')
-            twap_decision = (twap - current_price)/twap > -0.005  # True - не даем торговать (цена падает)
-            if vol_decision:
+            # twap < cp => trade! twap > cp => not trade!
+            twap_decision = (current_price - twap) / current_price < -0.005  # True - не даем торговать (цена падает)
+            if vol_decision or twap_decision:
                 logger.info(f"High volatility ({current_vol:.4f} >= {VOL_THRESHOLD}) OR price decline twap {twap:.2f} > price {current_price:.2f}. Skip market checks.")
                 time.sleep(100)
             else:
