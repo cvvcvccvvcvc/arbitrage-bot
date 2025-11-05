@@ -361,7 +361,7 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
             return safe_mode 
     return safe_mode 
 
-def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
+def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy):
     logger.info("safe_mode. Тестовая сделка для проверки цены...")
     safe_mode = False
     delay = 360
@@ -389,17 +389,31 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     
     logger.info(f'реальное расхождение цен {realized_discrepancy_pct:.2f} (+ нам плох. - нам выгоден)')
     if realized_discrepancy_pct > 0:
-        logger.info(f'дискрепанси больше нуля')
-        if realized_discrepancy_pct > 0.1:
+        # if realized_discrepancy_pct > 0.1:
+            # safe_mode = True
+            # logger.info(f"🚨 Реализованная цена выше реальной на {realized_discrepancy_pct:.3f}%! Остаемся в safe_mode. Следующий тестовый депозит через {delay} сек")
+            # time.sleep(delay)
+            # return safe_mode
+        # else:
+        #     safe_mode = True
+        #     logger.info(f"Реализованная цена ниже реальной, но не значительно: {realized_discrepancy_pct:.3f}%. Задержимся в safe_mode. Следующий тестовый депозит через {delay} сек")
+        #     time.sleep(delay)
+        #     return safe_mode
+        binance_price = fetch_price_binance(client, 'THEUSDT')
+        if realized_buy_price > binance_price:
             safe_mode = True
-            logger.info(f"🚨 Реализованная цена выше реальной на {realized_discrepancy_pct:.3f}%! Остаемся в safe_mode. Следующий тестовый депозит через {delay} сек")
-            time.sleep(delay)
+            logger.info(f'Купили {expected_discrepancy:.4f}. на бинансе {binance_price:.4f}. Остаемся в сейф')
             return safe_mode
         else:
-            safe_mode = True
-            logger.info(f"Реализованная цена ниже реальной, но не значительно: {realized_discrepancy_pct:.3f}%. Задержимся в safe_mode. Следующий тестовый депозит через {delay} сек")
-            time.sleep(delay)
-            return safe_mode
+            real_dicrepancy = abs(binance_price*(1 - 0.001) / realized_buy_price - 1) * 100
+            if expected_discrepancy > real_dicrepancy:
+                safe_mode = False 
+                logger.info(f'Купили выше реальной цены, но это еще может быть выгодно. {expected_discrepancy:.2f} > {real_dicrepancy:.2f}')
+                return safe_mode
+            else:
+                logger.info(f'не выгодно выходить из сейф мода')
+                safe_mode = True
+                return safe_mode
     else:
         return safe_mode
 

@@ -216,7 +216,7 @@ if __name__ == "__main__":
                     logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}')      
                     if discrepancy > 0.4:
                         if safe_mode:
-                            safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+                            safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, discrepancy)
                         else:
                             logger.info(f"TRADE")
                             trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
