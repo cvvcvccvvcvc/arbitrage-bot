@@ -183,7 +183,7 @@ if __name__ == "__main__":
     counter = 0
     balance_state = None
     the_r_mistake = 0
-    safe_mode = False
+    safe_mode = True
     VOL_WINDOW_SECONDS = 600
     VOL_THRESHOLD = 1.6
     MIN_TICKS_FOR_VOL = 5
@@ -213,19 +213,19 @@ if __name__ == "__main__":
 
                     res = check_trading_possibility(pair, details) 
                     discrepancy = res['THE-USDT'] 
-                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}')      
+                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}')      
                     if discrepancy > 0.4:
                         if safe_mode:
                             safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                         else:
-                            logger.info(f"discrepancy = {discrepancy}. TRADE!. twap {twap:.4f}, vol {current_vol:.4f}")
+                            logger.info(f"TRADE")
                             trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                             if trade_info[1]:
                                 qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
                             the_r_mistake += trade_info[1]/10**18 - float(qty_str)
                             counter += 1
                             balance_state = 'changed'
-                            safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy)
+                            safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy, safe_mode)
         except Exception as e:
             logger.info(f"Unexpected error: {e} (will retry in {interval}s)")
 

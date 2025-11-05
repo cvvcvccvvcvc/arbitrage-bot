@@ -1,3 +1,11 @@
 # .gitignore
 .env
 __pycache__
+
+volatility.csv
+fast_test.py
+
+
+trade_logs/analyze_trades.ipynb
+trade_logs/analyze_trades.ipynb
+

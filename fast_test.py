@@ -28,6 +28,9 @@ TRADE_LOG_PATH = "trade_logs/trades.csv"
 
 client = Client(API_KEY, API_SECRET, requests_params={'timeout': 30})
 
-current_price = 0.17
-twap = 0.18
-print((current_price - twap) / current_price < -0.005)
+
+
+realized = 0.1705655017404629
+expected = 0.17007427295969338
+realized_discrepancy_pct = (realized - expected) / expected * 100
+print(realized_discrepancy_pct)

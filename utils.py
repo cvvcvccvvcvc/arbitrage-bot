@@ -106,7 +106,6 @@ def check_trading_possibility(pair, details, calc_additional_info=False):
       discrepancy = abs(dn_ntr / price_pool - 1) * 100
     else:
       discrepancy = 0
-    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy')
     res[pair] = discrepancy
     return res
 
@@ -321,8 +320,7 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
 def rebalance_futures(the_r_mistake):
     return None
 
-def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrepancy_pct):
-    safe_mode = False
+def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrepancy_pct, safe_mode):
     # get from order get_usdt_binance sell_the_binance
     sell_the_binance = float(sell_order['origQty'])
     get_usdt_binance = float(sell_order['cummulativeQuoteQty'])
@@ -371,7 +369,7 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     the_r = trade_info[1]
     realized_buy_price = trade_info[2]
     real_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
-    realized_discrepancy_pct = (realized_buy_price - real_price) / real_price * 100
+    realized_discrepancy_pct = (realized_buy_price - real_price) / realized_buy_price * 100
 
     # check spot - futures discrepancy
     spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
@@ -388,16 +386,18 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     if position_diff_usdt > 6.0:
         logger.info(f"Разница спот − фьючерсы: {position_diff_usdt:.4f} USDT > 6. Продаю на бинансе")
         trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(position_diff, 4), price=None)
-        
+    
+    logger.info(f'реальное расхождение цен {realized_discrepancy_pct:.2f} (+ нам плох. - нам выгоден)')
     if realized_discrepancy_pct > 0:
-        if realized_discrepancy_pct > 0.001 * 100:
+        logger.info(f'дискрепанси больше нуля')
+        if realized_discrepancy_pct > 0.1:
             safe_mode = True
-            logger.warning(f"🚨 Реализованная цена выше реальной на {realized_discrepancy_pct:.3f}%! Остаемся в safe_mode. Следующий тестовый депозит через {delay} сек")
+            logger.info(f"🚨 Реализованная цена выше реальной на {realized_discrepancy_pct:.3f}%! Остаемся в safe_mode. Следующий тестовый депозит через {delay} сек")
             time.sleep(delay)
             return safe_mode
         else:
             safe_mode = True
-            logger.warning(f"Реализованная цена ниже реальной, но не значительно: {realized_discrepancy_pct:.3f}%. Задержимся в safe_mode. Следующий тестовый депозит через {delay} сек")
+            logger.info(f"Реализованная цена ниже реальной, но не значительно: {realized_discrepancy_pct:.3f}%. Задержимся в safe_mode. Следующий тестовый депозит через {delay} сек")
             time.sleep(delay)
             return safe_mode
     else:
