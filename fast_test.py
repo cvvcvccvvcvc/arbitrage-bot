@@ -29,5 +29,5 @@ TRADE_LOG_PATH = "trade_logs/trades.csv"
 client = Client(API_KEY, API_SECRET, requests_params={'timeout': 30})
 
 current_price = 0.17
-twap = 0.17 
+twap = 0.18
 print((current_price - twap) / current_price < -0.005)

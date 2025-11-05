@@ -57,7 +57,7 @@ def compute_annual_volatility(window_seconds, TWAP_PERIOD, interval=1):
     times = np.array([t for t, p in data], dtype=int)
     prices = np.array([p for t, p in data], dtype=float)
 
-    if (times[-1] - times[0]) < window_seconds and (times[-1] - times[0]) < TWAP_PERIOD:
+    if (times[-1] - times[0]) < window_seconds or (times[-1] - times[0]) < TWAP_PERIOD:
         logger.info(f"Недостаточно данных для расчета {times[-1] - times[0]} < {window_seconds} or < {TWAP_PERIOD}")
         return 0, 0
     
@@ -197,7 +197,7 @@ if __name__ == "__main__":
             # twap < cp => trade! twap > cp => not trade!
             twap_decision = (current_price - twap) / current_price < -0.005  # True - не даем торговать (цена падает)
             if vol_decision or twap_decision:
-                logger.info(f"High volatility ({current_vol:.4f} >= {VOL_THRESHOLD}) OR price decline twap {twap:.2f} > price {current_price:.2f}. Skip market checks.")
+                logger.info(f"High volatility ({current_vol:.2f} >= {VOL_THRESHOLD}) OR twap {twap:.4f} >> price {current_price:.4f}")
                 time.sleep(100)
             else:
                 dep_amnt = int(usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18) # 10 ** 18
