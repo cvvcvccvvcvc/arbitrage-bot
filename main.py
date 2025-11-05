@@ -102,22 +102,22 @@ def compute_annual_volatility(window_seconds, TWAP_PERIOD, interval=1):
         return 0.0
     
     vol = float(sigma)
-    csv_path = "volatility.csv"
     if start_t > 0:
-        try:
-            need_header = not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0
-            with open(csv_path, "a", newline="") as f:
-                writer = csv.writer(f)
-                if need_header:
-                    writer.writerow(["timestamp_utc", "window_seconds", "n_ticks", "volatility_annual"])
-                writer.writerow([
-                    datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    window_seconds,
-                    len(prices),
-                    vol
-                ])
-        except Exception as e:
-            print(f"[WARN] Failed to write volatility log: {e}")
+    #     csv_path = "volatility.csv"
+    #     try:
+    #         need_header = not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0
+    #         with open(csv_path, "a", newline="") as f:
+    #             writer = csv.writer(f)
+    #             if need_header:
+    #                 writer.writerow(["timestamp_utc", "window_seconds", "n_ticks", "volatility_annual"])
+    #             writer.writerow([
+    #                 datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    #                 window_seconds,
+    #                 len(prices),
+    #                 vol
+    #             ])
+    #     except Exception as e:
+    #         print(f"[WARN] Failed to write volatility log: {e}")
         return vol, twap
         
 
