@@ -103,21 +103,6 @@ def compute_annual_volatility(window_seconds, TWAP_PERIOD, interval=1):
     
     vol = float(sigma)
     if start_t > 0:
-    #     csv_path = "volatility.csv"
-    #     try:
-    #         need_header = not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0
-    #         with open(csv_path, "a", newline="") as f:
-    #             writer = csv.writer(f)
-    #             if need_header:
-    #                 writer.writerow(["timestamp_utc", "window_seconds", "n_ticks", "volatility_annual"])
-    #             writer.writerow([
-    #                 datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    #                 window_seconds,
-    #                 len(prices),
-    #                 vol
-    #             ])
-    #     except Exception as e:
-    #         print(f"[WARN] Failed to write volatility log: {e}")
         return vol, twap
         
 
@@ -133,7 +118,7 @@ def start_price_ws(api_key, api_secret, symbol='THEUSDT'):
     twm.start_aggtrade_socket(callback=_aggtrade_callback, symbol=symbol)
     return twm
 
-price_window = collections.deque(maxlen=6000)  # храним до 6000 тиков (регулируйте)
+price_window = collections.deque(maxlen=5000)  # храним до 6000 тиков (регулируйте)
 price_lock = threading.Lock()
 
 if __name__ == "__main__":
@@ -179,18 +164,24 @@ if __name__ == "__main__":
     initial_dep_amnt = 130532965053289938844 / 10**18 #usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18 # 10 ** 18
     dep_amnt = initial_dep_amnt
     min_dep_pct = 0.5
-    interval = 60
     counter = 0
     balance_state = None
     the_r_mistake = 0
     safe_mode = True
     VOL_WINDOW_SECONDS = 600
-    VOL_THRESHOLD = 1.6
+    VOL_THRESHOLD = 1.8
     MIN_TICKS_FOR_VOL = 5
-    TWAP_PERIOD = 1200 #
+    TWAP_PERIOD = 1200 
+    long_wait = False
+    zero_discrep_counter = 0
+    zero_discrep_counter_need = 3 # if 3 times 0% disc -> long wait
+    interval = 60
+    long_interval = 600
 
     while not STOP:
         try:
+            if zero_discrep_counter >= zero_discrep_counter_need:
+                long_wait = True
             current_vol, twap = compute_annual_volatility(VOL_WINDOW_SECONDS, TWAP_PERIOD)
             vol_decision = current_vol >= VOL_THRESHOLD or current_vol == 0 # True - не даем торговать (высокая вол)
             current_price = fetch_price_binance(client, 'THEUSDT')
@@ -213,7 +204,12 @@ if __name__ == "__main__":
 
                     res = check_trading_possibility(pair, details) 
                     discrepancy = res['THE-USDT'] 
-                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}')      
+                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}. long_wait {long_wait}, zero_discrep_counter {zero_discrep_counter}')      
+                    if discrepancy == 0:
+                        zero_discrep_counter += 1
+                    else:
+                        zero_discrep_counter = 0
+                        long_wait = False
                     if discrepancy > 0.4:
                         if safe_mode:
                             safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, discrepancy)
@@ -232,8 +228,12 @@ if __name__ == "__main__":
         slept = 0.0
         step = 0.1
         while slept < interval and not STOP:
-            time.sleep(min(step, interval - slept))
-            slept += step
+            if long_wait:
+                time.sleep(min(step, long_interval - slept))
+                slept += step
+            else:
+                time.sleep(min(step, interval - slept))
+                slept += step
         # Перед завершением
     try:
         logger.info(f'накопилось расхождение {the_r_mistake}')
