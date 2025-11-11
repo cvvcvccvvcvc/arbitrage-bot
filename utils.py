@@ -391,16 +391,6 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     
     logger.info(f'реальное расхождение цен {realized_discrepancy_pct:.2f} (+ нам плох. - нам выгоден)')
     if realized_discrepancy_pct > 0:
-        # if realized_discrepancy_pct > 0.1:
-            # safe_mode = True
-            # logger.info(f"🚨 Реализованная цена выше реальной на {realized_discrepancy_pct:.3f}%! Остаемся в safe_mode. Следующий тестовый депозит через {delay} сек")
-            # time.sleep(delay)
-            # return safe_mode
-        # else:
-        #     safe_mode = True
-        #     logger.info(f"Реализованная цена ниже реальной, но не значительно: {realized_discrepancy_pct:.3f}%. Задержимся в safe_mode. Следующий тестовый депозит через {delay} сек")
-        #     time.sleep(delay)
-        #     return safe_mode
         binance_price = fetch_price_binance(client, 'THEUSDT')
         if realized_buy_price > binance_price:
             safe_mode = True
