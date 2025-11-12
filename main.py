@@ -211,30 +211,34 @@ if __name__ == "__main__":
                         zero_discrep_counter = 0
                         long_wait = False
                     if discrepancy > 0.4:
-                        if safe_mode:
-                            safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, discrepancy)
-                        else:
-                            logger.info(f"TRADE")
-                            trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
-                            if trade_info[1]:
-                                qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
-                            the_r_mistake += trade_info[1]/10**18 - float(qty_str)
-                            counter += 1
+                        try:
+                            if safe_mode:
+                                safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, discrepancy)
+                            else:
+                                logger.info(f"TRADE")
+                                trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
+                                if trade_info[1]:
+                                    qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
+                                the_r_mistake += trade_info[1]/10**18 - float(qty_str)
+                                counter += 1
+                                balance_state = 'changed'
+                                safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy, safe_mode)
+                        except Exception as e:
+                            logger.info(f'Error in trade block {e}')
                             balance_state = 'changed'
-                            safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy, safe_mode)
         except Exception as e:
             logger.info(f"Unexpected error: {e} (will retry in {interval}s)")
 
         slept = 0.0
         step = 0.1
-        while slept < interval and not STOP:
-            if long_wait:
+        if long_wait:
+            while slept < long_interval and not STOP:
                 time.sleep(min(step, long_interval - slept))
                 slept += step
-            else:
+        else:
+            while slept < interval and not STOP:
                 time.sleep(min(step, interval - slept))
                 slept += step
-        # Перед завершением
     try:
         logger.info(f'накопилось расхождение {the_r_mistake}')
         twm.stop()

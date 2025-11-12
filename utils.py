@@ -160,29 +160,30 @@ def fetch_output(receipt, MY_ADDRESS):
   return result
 
 def trade(amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
-  dep_token_amnt = int(amnt * 10**18)
-  logger.info(f'deposit {dep_token_amnt} USDT to vault')
-  func = vault.functions.deposit(dep_token_amnt, 0, Web3.to_checksum_address(MY_ADDRESS))
-  receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
+    dep_token_amnt = int(amnt * 10**18)
+    logger.info(f'deposit {dep_token_amnt} USDT to vault')
+    func = vault.functions.deposit(dep_token_amnt, 0, Web3.to_checksum_address(MY_ADDRESS))
+    receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
 
-  lp_balance = lp_contract.functions.balanceOf(MY_ADDRESS).call()
+    time.sleep(1) # чтобы успел точно подтянуться
+    lp_balance = lp_contract.functions.balanceOf(MY_ADDRESS).call()
 
-  logger.info(F'withdraw {lp_balance/10**18} LP from vault')
+    logger.info(F'withdraw {lp_balance/10**18} LP from vault')
 
-  func = vault.functions.withdraw(lp_balance, Web3.to_checksum_address(MY_ADDRESS))
-  withdraw_receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
+    func = vault.functions.withdraw(lp_balance, Web3.to_checksum_address(MY_ADDRESS))
+    withdraw_receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
 
-  output = fetch_output(withdraw_receipt, MY_ADDRESS)
+    output = fetch_output(withdraw_receipt, MY_ADDRESS)
 
-  sqrt_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
-  usdt_d = dep_token_amnt
-  usdt_r = output.get('0x55d398326f99059fF775485246999027B3197955', 0)
-  the_r  = output.get('0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', 0)
-  realized_price = (usdt_d - usdt_r) / the_r
-  price = 1 / (sqrt_price/2**96)**2
-  returned_value_in_pct = (the_r/10**18 * price + usdt_r/10**18) / (dep_token_amnt/10**18)
-  logger.info(f'realized_price {realized_price} (true:{price})  deped {usdt_d} returned {returned_value_in_pct}')
-  return (usdt_r, the_r, realized_price, price)
+    sqrt_price = get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")
+    usdt_d = dep_token_amnt
+    usdt_r = output.get('0x55d398326f99059fF775485246999027B3197955', 0)
+    the_r  = output.get('0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', 0)
+    realized_price = (usdt_d - usdt_r) / the_r
+    price = 1 / (sqrt_price/2**96)**2
+    returned_value_in_pct = (the_r/10**18 * price + usdt_r/10**18) / (dep_token_amnt/10**18)
+    logger.info(f'realized_price {realized_price} (true:{price})  deped {usdt_d} returned {returned_value_in_pct}')
+    return (usdt_r, the_r, realized_price, price)
 
 
 from decimal import Decimal, ROUND_DOWN
