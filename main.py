@@ -177,11 +177,19 @@ if __name__ == "__main__":
     zero_discrep_counter_need = 3 # if 3 times 0% disc -> long wait
     interval = 60
     long_interval = 600
+    last_trade_time = time.time() 
+    SAFE_TIMEOUT = 600  # секунд (10 минут)
+
 
     while not STOP:
         try:
             if zero_discrep_counter >= zero_discrep_counter_need:
                 long_wait = True
+            time_since_trade = time.time() - last_trade_time
+            if time_since_trade > SAFE_TIMEOUT and not safe_mode:
+                safe_mode = True
+                logger.info(f"Safe mode activated: no trades for {time_since_trade:.0f}s (> {SAFE_TIMEOUT}s)")
+
             current_vol, twap = compute_annual_volatility(VOL_WINDOW_SECONDS, TWAP_PERIOD)
             vol_decision = current_vol >= VOL_THRESHOLD or current_vol == 0 # True - не даем торговать (высокая вол)
             current_price = fetch_price_binance(client, 'THEUSDT')
@@ -223,6 +231,8 @@ if __name__ == "__main__":
                                 counter += 1
                                 balance_state = 'changed'
                                 safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy, safe_mode)
+                                last_trade_time = time.time()
+                                logger.info("Trade executed — timer reset for safe mode")
                         except Exception as e:
                             logger.info(f'Error in trade block {e}')
                             balance_state = 'changed'
