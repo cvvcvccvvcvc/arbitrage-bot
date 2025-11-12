@@ -274,7 +274,7 @@ def rebalance(w3, client, MY_ADDRESS, usdt_balance, the_contract, PRIVATE_KEY, C
     logger.info(f'transfer {the_wallet/10**18:.2f} THE to binance')
     transfer_func = the_contract.functions.transfer(dep_address, the_wallet)
     receipt = build_sign_send(transfer_func, w3, CHAIN_ID=CHAIN_ID, PRIVATE_KEY=PRIVATE_KEY, MY_ADDRESS=MY_ADDRESS)
-    delay = 350
+    delay = 600
     logger.info(f'Transfer done. {delay} sec break')
     time.sleep(delay)  # wait for deposit to appear on binance
     return True
@@ -289,24 +289,6 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
             receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
         except:
             return False
-    
-    # check spot - futures discrepancy
-    spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
-    spot_balance = client.get_asset_balance(asset='THE')
-    spot_qty = float(spot_balance['free'])  # доступные для торговли
-    futures_positions = client.futures_position_information()
-    futures_qty = 0.0
-    for pos in futures_positions:
-        if pos['symbol'] == 'THEUSDT':
-            futures_qty = float(pos['positionAmt'])  # может быть отрицательным (шорт)
-            break
-    position_diff = spot_qty + futures_qty
-    position_diff_usdt = position_diff * spot_price
-    logger.info(f'spot {spot_qty:.4f}, futures {futures_qty:.4f}. diff {position_diff}. usdt_diff {position_diff_usdt} ')
-    if position_diff_usdt > 6.0:
-        logger.info(f"Разница спот − фьючерсы: {position_diff_usdt:.4f} USDT > 6. Продаю на бинансе")
-        trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(position_diff, 4), price=None)
-    
 
     # CHECK WALLET
     usdt_balance_wallet = usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18
@@ -328,6 +310,23 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
         try:
             res = rebalance(w3, client, MY_ADDRESS, usdt_balance_binance, the_contract, PRIVATE_KEY, CHAIN_ID)
             if res:
+                # check spot - futures discrepancy (with good reserves)
+                spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
+                spot_balance = client.get_asset_balance(asset='THE')
+                spot_qty = float(spot_balance['free'])  # доступные для торговли
+                futures_positions = client.futures_position_information()
+                futures_qty = 0.0
+                for pos in futures_positions:
+                    if pos['symbol'] == 'THEUSDT':
+                        futures_qty = float(pos['positionAmt'])  # может быть отрицательным (шорт)
+                        break
+                position_diff = spot_qty + futures_qty
+                position_diff_usdt = position_diff * spot_price
+                logger.info(f'spot {spot_qty:.4f}, futures {futures_qty:.4f}. diff {position_diff}. usdt_diff {position_diff_usdt} ')
+                if position_diff_usdt > 6.0:
+                    logger.info(f"Разница спот − фьючерсы: {position_diff_usdt:.4f} USDT > 6. Продаю на бинансе")
+                    trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(position_diff, 4), price=None)
+                
                 return 'ok'
             else:
                 return False
@@ -359,25 +358,49 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
         ts /= 1000
     timestamp_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
 
+    # --- Новый блок: создание директории, если её нет ---
+    log_dir = os.path.dirname(TRADE_LOG_PATH)
+    if log_dir and not os.path.exists(log_dir):
+        try:
+            os.makedirs(log_dir, exist_ok=True)
+            logging.info(f"Создана директория для логов: {log_dir}")
+        except OSError as e:
+            logging.error(f"Не удалось создать директорию {log_dir}: {e}")
+
     file_exists = os.path.exists(TRADE_LOG_PATH)
-    with open(TRADE_LOG_PATH, "a", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        if not file_exists:
-            writer.writerow(["timestamp", 'deposit_usdt', 'get_usdt', 'get_the', 'realized_buy_price', 
-                             'sell_the_binance', 'get_usdt_binance', 'realized_sell_price', 'expected_discrepancy_pct', 
-                             'realized_discrepancy_pct', 'USDT_left', 'THE_left', 'VALUE_left', 'gas_fees', 'PnL_with_gas', 'PnL_with_gas_pct'])
-        writer.writerow([
-            timestamp_str, dep_amnt, get_usdt_wallet, get_the_wallet, realized_buy_price, 
-            sell_the_binance, get_usdt_binance, realized_sell_price, expected_discrepancy_pct, 
-            realized_discrepancy_pct, USDT_left, THE_left, VALUE_left, gas_fees, PnL_with_gas, PnL_with_gas_pct
-        ])
-        if realized_discrepancy_pct < 0:
-            safe_mode = True
-            logger.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
-            if realized_sell_price < realized_buy_price:
-                logger.info(f'Потому что купили за {realized_buy_price:.5f} < {realized_sell_price:.5f} ')
-            return safe_mode 
-    return safe_mode 
+    # Открытие файла и запись данных
+    try:
+        with open(TRADE_LOG_PATH, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            # Запись заголовка, если файл только что создан
+            if not file_exists:
+                writer.writerow([
+                    "timestamp", "deposit_usdt", "get_usdt", "get_the", "realized_buy_price",
+                    "sell_the_binance", "get_usdt_binance", "realized_sell_price",
+                    "expected_discrepancy_pct", "realized_discrepancy_pct",
+                    "USDT_left", "THE_left", "VALUE_left", "gas_fees",
+                    "PnL_with_gas", "PnL_with_gas_pct"
+                ])
+            # Запись строки с данными сделки
+            writer.writerow([
+                timestamp_str, dep_amnt, get_usdt_wallet, get_the_wallet, realized_buy_price,
+                sell_the_binance, get_usdt_binance, realized_sell_price, expected_discrepancy_pct,
+                realized_discrepancy_pct, USDT_left, THE_left, VALUE_left, gas_fees,
+                PnL_with_gas, PnL_with_gas_pct
+            ])
+    except IOError as e:
+        logging.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
+
+    # Логика переключения в safe_mode при убыточной сделке
+    if realized_discrepancy_pct < 0:
+        safe_mode = True
+        logging.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
+        if realized_sell_price < realized_buy_price:
+            logging.info(f"Потому что купили за {realized_buy_price:.5f}, а продали за {realized_sell_price:.5f}")
+        else:
+            logging.info(f'По неизвестной причине (газ / проскальзывание)')
+
+    return safe_mode
 
 def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy):
     logger.info("safe_mode. Тестовая сделка для проверки цены...")

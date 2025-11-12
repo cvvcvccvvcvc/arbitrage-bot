@@ -1,4 +1,4 @@
-from utils import fetch_all_prices, check_trading_possibility, trade, trade_binance, reset_state, rebalance_futures, log_trade, test_trade
+from utils import fetch_all_prices, check_trading_possibility, build_sign_send, trade, trade_binance, reset_state, rebalance_futures, log_trade, test_trade
 import signal
 import csv, os, time
 import datetime
@@ -71,4 +71,12 @@ long_interval = 600
 
 expected_discrepancy = 0.3
 test_amnt = 0.1
-test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy)
+
+
+
+lp_balance = lp_contract.functions.balanceOf(MY_ADDRESS).call()
+
+logger.info(F'withdraw {lp_balance/10**18} LP from vault')
+
+func = vault.functions.withdraw(lp_balance, Web3.to_checksum_address(MY_ADDRESS))
+withdraw_receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
