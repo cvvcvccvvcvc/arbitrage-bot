@@ -231,7 +231,7 @@ if __name__ == "__main__":
                                 counter += 1
                                 balance_state = 'changed'
                                 safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy, safe_mode)
-                                last_trade_time = time.time()
+                            last_trade_time = time.time()
                         except Exception as e:
                             logger.info(f'Error in trade block {e}')
                             balance_state = 'changed'

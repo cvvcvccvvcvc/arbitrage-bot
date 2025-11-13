@@ -293,7 +293,8 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
 
     # CHECK WALLET
     usdt_balance_wallet = usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18
-    wallet = initial_dep_amnt * min_dep_pct <= usdt_balance_wallet
+    wallet = initial_dep_amnt * min_dep_pct <= usdt_balance_wallet # больше минимального депозита
+    the_balance_wallet = the_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18    
 
     # CHECK BINANCE
     account_info = client.get_account()
@@ -302,6 +303,10 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
     the_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
     the_balance_in_usdt = the_balance_binance * the_price # it must be at least 50 % of wallet balance
     binance = the_balance_in_usdt > usdt_balance_wallet * 0.3
+
+    the_balance_wallet_in_usdt = the_balance_wallet * the_price
+    if the_balance_wallet_in_usdt > 5:
+        logger.info(f'THE in wallet {the_balance_wallet_in_usdt} > 5 USDT. Selling it first. Test trade accomulated')
 
     if wallet and binance:
         logger.info(f'Reserves are Good. Wallet:{usdt_balance_wallet:.2f} USDT. MinDep amnt:{initial_dep_amnt * min_dep_pct:.2f}. Binance:{the_balance_in_usdt:.2f} THE (in USD). It is {the_balance_in_usdt/usdt_balance_wallet*100:.2f} %')
