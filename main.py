@@ -84,7 +84,7 @@ def compute_annual_volatility(window_seconds, TWAP_PERIOD, interval=1):
     # 3. лог-доходности
     logrets = np.diff(np.log(interpolated))
     if len(logrets) == 0:
-        return 0.0
+        return 0.0, 0.0
     
     # 4. стандартное отклонение * sqrt(annualizer)
     sigma = np.std(logrets, ddof=1) * np.sqrt(365 * 24 * 60 * 60)
@@ -99,12 +99,24 @@ def compute_annual_volatility(window_seconds, TWAP_PERIOD, interval=1):
     
     # защита от NaN
     if not np.isfinite(sigma):
-        return 0.0
+        return 0.0, 0.0
     
     vol = float(sigma)
     if start_t > 0:
         return vol, twap
         
+def ensure_ws_running(twm, api_key, api_secret, symbol):
+    # если твоя версия ThreadedWebsocketManager не даёт is_alive, можно хранить флаг руками
+    if twm is None:
+        twm = start_price_ws(api_key, api_secret, symbol)
+        logger.info("Started new WebSocket manager")
+        return twm
+
+    # бинансовский TWM не всегда честно говорит, что умер,
+    # но если мы поймали много ошибок от него подряд,
+    # можно его принудительно рестартануть:
+    return twm
+
 
 # --- запуск WebsocketManager до основного цикла ---
 def start_price_ws(api_key, api_secret, symbol='THEUSDT'):
@@ -158,8 +170,7 @@ if __name__ == "__main__":
 
     client = Client(API_KEY, API_SECRET, requests_params={'timeout': 30})
 
-    logger.info("Starting price websocket...")
-    twm = start_price_ws(API_KEY, API_SECRET, symbol='THEUSDT')
+    twm = None
 
     initial_dep_amnt = 130532965053289938844 / 10**18 #usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18 # 10 ** 18
     dep_amnt = initial_dep_amnt
@@ -183,6 +194,7 @@ if __name__ == "__main__":
 
     while not STOP:
         try:
+            twm = ensure_ws_running(twm, API_KEY, API_SECRET, 'THEUSDT')
             if zero_discrep_counter >= zero_discrep_counter_need:
                 long_wait = True
             time_since_trade = time.time() - last_trade_time
