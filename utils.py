@@ -397,7 +397,6 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
     except IOError as e:
         logging.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
 
-    # Логика переключения в safe_mode при убыточной сделке
     if realized_discrepancy_pct < 0:
         safe_mode = True
         logging.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
@@ -417,19 +416,20 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     realized_buy_price = trade_info[2]
     real_price = 1 / (get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")/2**96)**2
     realized_discrepancy_pct = (realized_buy_price - real_price) / realized_buy_price * 100
-    
-    logger.info(f'реальное расхождение цен {realized_discrepancy_pct:.2f} (+ нам плох. - нам выгоден)')
+
+    logger.info(f'расхождение реальной и ожидаемой цены {realized_discrepancy_pct:.2f} (купили дороже / дешевле)')
     if realized_discrepancy_pct > 0:
         binance_price = fetch_price_binance(client, 'THEUSDT')
+        real_dicrepancy = abs(binance_price*(1 - 0.001) / realized_buy_price - 1) * 100
+        logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
         if realized_buy_price > binance_price:
             safe_mode = True
-            logger.info(f'Купили {expected_discrepancy:.4f}. на бинансе {binance_price:.4f}. Остаемся в сейф')
+            logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}. Остаемся в сейф моде')
             return safe_mode
         else:
-            real_dicrepancy = abs(binance_price*(1 - 0.001) / realized_buy_price - 1) * 100
-            if expected_discrepancy > real_dicrepancy:
+            if 0.2 >= real_dicrepancy:
                 safe_mode = False 
-                logger.info(f'Купили выше реальной цены, но это еще может быть выгодно. {expected_discrepancy:.2f} > {real_dicrepancy:.2f}')
+                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.2. Выходим с сейфа')
                 return safe_mode
             else:
                 logger.info(f'не выгодно выходить из сейф мода')
