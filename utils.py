@@ -427,7 +427,7 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
             logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}. Остаемся в сейф моде')
             return safe_mode
         else:
-            if 0.2 >= real_dicrepancy:
+            if 0.2 <= real_dicrepancy:
                 safe_mode = False 
                 logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.2. Выходим с сейфа')
                 return safe_mode
