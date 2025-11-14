@@ -135,7 +135,7 @@ def build_sign_send(func_tx, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS, value=0):
   except Exception as e:
     logger.info(f"estimate_gas failed: {e}")
     gas_est = 300_000
-  tx["gas"] = int(gas_est * 2.5)
+  tx["gas"] = int(gas_est * 1.2)
   signed = w3.eth.account.sign_transaction(tx, PRIVATE_KEY)
   tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
   logger.info(f"tx sent: {tx_hash.hex()}")
