@@ -396,7 +396,7 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
             ])
     except IOError as e:
         logging.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
-
+    logger.info(f'get_usdt_binance {get_usdt_binance}, sell_the_binance {sell_the_binance}, realized_sell_price {realized_sell_price:.2f}, realized_discrepancy_pct {realized_discrepancy_pct:.2f}')
     if realized_discrepancy_pct < 0:
         safe_mode = True
         logging.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
