@@ -179,7 +179,10 @@ def trade(amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
     usdt_d = dep_token_amnt
     usdt_r = output.get('0x55d398326f99059fF775485246999027B3197955', 0)
     the_r  = output.get('0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', 0)
-    realized_price = (usdt_d - usdt_r) / the_r
+    if the_r:
+        realized_price = (usdt_d - usdt_r) / the_r
+    else:
+        logger.info(f'the_r {the_r:5f} output {output}')
     price = 1 / (sqrt_price/2**96)**2
     returned_value_in_pct = (the_r/10**18 * price + usdt_r/10**18) / (dep_token_amnt/10**18)
     logger.info(f'realized_price {realized_price} (true:{price})  deped {usdt_d} returned {returned_value_in_pct}')
@@ -288,6 +291,9 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
         try:
             func = vault.functions.withdraw(lp_balance, Web3.to_checksum_address(MY_ADDRESS))
             receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
+            output = fetch_output(receipt, MY_ADDRESS)
+            the_r  = output.get('0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', 0)
+            trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(the_r/10**18, 4), price=None)
         except:
             return False
 
@@ -304,9 +310,9 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
     the_balance_in_usdt = the_balance_binance * the_price # it must be at least 50 % of wallet balance
     binance = the_balance_in_usdt > usdt_balance_wallet * 0.3
 
-    the_balance_wallet_in_usdt = the_balance_wallet * the_price
-    if the_balance_wallet_in_usdt > 5:
-        logger.info(f'THE in wallet {the_balance_wallet_in_usdt} > 5 USDT. Selling it first. Test trade accomulated')
+    # the_balance_wallet_in_usdt = the_balance_wallet * the_price
+    # if the_balance_wallet_in_usdt > 5:
+    #     logger.info(f'THE in wallet {the_balance_wallet_in_usdt} > 5 USDT. Selling it first. Test trade accomulated')
 
     if wallet and binance:
         logger.info(f'Reserves are Good. Wallet:{usdt_balance_wallet:.2f} USDT. MinDep amnt:{initial_dep_amnt * min_dep_pct:.2f}. Binance:{the_balance_in_usdt:.2f} THE (in USD). It is {the_balance_in_usdt/usdt_balance_wallet*100:.2f} %')
@@ -316,7 +322,7 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
         try:
             res = rebalance(w3, client, MY_ADDRESS, usdt_balance_binance, the_contract, PRIVATE_KEY, CHAIN_ID)
             if res:
-                # check spot - futures discrepancy (with good reserves)
+                # check spot - futures discrepancy (with good reserves). TEST TRADES MISTAKE CLOSES HERE
                 spot_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
                 spot_balance = client.get_asset_balance(asset='THE')
                 spot_qty = float(spot_balance['free'])  # доступные для торговли

@@ -211,7 +211,7 @@ if __name__ == "__main__":
                     balance_state = reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_contract, initial_dep_amnt, min_dep_pct, CHAIN_ID, PRIVATE_KEY)
                 
                 time_since_trade = time.time() - last_trade_time
-                if time_since_trade > SAFE_TIMEOUT:
+                if time_since_trade > SAFE_TIMEOUT and not safe_mode:
                     safe_mode = True
                     logger.info(f"Safe mode activated: no trades for {time_since_trade:.0f}s (> {SAFE_TIMEOUT}s)")
                 if balance_state is not False:
