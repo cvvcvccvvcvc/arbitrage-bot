@@ -197,15 +197,10 @@ if __name__ == "__main__":
             twm = ensure_ws_running(twm, API_KEY, API_SECRET, 'THEUSDT')
             if zero_discrep_counter >= zero_discrep_counter_need:
                 long_wait = True
-            time_since_trade = time.time() - last_trade_time
-            if time_since_trade > SAFE_TIMEOUT and not safe_mode:
-                safe_mode = True
-                logger.info(f"Safe mode activated: no trades for {time_since_trade:.0f}s (> {SAFE_TIMEOUT}s)")
-
+                
             current_vol, twap = compute_annual_volatility(VOL_WINDOW_SECONDS, TWAP_PERIOD)
             vol_decision = current_vol >= VOL_THRESHOLD or current_vol == 0 # True - не даем торговать (высокая вол)
             current_price = fetch_price_binance(client, 'THEUSDT')
-            # twap < cp => trade! twap > cp => not trade!
             twap_decision = (current_price - twap) / current_price < -0.005  # True - не даем торговать (цена падает)
             if vol_decision or twap_decision:
                 logger.info(f"High volatility ({current_vol:.2f} >= {VOL_THRESHOLD}) OR twap {twap:.4f} >> price {current_price:.4f}")
@@ -214,9 +209,11 @@ if __name__ == "__main__":
                 dep_amnt = int(usdt_contract.functions.balanceOf(MY_ADDRESS).call() / 10**18) # 10 ** 18
                 if balance_state is None or balance_state == 'changed': 
                     balance_state = reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_contract, initial_dep_amnt, min_dep_pct, CHAIN_ID, PRIVATE_KEY)
-                if balance_state == 'ok':
-                    rebalance_futures(the_r_mistake)
                 
+                time_since_trade = time.time() - last_trade_time
+                if time_since_trade > SAFE_TIMEOUT:
+                    safe_mode = True
+                    logger.info(f"Safe mode activated: no trades for {time_since_trade:.0f}s (> {SAFE_TIMEOUT}s)")
                 if balance_state is not False:
                     pair_info = fetch_all_prices(monitor, client)
                     pair = 'THE-USDT'
@@ -224,7 +221,7 @@ if __name__ == "__main__":
 
                     res = check_trading_possibility(pair, details) 
                     discrepancy = res['THE-USDT'] 
-                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}. long_wait {long_wait}, zero_discrep_counter {zero_discrep_counter}')      
+                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}. long_wait {long_wait}, zero_discrep_counter {zero_discrep_counter}, last trade: {time_since_trade:.0f}s')      
                     if discrepancy == 0:
                         zero_discrep_counter += 1
                     else:
