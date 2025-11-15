@@ -190,6 +190,7 @@ if __name__ == "__main__":
     long_interval = 600
     last_trade_time = time.time() 
     SAFE_TIMEOUT = 600  # секунд (10 минут)
+    no_wait = False
 
 
     while not STOP:
@@ -230,7 +231,7 @@ if __name__ == "__main__":
                     if discrepancy > 0.4:
                         try:
                             if safe_mode:
-                                safe_mode = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, discrepancy)
+                                safe_mode, no_wait = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, discrepancy)
                             else:
                                 logger.info(f"TRADE")
                                 trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
@@ -249,7 +250,9 @@ if __name__ == "__main__":
 
         slept = 0.0
         step = 0.1
-        if long_wait:
+        if no_wait:
+            no_wait = False
+        elif long_wait:
             while slept < long_interval and not STOP:
                 time.sleep(min(step, long_interval - slept))
                 slept += step

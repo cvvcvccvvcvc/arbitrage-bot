@@ -416,6 +416,7 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
 def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy):
     logger.info("safe_mode. Тестовая сделка для проверки цены...")
     safe_mode = False
+    no_wait = False
     delay = 360
     trade_info = trade(test_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
     the_r = trade_info[1]
@@ -426,23 +427,30 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     logger.info(f'расхождение реальной и ожидаемой цены {realized_discrepancy_pct:.2f} (купили дороже / дешевле)')
     if realized_discrepancy_pct > 0:
         binance_price = fetch_price_binance(client, 'THEUSDT')
-        real_dicrepancy = abs(binance_price*(1 - 0.001) / realized_buy_price - 1) * 100
+        real_dicrepancy = (binance_price * (1 - 0.001) / realized_buy_price - 1) * 100
         logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
         if realized_buy_price > binance_price:
             safe_mode = True
             logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}. Остаемся в сейф моде')
-            return safe_mode
+            return safe_mode, no_wait
         else:
-            if 0.2 <= real_dicrepancy:
+            if 0.35 <= real_dicrepancy:
                 safe_mode = False 
-                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.2. Выходим с сейфа')
-                return safe_mode
+                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.35. Выходим с сейфа')
+                no_wait = True
+                return safe_mode, no_wait
             else:
-                logger.info(f'не выгодно выходить из сейф мода')
+                logger.info(f'Не выгодно выходить из сейф мода')
+                if real_dicrepancy < 0:
+                    logger.info(f'Реальное расхождение < 0. break 4 min')
+                    time.sleep(240)
+                else:
+                    logger.info(f'0.35 > Реальное расхождение > 0. break 2 min') 
+                    time.sleep(120)
                 safe_mode = True
-                return safe_mode
+                return safe_mode, no_wait
     else:
-        return safe_mode
+        return safe_mode, no_wait
 
 
 
