@@ -402,7 +402,6 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
             ])
     except IOError as e:
         logger.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
-    logger.info(f'get_usdt_binance {get_usdt_binance}, sell_the_binance {sell_the_binance}, realized_sell_price {realized_sell_price:.2f}, realized_discrepancy_pct {realized_discrepancy_pct:.2f}')
     if realized_discrepancy_pct < 0:
         safe_mode = True
         logger.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
@@ -432,6 +431,8 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
         if realized_buy_price > binance_price:
             safe_mode = True
             logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}. Остаемся в сейф моде')
+            logger.info(f'break 10 min')
+            time.sleep(600)
             return safe_mode, no_wait
         else:
             if 0.35 <= real_dicrepancy:
