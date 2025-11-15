@@ -6,12 +6,13 @@ import json
 from web3 import Web3
 from binance.client import Client
 from dotenv import load_dotenv
-from logger import setup_logger
+# from logger import setup_logger
 import threading
 import collections
 import time as _time
 import numpy as np
 from binance import ThreadedWebsocketManager
+from logger import logger
 
 STOP = False
 def handle_sigint(signum, frame):
@@ -134,7 +135,7 @@ price_window = collections.deque(maxlen=5000)  # храним до 6000 тико
 price_lock = threading.Lock()
 
 if __name__ == "__main__":
-    logger = setup_logger()
+    # logger = setup_logger()
     load_dotenv()
     GRAPHQL_KEY = os.getenv("GRAPHQL_KEY")
     MY_ADDRESS = Web3.to_checksum_address(os.getenv("MY_ADDRESS"))

@@ -6,10 +6,11 @@ import json
 import requests
 from dotenv import load_dotenv
 from web3 import Web3
-import logging
+# import logging
+from logger import logger
 import csv
 
-logger = logging.getLogger("arb")
+# logger = logging.getLogger("arb")
 load_dotenv()
 GRAPHQL_KEY = os.getenv("GRAPHQL_KEY")
 
@@ -133,14 +134,13 @@ def build_sign_send(func_tx, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS, value=0):
   try:
     gas_est = w3.eth.estimate_gas(tx)
   except Exception as e:
-    logger.info(f"estimate_gas failed: {e}")
+    logger.warning(f"estimate_gas failed: {e}")
     gas_est = 300_000
   tx["gas"] = int(gas_est * 1.2)
   signed = w3.eth.account.sign_transaction(tx, PRIVATE_KEY)
   tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
   logger.info(f"tx sent: {tx_hash.hex()}")
   receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
-#   logger.info("receipt status:", receipt.status)
   return receipt
 
 def fetch_output(receipt, MY_ADDRESS):
@@ -375,9 +375,9 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
     if log_dir and not os.path.exists(log_dir):
         try:
             os.makedirs(log_dir, exist_ok=True)
-            logging.info(f"Создана директория для логов: {log_dir}")
+            logger.info(f"Создана директория для логов: {log_dir}")
         except OSError as e:
-            logging.error(f"Не удалось создать директорию {log_dir}: {e}")
+            logger.error(f"Не удалось создать директорию {log_dir}: {e}")
 
     file_exists = os.path.exists(TRADE_LOG_PATH)
     # Открытие файла и запись данных
@@ -401,15 +401,15 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
                 PnL_with_gas, PnL_with_gas_pct
             ])
     except IOError as e:
-        logging.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
+        logger.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
     logger.info(f'get_usdt_binance {get_usdt_binance}, sell_the_binance {sell_the_binance}, realized_sell_price {realized_sell_price:.2f}, realized_discrepancy_pct {realized_discrepancy_pct:.2f}')
     if realized_discrepancy_pct < 0:
         safe_mode = True
-        logging.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
+        logger.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
         if realized_sell_price < realized_buy_price:
-            logging.info(f"Потому что купили за {realized_buy_price:.5f}, а продали за {realized_sell_price:.5f}")
+            logger.info(f"Потому что купили за {realized_buy_price:.5f}, а продали за {realized_sell_price:.5f}")
         else:
-            logging.info(f'По неизвестной причине (газ / проскальзывание)')
+            logger.info(f'По неизвестной причине (газ / проскальзывание)')
 
     return safe_mode
 
