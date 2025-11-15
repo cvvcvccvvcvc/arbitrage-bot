@@ -361,7 +361,7 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
     USDT_left = get_usdt_wallet + get_usdt_binance
     THE_left = get_the_wallet - sell_the_binance
     VALUE_left = USDT_left + THE_left * realized_sell_price
-    gas_fees = 0.034565 #### МОЖНО ВЫТАЩИТЬ ИЗ РЕСИПТА
+    gas_fees = 0#0.03 * 2 #### МОЖНО ВЫТАЩИТЬ ИЗ РЕСИПТА
     PnL_with_gas = VALUE_left - dep_amnt - gas_fees
     PnL_with_gas_pct = ((VALUE_left - gas_fees) / dep_amnt) * 100 - 100
 
