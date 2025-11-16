@@ -215,7 +215,6 @@ if __name__ == "__main__":
                 time_since_trade = time.time() - last_trade_time
                 if time_since_trade > SAFE_TIMEOUT and not safe_mode:
                     safe_mode = True
-                    logger.info(f"Safe mode activated: no trades for {time_since_trade:.0f}s (> {SAFE_TIMEOUT}s)")
                 if balance_state is not False:
                     pair_info = fetch_all_prices(monitor, client)
                     pair = 'THE-USDT'
@@ -223,7 +222,7 @@ if __name__ == "__main__":
 
                     res = check_trading_possibility(pair, details) 
                     discrepancy = res['THE-USDT'] 
-                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}. long_wait {long_wait}, zero_discrep_counter {zero_discrep_counter}, last trade: {time_since_trade:.0f}s')      
+                    logger.info(f'{pair} has {discrepancy:.4f} % discrepancy. twap {twap:.4f}, vol {current_vol:.4f}. safe {safe_mode}. long_wait {long_wait}')      
                     if discrepancy == 0:
                         zero_discrep_counter += 1
                     else:

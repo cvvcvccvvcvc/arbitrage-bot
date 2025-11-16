@@ -402,14 +402,15 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
             ])
     except IOError as e:
         logger.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
-    if realized_discrepancy_pct < 0:
+    if PnL_with_gas < 0:
         safe_mode = True
-        logger.info("⚠️ Сделка с убытком! Переходим в safe_mode ⚠️")
+        logger.warning("Сделка с убытком! Убыток {PnL_with_gas:.3f}, реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
         if realized_sell_price < realized_buy_price:
             logger.info(f"Потому что купили за {realized_buy_price:.5f}, а продали за {realized_sell_price:.5f}")
         else:
             logger.info(f'По неизвестной причине (газ / проскальзывание)')
-
+    else:
+        logger.success("Прибыльная сделка! Прибыль {PnL_with_gas:.3f}, реализованное расхождение {realized_discrepancy_pct:.2f}")
     return safe_mode
 
 def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy):
@@ -423,35 +424,31 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     real_price = 1 / (get_sqrt_price(w3, POOL_ADDRESS="0x98A0004b8E9fE161369528A2e07De56c15A27D76")/2**96)**2
     realized_discrepancy_pct = (realized_buy_price - real_price) / realized_buy_price * 100
 
-    logger.info(f'расхождение реальной и ожидаемой цены {realized_discrepancy_pct:.2f} (купили дороже / дешевле)')
-    if realized_discrepancy_pct > 0:
-        binance_price = fetch_price_binance(client, 'THEUSDT')
-        real_dicrepancy = (binance_price * (1 - 0.001) / realized_buy_price - 1) * 100
-        logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
-        if realized_buy_price > binance_price:
-            safe_mode = True
-            logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}. Остаемся в сейф моде')
-            logger.info(f'break 10 min')
-            time.sleep(600)
-            return safe_mode, no_wait
-        else:
-            if 0.35 <= real_dicrepancy:
-                safe_mode = False 
-                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.35. Выходим с сейфа')
-                no_wait = True
-                return safe_mode, no_wait
-            else:
-                logger.info(f'Не выгодно выходить из сейф мода')
-                if real_dicrepancy < 0:
-                    logger.info(f'Реальное расхождение < 0. break 4 min')
-                    time.sleep(240)
-                else:
-                    logger.info(f'0.35 > Реальное расхождение > 0. break 2 min') 
-                    time.sleep(120)
-                safe_mode = True
-                return safe_mode, no_wait
-    else:
+    # logger.info(f'расхождение реальной и ожидаемой цены {realized_discrepancy_pct:.2f} (купили дороже / дешевле)')
+    # if realized_discrepancy_pct > 0:
+    binance_price = fetch_price_binance(client, 'THEUSDT')
+    real_dicrepancy = (binance_price * (1 - 0.001) / realized_buy_price - 1) * 100
+    logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
+     
+    if 0.35 <= real_dicrepancy:
+        safe_mode = False 
+        logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.35. Выходим с сейфа')
+        no_wait = True
         return safe_mode, no_wait
+    else:
+        logger.info(f'Не выгодно выходить из сейф мода')
+        if real_dicrepancy < 0:
+            logger.info(f'Реальное расхождение < 0. break 10 min')
+            if realized_buy_price > binance_price:
+                logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}')
+            time.sleep(600)
+        else:
+            logger.info(f'0.35 > Реальное расхождение > 0. break 2 min') 
+            time.sleep(120)
+        safe_mode = True
+        return safe_mode, no_wait
+    # else:
+    #     return safe_mode, no_wait
 
 
 
