@@ -408,13 +408,13 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
         logger.error(f"Ошибка при записи в файл {TRADE_LOG_PATH}: {e}")
     if PnL_with_gas < 0:
         safe_mode = True
-        logger.warning("Сделка с убытком! Убыток {PnL_with_gas:.3f}, реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
+        logger.warning(f"Сделка с убытком! Убыток {PnL_with_gas:.3f}, реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
         if realized_sell_price < realized_buy_price:
             logger.info(f"Потому что купили за {realized_buy_price:.5f}, а продали за {realized_sell_price:.5f}")
         else:
             logger.info(f'По неизвестной причине (газ / проскальзывание)')
     else:
-        logger.success("Прибыльная сделка! Прибыль {PnL_with_gas:.3f}, реализованное расхождение {realized_discrepancy_pct:.2f}")
+        logger.success(f"Прибыльная сделка! Прибыль {PnL_with_gas:.3f}, реализованное расхождение {realized_discrepancy_pct:.2f}")
     return safe_mode
 
 def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy):
