@@ -233,7 +233,7 @@ if __name__ == "__main__":
                             if safe_mode:
                                 safe_mode, no_wait = test_trade(1, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, discrepancy)
                             else:
-                                logger.info(f"TRADE")
+                                logger.info(f"---НАСТОЯЩАЯ СДЕЛКА---")
                                 trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
                                 if trade_info[1]:
                                     qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)

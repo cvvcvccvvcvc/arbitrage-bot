@@ -139,7 +139,7 @@ def build_sign_send(func_tx, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS, value=0):
   tx["gas"] = int(gas_est * 1.2)
   signed = w3.eth.account.sign_transaction(tx, PRIVATE_KEY)
   tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-  logger.info(f"tx sent: {tx_hash.hex()}")
+  logger.debug(f"tx sent: {tx_hash.hex()}")
   receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
   return receipt
 
@@ -184,8 +184,9 @@ def trade(amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY):
     else:
         logger.info(f'the_r {the_r:5f} output {output}')
     price = 1 / (sqrt_price/2**96)**2
-    returned_value_in_pct = (the_r/10**18 * price + usdt_r/10**18) / (dep_token_amnt/10**18)
-    logger.info(f'realized_price {realized_price} (true:{price})  deped {usdt_d} returned {returned_value_in_pct}')
+    the_r_in_usdt = the_r/10**18 * price
+    the_r_pct = the_r_in_usdt / (usdt_r/10**18 + the_r_in_usdt) * 100
+    logger.info(f'realized_price {realized_price} (true:{price}) в THE вернулось {the_r_pct:.2f} %')
     return (usdt_r, the_r, realized_price, price)
 
 
@@ -250,7 +251,9 @@ def trade_binance(client: Client, symbol: str, side: str, quantity: float, price
                 quantity=qty_str,
                 price=str(price)
             )
-        logger.info(f"Ордер успешно создан: {order.get('orderId')}")
+        sell_the_binance = float(order.get('origQty'))
+        get_usdt_binance = float(order.get('cummulativeQuoteQty'))
+        logger.info(f"Продал на бинансе {sell_the_binance:.4f} THE за {get_usdt_binance:.4f} USDT")
         return qty_str, order
 
     except Exception as e:
@@ -414,7 +417,7 @@ def log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, expected_discrep
     return safe_mode
 
 def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy):
-    logger.info("safe_mode. Тестовая сделка для проверки цены...")
+    logger.info("---ТЕСТОВАЯ СДЕЛКА---")
     safe_mode = False
     no_wait = False
     delay = 360
