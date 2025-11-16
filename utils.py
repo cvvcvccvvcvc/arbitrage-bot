@@ -312,6 +312,7 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
     the_price = float(client.get_symbol_ticker(symbol='THEUSDT')['price'])
     the_balance_in_usdt = the_balance_binance * the_price # it must be at least 50 % of wallet balance
     binance = the_balance_in_usdt > usdt_balance_wallet * 0.3
+    # print(f'the_balance_in_usdt {the_balance_in_usdt}, usdt_balance_wallet {usdt_balance_wallet}.')
 
     # the_balance_wallet_in_usdt = the_balance_wallet * the_price
     # if the_balance_wallet_in_usdt > 5:

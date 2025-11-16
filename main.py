@@ -173,7 +173,7 @@ if __name__ == "__main__":
 
     twm = None
 
-    initial_dep_amnt = 252.65 * 10**18
+    initial_dep_amnt = 252.65
     dep_amnt = initial_dep_amnt
     min_dep_pct = 0.5
     counter = 0
