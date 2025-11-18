@@ -135,6 +135,8 @@ def build_sign_send(func_tx, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS, value=0):
     gas_est = w3.eth.estimate_gas(tx)
   except Exception as e:
     logger.warning(f"estimate_gas failed: {e}")
+    if "execution reverted" in str(e):
+        print("REVERT:", str(e))
     gas_est = 300_000
   tx["gas"] = int(gas_est * 1.2)
   signed = w3.eth.account.sign_transaction(tx, PRIVATE_KEY)
@@ -434,11 +436,17 @@ def test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, 
     real_dicrepancy = (binance_price * (1 - 0.001) / realized_buy_price - 1) * 100
     logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
      
-    if 0.35 <= real_dicrepancy:
+    if 1.5 <= real_dicrepancy:
         safe_mode = False 
-        logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.35. Выходим с сейфа')
+        logger.info(f'Есть расхождение {real_dicrepancy:.2f} - выглядит подозрительно. break 10 min')
         no_wait = True
+        time.sleep(600)
         return safe_mode, no_wait
+    elif 0.35 <= real_dicrepancy:
+        safe_mode = False 
+        logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше 0.35. Выходим из сейф мода')
+        no_wait = True
+        return safe_mode, no_wait 
     else:
         logger.info(f'Не выгодно выходить из сейф мода')
         if real_dicrepancy < 0:

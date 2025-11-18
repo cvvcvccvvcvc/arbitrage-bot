@@ -181,7 +181,7 @@ if __name__ == "__main__":
     the_r_mistake = 0
     safe_mode = True
     VOL_WINDOW_SECONDS = 600
-    VOL_THRESHOLD = 1.8
+    VOL_THRESHOLD = 2.2
     MIN_TICKS_FOR_VOL = 5
     TWAP_PERIOD = 1200 
     long_wait = False
