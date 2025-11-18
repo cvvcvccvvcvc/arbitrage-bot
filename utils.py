@@ -298,7 +298,10 @@ def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_c
             receipt = build_sign_send(func, w3, CHAIN_ID, PRIVATE_KEY, MY_ADDRESS)
             output = fetch_output(receipt, MY_ADDRESS)
             the_r  = output.get('0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11', 0)
-            trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(the_r/10**18, 4), price=None)
+            try:
+                trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(the_r/10**18, 4), price=None)
+            except Exception as e:
+                logger.warning(f'unable to sell THE {the_r:.4f} на бинансе (вероятно < 5$)')
         except:
             return False
 

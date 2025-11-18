@@ -1,4 +1,4 @@
-from utils import fetch_price_binance, fetch_all_prices, check_trading_possibility, trade, trade_binance, reset_state, rebalance_futures, log_trade, test_trade
+from utils import fetch_price_binance, fetch_all_prices, check_trading_possibility, trade, trade_binance, reset_state, log_trade, test_trade, rebalance
 import signal
 import csv, os, time
 import datetime
@@ -178,7 +178,6 @@ if __name__ == "__main__":
     min_dep_pct = 0.5
     counter = 0
     balance_state = None
-    the_r_mistake = 0
     safe_mode = True
     VOL_WINDOW_SECONDS = 600
     VOL_THRESHOLD = 2.2
@@ -235,16 +234,34 @@ if __name__ == "__main__":
                             else:
                                 logger.info(f"---НАСТОЯЩАЯ СДЕЛКА---")
                                 trade_info = trade(dep_amnt, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY)
-                                if trade_info[1]:
-                                    qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=round(trade_info[1]/10**18, 4), price=None)
-                                the_r_mistake += trade_info[1]/10**18 - float(qty_str)
+                                the_r = round(trade_info[1]/10**18, 4)
+                                the_r_remains_to_trade = the_r
+
+                                the_spot_balance = client.get_asset_balance(asset='THE')
+                                if the_r_remains_to_trade <= the_spot_balance:
+                                    qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=the_r_remains_to_trade, price=None)
+                                    the_r_remains_to_trade = 0
+                                else:
+                                    trade_qnty = the_spot_balance
+                                    the_r_remains_to_trade = the_r - the_spot_balance
+                                    qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=trade_qnty, price=None)
+                                    account_info = client.get_account()
+                                    usdt_balance_binance = float(next((asset['free'] for asset in account_info['balances'] if asset['asset'] == 'USDT'), None))
+                                    res = rebalance(w3, client, MY_ADDRESS, usdt_balance_binance, the_contract, PRIVATE_KEY, CHAIN_ID)
+                                    the_spot_balance = client.get_asset_balance(asset='THE')
+                                    qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=the_r_remains_to_trade, price=None)
+                                    # combine 2 trades into 1 info -> log trade
+
                                 counter += 1
                                 balance_state = 'changed'
                                 safe_mode = log_trade(TRADE_LOG_PATH, dep_amnt, trade_info, sell_order, discrepancy, safe_mode)
+                                    
+
                             last_trade_time = time.time()
                         except Exception as e:
                             logger.info(f'Error in trade block {e}')
                             balance_state = 'changed'
+                            no_wait = True
         except Exception as e:
             logger.info(f"Unexpected error: {e} (will retry in {interval}s)")
 
@@ -261,7 +278,6 @@ if __name__ == "__main__":
                 time.sleep(min(step, interval - slept))
                 slept += step
     try:
-        logger.info(f'накопилось расхождение {the_r_mistake}')
         twm.stop()
     except Exception:
         pass
