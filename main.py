@@ -237,7 +237,7 @@ if __name__ == "__main__":
                                 the_r = round(trade_info[1]/10**18, 4)
                                 the_r_remains_to_trade = the_r
 
-                                the_spot_balance = client.get_asset_balance(asset='THE')
+                                the_spot_balance = float(client.get_asset_balance(asset='THE')['free'])
                                 if the_r_remains_to_trade <= the_spot_balance:
                                     qty_str, sell_order = trade_binance(client=client, symbol='THEUSDT', side='SELL', quantity=the_r_remains_to_trade, price=None)
                                     the_r_remains_to_trade = 0
