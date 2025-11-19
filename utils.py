@@ -275,27 +275,28 @@ def trade_binance(client: Client, symbol: str, side: str, quantity: float, price
 def rebalance(w3, client, MY_ADDRESS, usdt_balance, the_contract, PRIVATE_KEY, CHAIN_ID):
     # весь usdt выводим с биржи
     network = 'BSC'
-    if usdt_balance < 10:
-        logger.info("USDT на бирже меньше 10, пропускаем ребалансировку")
-        return False
-    result = client.withdraw(
-        coin='USDT',
-        address=MY_ADDRESS,
-        amount=usdt_balance,
-        network=network
-    )
-    logger.info(f'Withdraw {usdt_balance:.2f} USDT from Binance')
+    if usdt_balance > 10:
+        result = client.withdraw(
+            coin='USDT',
+            address=MY_ADDRESS,
+            amount=usdt_balance,
+            network=network
+        )
+        logger.info(f'Withdraw {usdt_balance:.2f} USDT from Binance')
+    else:
+        logger.info(f"USDT на бирже {usdt_balance:.2f} меньше 10. No withdraw")
 
     # всю тену на биржу заводим
     the_wallet = the_contract.functions.balanceOf(MY_ADDRESS).call()
-    logger.info(f'THE in wallet: {the_wallet / 10**18:.2f}')
-    dep_address = Web3.to_checksum_address('0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e')
-    logger.info(f'transfer {the_wallet/10**18:.2f} THE to binance')
-    transfer_func = the_contract.functions.transfer(dep_address, the_wallet)
-    receipt = build_sign_send(transfer_func, w3, CHAIN_ID=CHAIN_ID, PRIVATE_KEY=PRIVATE_KEY, MY_ADDRESS=MY_ADDRESS)
-    delay = 600
-    logger.info(f'Transfer done. {delay} sec break')
-    time.sleep(delay)  # wait for deposit to appear on binance
+    if the_wallet/10**18 > 10:
+        dep_address = Web3.to_checksum_address('0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e')
+        transfer_func = the_contract.functions.transfer(dep_address, the_wallet)
+        receipt = build_sign_send(transfer_func, w3, CHAIN_ID=CHAIN_ID, PRIVATE_KEY=PRIVATE_KEY, MY_ADDRESS=MY_ADDRESS)
+        delay = 600
+        logger.info(f'Transfer {the_wallet / 10**18:.2f} THE to Binance done. {delay} sec break')
+        time.sleep(delay)  # wait for deposit to appear on binance
+    else:
+        logger.info(f'THE in wallet {the_wallet / 10**18:.2f} < 10. No deposit')
     return True
 
 def reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_contract, initial_dep_amnt, min_dep_pct, CHAIN_ID, PRIVATE_KEY):

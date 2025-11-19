@@ -71,4 +71,10 @@ long_interval = 600
 expected_discrepancy = 0.3
 test_amnt = 0.01
 
-print(test_trade(test_amnt, client, MY_ADDRESS, vault, lp_contract, w3, CHAIN_ID, PRIVATE_KEY, expected_discrepancy))
+
+the_wallet = the_contract.functions.balanceOf(MY_ADDRESS).call()
+logger.info(f'THE in wallet: {the_wallet / 10**18:.2f}')
+dep_address = Web3.to_checksum_address('0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e')
+logger.info(f'transfer {the_wallet/10**18:.2f} THE to binance')
+transfer_func = the_contract.functions.transfer(dep_address, the_wallet)
+receipt = build_sign_send(transfer_func, w3, CHAIN_ID=CHAIN_ID, PRIVATE_KEY=PRIVATE_KEY, MY_ADDRESS=MY_ADDRESS)

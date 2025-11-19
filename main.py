@@ -192,7 +192,9 @@ if __name__ == "__main__":
     SAFE_TIMEOUT = 600  # секунд (10 минут)
     no_wait = False
 
-
+    # if balance_state is None or balance_state == 'changed': 
+    #     balance_state = reset_state(w3, client, MY_ADDRESS, vault, lp_contract, usdt_contract, the_contract, initial_dep_amnt, min_dep_pct, CHAIN_ID, PRIVATE_KEY)
+                
     while not STOP:
         try:
             twm = ensure_ws_running(twm, API_KEY, API_SECRET, 'THEUSDT')
