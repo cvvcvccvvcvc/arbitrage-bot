@@ -1,0 +1,262 @@
+import threading
+import time
+from loguru import logger
+
+class ArbBot:
+    def __init__(
+        self,
+        config,
+        rpcClient,
+        BinanceClient,
+        price_stream,
+        vol_service,
+        TradeLogger,
+        scheduler
+    ):
+        self.config = config
+        self.rpcClient = rpcClient
+        self.BinanceClient = BinanceClient
+        self.price_stream = price_stream
+        self.vol_service = vol_service
+        self.TradeLogger = TradeLogger
+        self.scheduler = scheduler
+
+        self.stop_event = threading.Event()
+        self.safe_mode = True
+        self.last_trade_time = time.time()
+        self.balance_state = None
+        self.zero_discrep_counter = 0
+        self.long_wait = False
+        self.no_wait = False
+
+    def stop(self):
+        self.stop_event.set()
+
+    def step(self):
+        # 1) twm -- ensure running
+        self.price_stream.ensure_running()
+        
+        # 2) vol + twap
+        current_vol, twap = self.vol_service.compute(
+            self.config.vol_window_seconds,
+            self.config.twap_period
+        )
+        current_price = self.BinanceClient.get_price(self.BinanceClient.symbol)
+        
+        # vol >= threshold OR == 0 (means no data)
+        vol_decision = current_vol >= self.config.vol_threshold or current_vol == 0 # # if +inf -> always ok
+        # twap >> current_price (means downtrend)
+        twap_decision = (current_price - twap) / current_price < self.config.twap_drawdown_limit # if -inf -> always ok
+
+        if vol_decision or twap_decision:
+            logger.info(
+                f"High volatility ({current_vol:.2f} >= {self.config.vol_threshold})"
+                f"OR twap {twap:.4f} >> price {current_price:.4f}"
+                f"SKIP trade"
+            )
+            self.scheduler.sleep_steped(self.config.vol_wait_seconds, self.stop_event)
+            return
+
+        # 2) balance update
+        deposit_amount = self.rpcClient.get_balance('deposit') / 10**18
+        if self.balance_state is None or self.balance_state == 'changed':
+            self.balance_state = self.reset_state(deposit_amount)
+        
+        # 3) safe_mode по таймауту
+        time_since_trade = time.time() - self.last_trade_time
+        if time_since_trade > self.config.safe_timeout and not self.safe_mode:
+            self.safe_mode = True
+
+        # 4) stop trading
+        if self.balance_state is False:
+            return
+        
+        # 5) fetch price and check trading
+        binance_price = self.BinanceClient.get_price(self.BinanceClient.symbol)
+        pool_price = self.rpcClient.get_price()
+        discrepancy = self.check_trading_possibility(pool_price, binance_price)
+
+        logger.info(f'{self.BinanceClient.symbol} has D={discrepancy:.4f} %. safe {self.safe_mode}. long_wait {self.long_wait}')
+    
+        if discrepancy == 0:
+            self.zero_discrep_counter += 1
+            if self.zero_discrep_counter >= self.config.zero_discrep_counter_need:
+                self.long_wait = True
+        else:
+            self.zero_discrep_counter = 0
+            self.long_wait = False
+
+        if discrepancy <= self.config.discrepancy_global_threshold:
+            return
+        
+        # 6) trade block
+        try:
+            if self.safe_mode:
+                logger.info("---ТЕСТОВАЯ СДЕЛКА---")
+                self.safe_mode, self.no_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
+            else:
+                logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
+                trade_info, sell_order = self.real_trade()
+                self.balance_state = 'changed'
+                self.safe_mode = self.TradeLogger.log_trade(deposit_amount, sell_order, trade_info, discrepancy)
+            self.last_trade_time = time.time()
+        except Exception as e:
+            self.logger.info(f'Error in trade block {e}')
+            self.balance_state = 'changed'
+
+    def run_forever(self):
+        while not self.stop_event.is_set():
+            try:
+                self.step()
+            except Exception as e:
+                self.logger.info(f"Unexpected error in step: {e}")
+            # sleep logic
+            self.scheduler.regular_delay(
+                no_wait=self.no_wait,
+                long_wait=self.long_wait,
+                short_interval=self.config.interval,
+                long_interval=self.config.long_interval,
+                stop_event=self.stop_event
+            )
+        self.price_stream.stop()
+
+    def real_trade(self, deposit_token_amount):
+        trade_info =self.rpcClient.trade(deposit_token_amount)
+        
+        paired_amnt_returned = round(trade_info[1]/10**18, 4)
+        paired_amnt_remains_to_trade = paired_amnt_returned
+
+        paired_amnt_binance = self.BinanceClient.get_balance('paired')
+        if paired_amnt_remains_to_trade <= paired_amnt_binance:
+            _, sell_order = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
+        else:
+            logger.info(f'Не хватает {paired_amnt_binance:.4f} THE на бине, чтобы полностью обработать сделку')
+            logger.info(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} THE')
+            trade_amnt = round(paired_amnt_binance, 4)
+            _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
+            paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
+
+            status = self.rebalance()
+            paired_amnt_binance = 0
+            while paired_amnt_remains_to_trade > paired_amnt_binance:
+                paired_amnt_binance = self.BinanceClient.get_balance('paired')
+                self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
+
+            trade_amnt = round(paired_amnt_remains_to_trade, 4)
+            _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt)
+
+            sell_order = sell_order1
+            sell_order['origQty'] = float(sell_order['origQty'])
+            sell_order['origQty'] += float(sell_order0['origQty'])
+            sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
+            sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
+            
+
+        return trade_info, sell_order
+
+    def test_trade(self, test_deposit_token_amount, expected_discrepancy):
+        safe_mode = False
+        no_wait = False
+        trade_info =self.rpcClient.trade(test_deposit_token_amount)
+        delay = 360
+        paired_amnt_returned_with_decimals = trade_info[1]
+        realized_buy_price = trade_info[2]
+        real_price = self.rpcClient.get_price()
+        
+        binance_price = self.BinanceClient.get_price()
+        real_dicrepancy = (binance_price * (1 - 0.001) / realized_buy_price - 1) * 100
+        logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
+        
+        if self.config.test_trade_big_discrepancy_thr <= real_dicrepancy:
+            safe_mode = False 
+            logger.info(f'Есть расхождение {real_dicrepancy:.2f} - выглядит подозрительно. break {self.config.test_trade_big_discrepancy_sleep} sec')
+            self.scheduler.sleep_steped(seconds=self.config.test_trade_big_discrepancy_sleep, stop_event=self.stop_event)
+            return safe_mode, no_wait
+        elif self.config.test_trade_good_discrepancy_thr <= real_dicrepancy:
+            safe_mode = False 
+            logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Выходим из сейф мода')
+            no_wait = True
+            return safe_mode, no_wait 
+        else:
+            logger.info(f'Не выгодно выходить из сейф мода')
+            if real_dicrepancy < 0:
+                logger.info(f'Реальное расхождение < 0. break {self.config.test_trade_negative_discrepancy_sleep} sec')
+                if realized_buy_price > binance_price:
+                    logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}')
+                time.sleep(self.config.test_trade_negative_discrepancy_sleep)
+            else:
+                logger.info(f'{self.config.test_trade_good_discrepancy_thr} > Реальное расхождение > 0. break {self.config.test_trade_small_discrepancy_sleep} sec') 
+                time.sleep(self.config.test_trade_small_discrepancy_sleep)
+            safe_mode = True
+            return safe_mode, no_wait
+
+    def rebalance(self):
+        # весь usdt выводим с биржи
+        self.BinanceClient.withdraw_token_from_binance(deposit_or_paired='deposit')
+        # всю тену на биржу заводим
+        self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
+        return True
+        
+    def reset_state(self):
+        # check lp balance. if exists - withdraw
+        lp_balance = self.rpcClient.get_balance(deposit_or_withdraw='lp')
+        if lp_balance > 0.01:
+            logger.info(f'LP balance {lp_balance/10**18:.4f} exists. Withdrawing first.')
+            try:
+                receipt = self.rpcClient._withdraw(lp_balance)
+                amounts_dict = self.rpcClient.fetch_output(receipt)
+                paired_returned  = amounts_dict.get(self.rpcClient.paired_token_adress, 0)
+                try:
+                    self.BinanceClient.market_sell(quantity=round(paired_returned / 10**18, 4))
+                except Exception as e:
+                    logger.warning(f'unable to sell THE {paired_returned / 10**18:.4f} на бинансе (вероятно < 5$)')
+            except:
+                return False
+
+        # CHECK BINANCE
+        deposit_balance = self.BinanceClient.get_balance(asset_name=self.rpcClient.deposit_token_name, spot_or_futures='spot')
+        paired_balance = self.BinanceClient.get_balance(asset_name=self.rpcClient.paired_token_name, spot_or_futures='spot')
+        deposit_balance_wallet = self.rpcClient.get_balance('deposit') / 10**18
+        
+        paired_price = self.BinanceClient.get_price()
+        paired_balance_in_deposit = paired_balance * paired_price
+        paired_pct_good = paired_balance_in_deposit > deposit_balance_wallet * self.config.min_paired_pct_binance
+        
+        if paired_pct_good:
+            logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} USDT. Binance:{paired_balance_in_deposit:.2f} THE (in USD). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
+            return 'ok'
+        else:
+            logger.info(f'Reserves are Bad. Wallet:{deposit_balance_wallet:.2f} USDT. Binance:{paired_balance_in_deposit:.2f} THE (in USD). It is {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
+            try:
+                res = self.rebalance()
+                if res:
+                    # check spot - futures discrepancy (with good reserves). TEST TRADES MISTAKE CLOSES HERE
+                    spot_price = self.BinanceClient.get_price()
+                    spot_paired_balance = self.BinanceClient.get_balance('paired')
+                    futures_paired_balance = self.BinanceClient.get_balance('paired', spot_or_futures='futures')
+                    position_diff = spot_paired_balance + futures_paired_balance
+                    position_diff_usdt = position_diff * spot_price
+                    logger.info(f'spot {spot_paired_balance:.4f}, futures {futures_paired_balance:.4f}. diff {position_diff:.4f}. usdt_diff {position_diff_usdt:4f}')
+                    if position_diff_usdt > 6: # better to check min lot size
+                        logger.info(f"Разница спот − фьючерсы: {position_diff_usdt:.4f} USDT > 6. Продаю на бинансе")
+                        self.BinanceClient.market_sell(quantity=round(position_diff, 4))
+                    return 'ok'
+                else:
+                    return False
+            except:
+                logger.info('Reserves are Bad. Rebalance unknown error!')
+                return False
+
+    def check_trading_possibility(self, pool_price, binance_price):
+        binance_fee = self.BinanceClient.taker_fee
+
+        up_ntr = binance_price * (1 + binance_fee)
+        dn_ntr = binance_price * (1 - binance_fee)
+        tradeable = dn_ntr > pool_price
+        if tradeable:
+            discrepancy = abs(dn_ntr / pool_price - 1) * 100
+        else:
+            discrepancy = 0
+        return discrepancy
+
+

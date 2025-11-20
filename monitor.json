@@ -1,12 +1,16 @@
 {
-    "THE-USDT":{
-        "symbol": "THEUSDT",
-        "pool_id": "0x98A0004b8E9fE161369528A2e07De56c15A27D76",
-        "graphql_url": "https://gateway.thegraph.com/api/subgraphs/id/Hnjf3ipVMCkQze3jmHp8tpSMgPmtPnXBR38iM4ix1cLt",
-        "binance_fee": 0.001,
-        "allowed_deposit": "USDT",
-        "abi_path": "abis/0x7FA4ee13f7dCB6BB0DEEa72f24Bb5598AC3f30C5.json",
-        "vault_address": "0x7FA4ee13f7dCB6BB0DEEa72f24Bb5598AC3f30C5",
-        "abi_path_token": "abis/0x55d398326f99059fF775485246999027B3197955.json"
-    }
+    "symbol": "THEUSDT",
+    "pool_id": "0x98A0004b8E9fE161369528A2e07De56c15A27D76",
+    "graphql_url": "https://gateway.thegraph.com/api/subgraphs/id/Hnjf3ipVMCkQze3jmHp8tpSMgPmtPnXBR38iM4ix1cLt",
+    "binance_fee": 0.001,
+    "deposit_token_name": "USDT",
+    "paired_token_name": "THE",
+    "network": "BSC",
+    "vault_address": "0x7FA4ee13f7dCB6BB0DEEa72f24Bb5598AC3f30C5",
+    "abi_path": "ABIs/0x7FA4ee13f7dCB6BB0DEEa72f24Bb5598AC3f30C5.json",
+    "abi_path_token": "ABIs/0x55d398326f99059fF775485246999027B3197955.json",
+    "pool_abi_path": "ABIs/0x98A0004b8E9fE161369528A2e07De56c15A27D76.json",
+    "deposit_token_adress": "0x55d398326f99059fF775485246999027B3197955",
+    "paired_token_adress": "0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11",
+    "CHAIN_ID": 56
 }

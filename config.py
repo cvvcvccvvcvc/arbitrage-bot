@@ -1,0 +1,24 @@
+import json
+from dataclasses import dataclass
+
+@dataclass
+class BotConfig:
+    vol_window_seconds: int = 600
+    vol_threshold: float = 1.8
+    twap_period: int = 1200
+    twap_drawdown_limit: float = -0.005
+    interval: int = 60
+    long_interval: int = 600
+    discrepancy_global_threshold: float = 0.4
+    safe_timeout: int = 600
+    zero_discrep_counter_need: int = 3
+    vol_wait_seconds: int = 100
+    monitor_path: str = 'refactor/monitor.json'
+    min_paired_pct_binance = 0.3,
+    test_trade_big_discrepancy_thr: float = 1.5,
+    test_trade_big_discrepancy_sleep: int = 600,
+    test_trade_good_discrepancy_thr: float = 0.35,
+    test_trade_small_discrepancy_sleep: int = 120,
+    test_trade_negative_discrepancy_sleep: int = 600,
+    test_deposit_token_amount: float = 0.1
+ 

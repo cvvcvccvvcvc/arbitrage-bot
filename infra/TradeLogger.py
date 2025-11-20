@@ -1,0 +1,100 @@
+
+import json
+import time
+import datetime
+import os
+import csv
+from loguru import logger
+
+class TradeLogger:
+    
+    def __init__(self, binanceClient, rpcClient, log_dir_path):
+        self.binanceClient = binanceClient
+        self.rpcClient = rpcClient
+        
+        monitoringDictFilePath = "../monitor.json"
+        with open(monitoringDictFilePath, "r") as f:
+            monitoringDict = json.load(f)
+
+        self.network = monitoringDict['network']
+
+        self.log_dir_path = log_dir_path
+    
+    def prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct): # not tested
+        # deposit_amount - no decimals
+        sell_paired_binance = float(sell_order['origQty'])
+        get_deposit_binance = float(sell_order['cummulativeQuoteQty'])
+        get_deposit_wallet = float(trade_info[0]) / 10**18
+        get_paired_wallet = float(trade_info[1]) / 10**18
+        realized_buy_price = float(trade_info[2])
+
+        deposit_left = get_deposit_wallet + get_deposit_binance
+        paired_left = get_paired_wallet - sell_paired_binance
+        total_value_left = deposit_left + paired_left * realized_sell_price
+
+        gas_deposit_used = trade_info[3]["gasUsed"]
+        gas_deposit_price = trade_info[3].get("effectiveGasPrice") or trade_info[3].get("gasPrice")
+        gas_withdraw_used = trade_info[4]["gasUsed"]
+        gas_withdraw_price = trade_info[3].get("effectiveGasPrice") or trade_info[3].get("gasPrice")
+        if self.network == 'BSC':
+            gas_token_price = self.binanceClient.get_price('BNBUSDT')
+        else:
+            gas_token_price = self.binanceClient.get_price('ETHUSDT')
+        gas_total_cost = gas_token_price * (gas_deposit_used * gas_deposit_price + gas_withdraw_used * gas_withdraw_price) / 10 ** 18
+
+        realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100
+        realized_sell_price = get_deposit_binance / sell_paired_binance
+        
+        paired_futures_last = self.binanceClient.paired_futures_last
+        paired_spot_last = self.binanceClient.paired_spot_last
+        deposit_spot_last = self.binanceClient.deposit_spot_last
+        total_paired_binance = paired_spot_last + paired_futures_last
+        total_paired_in_deposit_binance = total_paired_binance * realized_buy_price
+        total_paired_in_deposit_wallet = self.rpcClient.paired_last * realized_buy_price
+        total_value_in_bot = (total_paired_in_deposit_binance + deposit_amount + deposit_spot_last + total_paired_in_deposit_wallet)
+
+        pnl = total_value_left - deposit_amount
+        pnl_pct = (pnl) / total_value_in_bot
+        pnl_with_gas = pnl - gas_total_cost
+        PnL_with_gas_pct = ((pnl) / total_value_in_bot) * 100 - 100
+
+        ts = sell_order.get("transactTime", int(time.time()))
+        if ts > 1e12:
+            ts /= 1000
+        timestamp_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+
+        trade_details = [
+            timestamp_str, deposit_amount, get_deposit_wallet, get_paired_wallet, realized_buy_price,
+            sell_paired_binance, get_deposit_binance, realized_sell_price, expected_discrepancy_pct,
+            realized_discrepancy_pct, deposit_left, paired_left, total_value_left, gas_total_cost,
+            pnl, pnl_pct, pnl_with_gas, PnL_with_gas_pct        
+        ]
+        return trade_details
+    
+    def write_row(self, trade_details): # not tested
+        log_dir = os.path.dirname(self.log_dir_path)
+        if log_dir and not os.path.exists(log_dir):
+            try:
+                os.makedirs(log_dir, exist_ok=True)
+                logger.info(f"Создана директория для логов: {log_dir}")
+            except OSError as e:
+                logger.error(f"Не удалось создать директорию {log_dir}: {e}")
+        file_exists = os.path.exists(self.log_dir_path)
+
+        try:
+            with open(self.log_dir_path, "a", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                if not file_exists:
+                    writer.writerow([
+                        "timestamp_str", 'deposit_amount', 'get_deposit_wallet', 'get_paired_wallet', 'realized_buy_price',
+                        'sell_paired_binance', 'get_deposit_binance', 'realized_sell_price', 'expected_discrepancy_pct',
+                        'realized_discrepancy_pct', 'deposit_left', 'paired_left', 'total_value_left', 'gas_total_cost',
+                        'pnl', 'pnl_pct', 'pnl_with_gas', 'PnL_with_gas_pct'
+                    ])
+                writer.writerow(trade_details)
+        except IOError as e:
+            logger.error(f"Ошибка при записи в файл {self.log_dir_path}: {e}")
+    
+    def log_trade(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct):
+        trade_details = self.prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct)
+        self.write_row(trade_details)
