@@ -16,6 +16,7 @@ class BotConfig:
     monitor_path: str = 'monitor.json'
     log_dir_path:str = 'trade_logs',
     MY_ADDRESS: str = '0x6236438eba62bb4c297d5db6281b092af6eeae3e'
+    deposit_token_amount = 1 # / full / float - test
     min_paired_pct_binance = 0.3
     test_trade_big_discrepancy_thr: float = 1.5
     test_trade_big_discrepancy_sleep: int = 600

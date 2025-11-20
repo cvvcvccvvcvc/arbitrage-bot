@@ -96,7 +96,11 @@ class ArbBot:
                 self.safe_mode, self.no_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
             else:
                 logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
-                trade_info, sell_order = self.real_trade()
+                if self.config.deposit_token_amount == 'full':
+                    deposit_token_amount = self.rpcClient.get_balance('deposit')
+                else:
+                    deposit_token_amount = self.config.deposit_token_amount
+                trade_info, sell_order = self.real_trade(deposit_token_amount)
                 self.balance_state = 'changed'
                 self.safe_mode = self.TradeLogger.log_trade(deposit_amount, sell_order, trade_info, discrepancy)
             self.last_trade_time = time.time()

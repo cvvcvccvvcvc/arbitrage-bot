@@ -23,14 +23,14 @@ class VolatilityService:
         
         end_t = times[-1]
         start_t = end_t - window_seconds
-        if ts_end == ts_start:
-            return 0.01, float(prices[-1])
         mask = times >= start_t
         times = times[mask]
         prices = prices[mask]
         print('times', times)
     
         ts_start, ts_end = times[0], times[-1]
+        if ts_end == ts_start:
+            return 0.01, float(prices[-1])
         grid = np.arange(ts_start, ts_end + 1, interval)
         interpolated = []
         last_price = prices[-1]
