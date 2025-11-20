@@ -13,12 +13,14 @@ class BotConfig:
     safe_timeout: int = 600
     zero_discrep_counter_need: int = 3
     vol_wait_seconds: int = 100
-    monitor_path: str = 'refactor/monitor.json'
-    min_paired_pct_binance = 0.3,
-    test_trade_big_discrepancy_thr: float = 1.5,
-    test_trade_big_discrepancy_sleep: int = 600,
-    test_trade_good_discrepancy_thr: float = 0.35,
-    test_trade_small_discrepancy_sleep: int = 120,
-    test_trade_negative_discrepancy_sleep: int = 600,
+    monitor_path: str = 'monitor.json'
+    log_dir_path:str = 'trade_logs',
+    MY_ADDRESS: str = '0x6236438eba62bb4c297d5db6281b092af6eeae3e'
+    min_paired_pct_binance = 0.3
+    test_trade_big_discrepancy_thr: float = 1.5
+    test_trade_big_discrepancy_sleep: int = 600
+    test_trade_good_discrepancy_thr: float = 0.35
+    test_trade_small_discrepancy_sleep: int = 120
+    test_trade_negative_discrepancy_sleep: int = 600
     test_deposit_token_amount: float = 0.1
  

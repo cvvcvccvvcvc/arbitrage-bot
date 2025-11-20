@@ -8,12 +8,11 @@ from loguru import logger
 
 class TradeLogger:
     
-    def __init__(self, binanceClient, rpcClient, log_dir_path):
+    def __init__(self, binanceClient, rpcClient, log_dir_path, monitor_path):
         self.binanceClient = binanceClient
         self.rpcClient = rpcClient
         
-        monitoringDictFilePath = "../monitor.json"
-        with open(monitoringDictFilePath, "r") as f:
+        with open(monitor_path, "r") as f:
             monitoringDict = json.load(f)
 
         self.network = monitoringDict['network']
@@ -69,7 +68,18 @@ class TradeLogger:
             realized_discrepancy_pct, deposit_left, paired_left, total_value_left, gas_total_cost,
             pnl, pnl_pct, pnl_with_gas, PnL_with_gas_pct        
         ]
-        return trade_details
+
+        safe_mode = False
+        if pnl < 0:
+            safe_mode = True
+            logger.warning(f"Сделка с убытком! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
+        elif pnl_with_gas < 0:
+            safe_mode = True
+            logger.warning(f"Сделка с убытком! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
+        else:
+            logger.success(f"Прибыльная сделка! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}")
+        
+        return trade_details, safe_mode
     
     def write_row(self, trade_details): # not tested
         log_dir = os.path.dirname(self.log_dir_path)
@@ -96,5 +106,8 @@ class TradeLogger:
             logger.error(f"Ошибка при записи в файл {self.log_dir_path}: {e}")
     
     def log_trade(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct):
-        trade_details = self.prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct)
+        trade_details, safe_mode = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct)
+        
         self.write_row(trade_details)
+        
+        return safe_mode

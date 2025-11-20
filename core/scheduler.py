@@ -16,6 +16,6 @@ class Scheduler:
         if no_wait:
             return
         if long_wait:
-            self.sleep_blocking(long_interval, stop_event)
+            self.sleep_steped(long_interval, stop_event)
         else:
-            self.sleep_blocking(short_interval, stop_event)
+            self.sleep_steped(short_interval, stop_event)

@@ -6,6 +6,8 @@ import time as _time
 import os 
 import json
 from loguru import logger
+import warnings
+import asyncio
 
 class PriceWindow:
     def __init__(self, maxlen=5000):
@@ -44,15 +46,19 @@ class BinancePriceStream:
             self.logger.warning(f"Error in aggtrade_callback: {e}")
 
     def start(self):
-        self.twm = ThreadedWebsocketManager(
-            api_key=self.API_KEY,
-            api_secret=self.API_SECRET
-        )
-        self.twm.start()
-        self.twm.start_aggtrade_socket(
-            callback=self._aggtrade_callback,
-            symbol=self.symbol
-        )
+        try:
+            self.twm = ThreadedWebsocketManager(
+                api_key=self.API_KEY,
+                api_secret=self.API_SECRET
+            )
+            self.twm.start()
+            self.twm.start_aggtrade_socket(
+                callback=self._aggtrade_callback,
+                symbol=self.symbol
+            )
+            logger.info("Started Binance aggtrade websocket")
+        except Exception as e:
+            logger.warning(f"WebSocket failed to start: {e}")
 
     def stop(self):
         try:
@@ -60,6 +66,14 @@ class BinancePriceStream:
                 self.twm.stop()
         except Exception:
             pass
+        
+        # подавляем asyncio errors
+        warnings.filterwarnings("ignore", category=RuntimeWarning)
+        try:
+            asyncio.get_event_loop().close()
+        except Exception:
+            pass
+
 
     def ensure_running(self):
         if self.twm is None:

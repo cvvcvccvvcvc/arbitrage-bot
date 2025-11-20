@@ -19,8 +19,10 @@ def install_signal_handlers(bot):
 
 def run_bot():
     price_window = PriceWindow(maxlen=5000)
-    monitor_path = 'refactor/monitor.json'
-    log_dir_path = "refactor/trade_logs"
+
+    monitor_path = BotConfig.monitor_path
+    log_dir_path = BotConfig.log_dir_path
+
     price_stream = BinancePriceStream(
         price_window=price_window,
         monitor_path=monitor_path
@@ -29,7 +31,7 @@ def run_bot():
     scheduler = Scheduler()
     cex = BinanceClient(monitor_path=monitor_path)
     rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
-    trade_logger = TradeLogger(cex, rpc, log_dir_path)
+    trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)
 
     bot = ArbBot(
         config=BotConfig,
@@ -41,7 +43,7 @@ def run_bot():
         scheduler=scheduler
     )
 
-    install_signal_handlers(bot, logger)
+    install_signal_handlers(bot)
 
     bot.run_forever()
 

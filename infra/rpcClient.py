@@ -17,10 +17,10 @@ class rpcClient:
         self.pool_id = monitoringDict['pool_id']
         self.pool_abi_path = monitoringDict['pool_abi_path']
         self.vault_address = monitoringDict['vault_address']
-        self.vault_abi_path = monitoringDict['abi_path']
+        self.vault_abi_path = monitoringDict['vault_abi_path']
         self.paired_token_adress = monitoringDict['paired_token_adress']
         self.deposit_token_adress = monitoringDict['deposit_token_adress']
-        self.erc_20_abi_path = monitoringDict['abi_path_token']
+        self.erc_20_abi_path = monitoringDict['token_abi_path']
         self.MY_ADDRESS = Web3.to_checksum_address(MY_ADDRESS)
         self.CHAIN_ID = monitoringDict['CHAIN_ID']
         self.PRIVATE_KEY = os.getenv("PRIVATE_KEY")
@@ -29,20 +29,20 @@ class rpcClient:
         self.DEPOSIT_ADDRESS = Web3.to_checksum_address(os.getenv("DEPOSIT_ADDRESS"))
 
         logger.info("Loading  ABIs...")
-        with open(self.vault_address, "r") as f:
+        with open(self.vault_abi_path, "r") as f:
             contract_abi = json.load(f)
         self.vault_contract = self.w3.eth.contract(address=self.vault_address, abi=contract_abi)
         
         with open(self.erc_20_abi_path, "r") as f:
             erc_20_abi = json.load(f)
         self.lp_contract = self.w3.eth.contract(address=self.vault_address, abi=erc_20_abi)
+        self.deposit_token_contract = self.w3.eth.contract(address=self.deposit_token_adress, abi=erc_20_abi)
+        self.paired_token_contract = self.w3.eth.contract(address=self.paired_token_adress, abi=erc_20_abi)
 
         with open(self.pool_abi_path, "r") as f:
             pool_abi = json.load(f)
         self.pool_contract = self.w3.eth.contract(address=self.pool_id, abi=pool_abi)
 
-        self.deposit_token_contract = self.w3.eth.contract(address=self.deposit_token_adress, abi=erc_20_abi)
-        self.paired_token_contract = self.w3.eth.contract(address=self.paired_token_adress, abi=erc_20_abi)
         self.paired_last = self.get_balance('deposit') / 10 ** 18
         logger.info("ABIs загружены")
 

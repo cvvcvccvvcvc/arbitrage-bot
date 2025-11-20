@@ -41,7 +41,7 @@ class ArbBot:
             self.config.vol_window_seconds,
             self.config.twap_period
         )
-        current_price = self.BinanceClient.get_price(self.BinanceClient.symbol)
+        current_price = self.BinanceClient.get_price()
         
         # vol >= threshold OR == 0 (means no data)
         vol_decision = current_vol >= self.config.vol_threshold or current_vol == 0 # # if +inf -> always ok
@@ -50,8 +50,8 @@ class ArbBot:
 
         if vol_decision or twap_decision:
             logger.info(
-                f"High volatility ({current_vol:.2f} >= {self.config.vol_threshold})"
-                f"OR twap {twap:.4f} >> price {current_price:.4f}"
+                f"High volatility ({current_vol:.2f} >= {self.config.vol_threshold}) "
+                f"OR twap {twap:.4f} >> price {current_price:.4f} "
                 f"SKIP trade"
             )
             self.scheduler.sleep_steped(self.config.vol_wait_seconds, self.stop_event)
@@ -72,7 +72,7 @@ class ArbBot:
             return
         
         # 5) fetch price and check trading
-        binance_price = self.BinanceClient.get_price(self.BinanceClient.symbol)
+        binance_price = self.BinanceClient.get_price()
         pool_price = self.rpcClient.get_price()
         discrepancy = self.check_trading_possibility(pool_price, binance_price)
 
@@ -101,7 +101,7 @@ class ArbBot:
                 self.safe_mode = self.TradeLogger.log_trade(deposit_amount, sell_order, trade_info, discrepancy)
             self.last_trade_time = time.time()
         except Exception as e:
-            self.logger.info(f'Error in trade block {e}')
+            logger.info(f'Error in trade block {e}')
             self.balance_state = 'changed'
 
     def run_forever(self):
@@ -109,7 +109,7 @@ class ArbBot:
             try:
                 self.step()
             except Exception as e:
-                self.logger.info(f"Unexpected error in step: {e}")
+                logger.info(f"Unexpected error in step: {e}")
             # sleep logic
             self.scheduler.regular_delay(
                 no_wait=self.no_wait,
