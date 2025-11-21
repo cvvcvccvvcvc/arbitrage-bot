@@ -8,6 +8,8 @@ from loguru import logger
 class rpcClient:
     def __init__(self, monitor_path, MY_ADDRESS): # not tested
         load_dotenv()
+        
+        logger.info(f'Подключаюсь к BSC RPC')
         RPC_URL = os.getenv("BSC_RPC")
         self.w3 = Web3(Web3.HTTPProvider(RPC_URL))
         assert self.w3.is_connected(), "Не удалось подключиться к BSC RPC"
@@ -59,13 +61,13 @@ class rpcClient:
     
     def _deposit(self, amount_with_decimals): # not tested
         func = self.vault_contract.functions.deposit(amount_with_decimals, 0, Web3.to_checksum_address(self.MY_ADDRESS)) # test with 0
-        receipt = self.build_sign_send(func)
+        receipt = self._build_sign_send(func)
         logger.info(f'deposit {amount_with_decimals / 10 ** 18} {self.deposit_token_name} to vault')
         return receipt
 
     def _withdraw(self, lp_amount_with_decimals): # not tested
         func = self.vault_contract.functions.withdraw(lp_amount_with_decimals, Web3.to_checksum_address(self.MY_ADDRESS))
-        receipt = self.build_sign_send(func)
+        receipt = self._build_sign_send(func)
         logger.info(F'withdraw {lp_amount_with_decimals / 10**18} LP tokens from vault')
         return receipt
     

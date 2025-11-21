@@ -14,8 +14,10 @@ class Scheduler:
 
     def regular_delay(self, no_wait, long_wait, short_interval, long_interval, stop_event):
         if no_wait:
-            return
-        if long_wait:
+            pass
+        elif long_wait:
             self.sleep_steped(long_interval, stop_event)
         else:
             self.sleep_steped(short_interval, stop_event)
+            
+        return False

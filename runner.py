@@ -11,7 +11,7 @@ from infra.TradeLogger import TradeLogger
 from loguru import logger
 
 def install_signal_handlers(bot):
-    def _handler(signum):
+    def _handler(signum, frame):
         logger.info(f"Received signal {signum}, stopping...")
         bot.stop()
     signal.signal(signal.SIGINT, _handler)
@@ -29,7 +29,7 @@ def run_bot():
     )
     vol_service = VolatilityService(price_window)
     scheduler = Scheduler()
-    cex = BinanceClient(monitor_path=monitor_path)
+    cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
     rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
     trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)
 

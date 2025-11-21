@@ -26,7 +26,6 @@ class VolatilityService:
         mask = times >= start_t
         times = times[mask]
         prices = prices[mask]
-        print('times', times)
     
         ts_start, ts_end = times[0], times[-1]
         if ts_end == ts_start:
@@ -34,7 +33,6 @@ class VolatilityService:
         grid = np.arange(ts_start, ts_end + 1, interval)
         interpolated = []
         last_price = prices[-1]
-        print('grid', grid)
         i = 0
         for ts in grid:
             while i < len(prices) and times[i] <= ts:
@@ -44,7 +42,6 @@ class VolatilityService:
         interpolated = np.array(interpolated, dtype=float)
 
         logrets = np.diff(np.log(interpolated))
-        print('interpolated', interpolated)
         if len(logrets) == 0:
             return 0.0, 0.0
 

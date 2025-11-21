@@ -58,9 +58,8 @@ class ArbBot:
             return
 
         # 2) balance update
-        deposit_amount = self.rpcClient.get_balance('deposit') / 10**18
         if self.balance_state is None or self.balance_state == 'changed':
-            self.balance_state = self.reset_state(deposit_amount)
+            self.balance_state = self.reset_state()
         
         # 3) safe_mode по таймауту
         time_since_trade = time.time() - self.last_trade_time
@@ -97,15 +96,15 @@ class ArbBot:
             else:
                 logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
                 if self.config.deposit_token_amount == 'full':
-                    deposit_token_amount = self.rpcClient.get_balance('deposit')
+                    deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**18
                 else:
                     deposit_token_amount = self.config.deposit_token_amount
                 trade_info, sell_order = self.real_trade(deposit_token_amount)
                 self.balance_state = 'changed'
-                self.safe_mode = self.TradeLogger.log_trade(deposit_amount, sell_order, trade_info, discrepancy)
+                self.safe_mode = self.TradeLogger.log_trade(deposit_token_amount, sell_order, trade_info, discrepancy)
             self.last_trade_time = time.time()
         except Exception as e:
-            logger.info(f'Error in trade block {e}')
+            logger.info(f'Error in trade block {e}. balance - changed.')
             self.balance_state = 'changed'
 
     def run_forever(self):
@@ -113,9 +112,10 @@ class ArbBot:
             try:
                 self.step()
             except Exception as e:
+                self.no_wait = True
                 logger.info(f"Unexpected error in step: {e}")
-            # sleep logic
-            self.scheduler.regular_delay(
+
+            self.no_wait = self.scheduler.regular_delay(
                 no_wait=self.no_wait,
                 long_wait=self.long_wait,
                 short_interval=self.config.interval,
@@ -127,11 +127,13 @@ class ArbBot:
     def real_trade(self, deposit_token_amount):
         trade_info =self.rpcClient.trade(deposit_token_amount)
         
-        paired_amnt_returned = round(trade_info[1]/10**18, 4)
+        paired_amnt_returned = round(trade_info[1] / 10**18, 4)
         paired_amnt_remains_to_trade = paired_amnt_returned
 
         paired_amnt_binance = self.BinanceClient.get_balance('paired')
+        logger.debug(f'Вернулось {paired_amnt_returned} THE. На бинансе {paired_amnt_binance} THE')
         if paired_amnt_remains_to_trade <= paired_amnt_binance:
+            logger.debug(f'Резервов хватает. продаю')
             _, sell_order = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
         else:
             logger.info(f'Не хватает {paired_amnt_binance:.4f} THE на бине, чтобы полностью обработать сделку')
@@ -185,8 +187,6 @@ class ArbBot:
             logger.info(f'Не выгодно выходить из сейф мода')
             if real_dicrepancy < 0:
                 logger.info(f'Реальное расхождение < 0. break {self.config.test_trade_negative_discrepancy_sleep} sec')
-                if realized_buy_price > binance_price:
-                    logger.info(f'Купили дороже чем на бинансе {realized_buy_price:.4f} > {binance_price:.4f}')
                 time.sleep(self.config.test_trade_negative_discrepancy_sleep)
             else:
                 logger.info(f'{self.config.test_trade_good_discrepancy_thr} > Реальное расхождение > 0. break {self.config.test_trade_small_discrepancy_sleep} sec') 
@@ -203,7 +203,8 @@ class ArbBot:
         
     def reset_state(self):
         # check lp balance. if exists - withdraw
-        lp_balance = self.rpcClient.get_balance(deposit_or_withdraw='lp')
+        lp_balance = self.rpcClient.get_balance(deposit_or_paired='lp')
+        
         if lp_balance > 0.01:
             logger.info(f'LP balance {lp_balance/10**18:.4f} exists. Withdrawing first.')
             try:
@@ -216,10 +217,15 @@ class ArbBot:
                     logger.warning(f'unable to sell THE {paired_returned / 10**18:.4f} на бинансе (вероятно < 5$)')
             except:
                 return False
+            
+        # sell spot if [wallet + binance > futures]
+        wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** 18
+        self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)
+
 
         # CHECK BINANCE
-        deposit_balance = self.BinanceClient.get_balance(asset_name=self.rpcClient.deposit_token_name, spot_or_futures='spot')
-        paired_balance = self.BinanceClient.get_balance(asset_name=self.rpcClient.paired_token_name, spot_or_futures='spot')
+        deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
+        paired_balance = self.BinanceClient.get_balance('paired')
         deposit_balance_wallet = self.rpcClient.get_balance('deposit') / 10**18
         
         paired_price = self.BinanceClient.get_price()
@@ -234,16 +240,6 @@ class ArbBot:
             try:
                 res = self.rebalance()
                 if res:
-                    # check spot - futures discrepancy (with good reserves). TEST TRADES MISTAKE CLOSES HERE
-                    spot_price = self.BinanceClient.get_price()
-                    spot_paired_balance = self.BinanceClient.get_balance('paired')
-                    futures_paired_balance = self.BinanceClient.get_balance('paired', spot_or_futures='futures')
-                    position_diff = spot_paired_balance + futures_paired_balance
-                    position_diff_usdt = position_diff * spot_price
-                    logger.info(f'spot {spot_paired_balance:.4f}, futures {futures_paired_balance:.4f}. diff {position_diff:.4f}. usdt_diff {position_diff_usdt:4f}')
-                    if position_diff_usdt > 6: # better to check min lot size
-                        logger.info(f"Разница спот − фьючерсы: {position_diff_usdt:.4f} USDT > 6. Продаю на бинансе")
-                        self.BinanceClient.market_sell(quantity=round(position_diff, 4))
                     return 'ok'
                 else:
                     return False

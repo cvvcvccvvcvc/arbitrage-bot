@@ -1,0 +1,50 @@
+import signal
+from loguru import logger
+from config import BotConfig
+from infra.bot import ArbBot
+from infra.BinanceClient import BinanceClient
+from infra.rpcClient import rpcClient
+from core.price_stream import PriceWindow, BinancePriceStream
+from core.volatility import VolatilityService
+from core.scheduler import Scheduler
+from infra.TradeLogger import TradeLogger
+from loguru import logger
+
+def install_signal_handlers(bot):
+    def _handler(signum, frame):
+        logger.info(f"Received signal {signum}, stopping...")
+        bot.stop()
+    signal.signal(signal.SIGINT, _handler)
+    signal.signal(signal.SIGTERM, _handler)
+
+def run_bot():
+    price_window = PriceWindow(maxlen=5000)
+
+    monitor_path = BotConfig.monitor_path
+    log_dir_path = BotConfig.log_dir_path
+
+    price_stream = BinancePriceStream(
+        price_window=price_window,
+        monitor_path=monitor_path
+    )
+    vol_service = VolatilityService(price_window)
+    scheduler = Scheduler()
+    rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
+    cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
+    trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)
+
+    # bot = ArbBot(
+    #     config=BotConfig,
+    #     rpcClient=rpc,
+    #     BinanceClient=cex,
+    #     price_stream=price_stream,
+    #     vol_service=vol_service,
+    #     TradeLogger=trade_logger,
+    #     scheduler=scheduler
+    # )
+
+    # install_signal_handlers(bot)
+
+    rpc.deposit_to_binance('paired')
+
+run_bot()
