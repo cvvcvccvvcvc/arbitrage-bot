@@ -18,6 +18,7 @@ class TradeLogger:
         self.network = monitoringDict['network']
 
         self.log_dir_path = log_dir_path
+        self.last_gas_total_cost = 0
     
     def prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct): # not tested
         # deposit_amount - no decimals
