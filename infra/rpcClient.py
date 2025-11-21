@@ -45,7 +45,7 @@ class rpcClient:
             pool_abi = json.load(f)
         self.pool_contract = self.w3.eth.contract(address=self.pool_id, abi=pool_abi)
 
-        self.paired_last = self.get_balance('deposit') / 10 ** 18
+        self.paired_last = self.get_balance('paired') / 10 ** 18
         logger.info("ABIs загружены")
 
     def get_balance(self, deposit_or_paired): # not tested
@@ -53,6 +53,7 @@ class rpcClient:
             balance = self.deposit_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
         elif deposit_or_paired == "paired":
             balance = self.paired_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
+            self.paired_last = balance / 10 ** 18
         elif deposit_or_paired == "lp":
             balance = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         else:

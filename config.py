@@ -15,7 +15,7 @@ class BotConfig:
     long_interval: int = 600
     safe_timeout: int = 600
     monitor_path: str = 'monitor.json'
-    log_dir_path:str = 'trade_logs',
+    log_dir_path:str = 'trade_logs/trades.csv'
     MY_ADDRESS: str = '0x6236438eba62bb4c297d5db6281b092af6eeae3e'
     min_paired_pct_binance = 0.3
     test_trade_big_discrepancy_thr: float = 1.5

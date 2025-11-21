@@ -33,18 +33,24 @@ def run_bot():
     cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
     trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)
 
-    # bot = ArbBot(
-    #     config=BotConfig,
-    #     rpcClient=rpc,
-    #     BinanceClient=cex,
-    #     price_stream=price_stream,
-    #     vol_service=vol_service,
-    #     TradeLogger=trade_logger,
-    #     scheduler=scheduler
-    # )
+    bot = ArbBot(
+        config=BotConfig,
+        rpcClient=rpc,
+        BinanceClient=cex,
+        price_stream=price_stream,
+        vol_service=vol_service,
+        TradeLogger=trade_logger,
+        scheduler=scheduler
+    )
 
-    # install_signal_handlers(bot)
+    install_signal_handlers(bot)
 
-    rpc.deposit_to_binance('paired')
+    discrepancy = 0.5
+    logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
+    deposit_token_amount = 50
+    trade_info, sell_order = bot.real_trade(deposit_token_amount)
+    safe_mode, no_wait = trade_logger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
 
+    print(safe_mode, no_wait)
+# print(BotConfig.log_dir_path[0], BotConfig.log_dir_path.__class__, BotConfig.monitor_path, BotConfig.monitor_path.__class__)
 run_bot()

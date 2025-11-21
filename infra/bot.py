@@ -29,6 +29,9 @@ class ArbBot:
         self.long_wait = False
         self.no_wait = False
 
+        logger.info(f'initial reset state')
+        self.reset_state()
+
     def stop(self):
         self.stop_event.set()
 
@@ -95,13 +98,15 @@ class ArbBot:
                 self.safe_mode, self.no_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
             else:
                 logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
+
                 if self.config.deposit_token_amount == 'full':
                     deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**18
                 else:
                     deposit_token_amount = self.config.deposit_token_amount
+
                 trade_info, sell_order = self.real_trade(deposit_token_amount)
                 self.balance_state = 'changed'
-                self.safe_mode = self.TradeLogger.log_trade(deposit_token_amount, sell_order, trade_info, discrepancy)
+                self.safe_mode = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
             self.last_trade_time = time.time()
         except Exception as e:
             logger.info(f'Error in trade block {e}. balance - changed.')
@@ -173,15 +178,37 @@ class ArbBot:
         real_dicrepancy = (binance_price * (1 - 0.001) / realized_buy_price - 1) * 100
         logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
         
-        if self.config.test_trade_big_discrepancy_thr <= real_dicrepancy:
-            safe_mode = False 
+        get_deposit_wallet = float(trade_info[0]) / 10**18
+        get_paired_wallet = float(trade_info[1]) / 10**18
+        realized_buy_price = float(trade_info[2])
+        sell_paired_binance = get_paired_wallet
+        get_deposit_binance = sell_paired_binance * binance_price # assume sell cur price
+        deposit_left = get_deposit_wallet + get_deposit_binance
+        paired_left = get_paired_wallet - sell_paired_binance
+        total_value_left = deposit_left + paired_left * binance_price
+        pnl = total_value_left - test_deposit_token_amount
+        pnl_pct = pnl / test_deposit_token_amount
+        if self.config.deposit_token_amount == 'full':
+            deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**18
+        else:
+            deposit_token_amount = self.config.deposit_token_amount
+        pnl_real_trade = pnl_pct * deposit_token_amount
+        pnl_real_trade_with_gas = pnl_real_trade - self.TradeLogger.last_gas_total_cost
+        
+        logger.debug(f'потенциальный P&L реальной сделки с газом - {pnl_real_trade_with_gas:.4f}')
+
+        if self.config.test_trade_big_discrepancy_thr <= real_dicrepancy: 
             logger.info(f'Есть расхождение {real_dicrepancy:.2f} - выглядит подозрительно. break {self.config.test_trade_big_discrepancy_sleep} sec')
             self.scheduler.sleep_steped(seconds=self.config.test_trade_big_discrepancy_sleep, stop_event=self.stop_event)
             return safe_mode, no_wait
         elif self.config.test_trade_good_discrepancy_thr <= real_dicrepancy:
-            safe_mode = False 
-            logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Выходим из сейф мода')
-            no_wait = True
+            if pnl_real_trade_with_gas > 0:
+                safe_mode = False 
+                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Выходим из сейф мода')
+                no_wait = True
+            else:
+                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Но потенциальный P&L отрицательный {pnl_real_trade_with_gas:.4f}. break {self.config.test_trade_small_discrepancy_sleep} sec')
+                time.sleep(self.config.test_trade_small_discrepancy_sleep)
             return safe_mode, no_wait 
         else:
             logger.info(f'Не выгодно выходить из сейф мода')

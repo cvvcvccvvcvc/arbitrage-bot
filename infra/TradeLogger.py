@@ -26,23 +26,28 @@ class TradeLogger:
         get_deposit_wallet = float(trade_info[0]) / 10**18
         get_paired_wallet = float(trade_info[1]) / 10**18
         realized_buy_price = float(trade_info[2])
+        realized_sell_price = get_deposit_binance / sell_paired_binance
 
         deposit_left = get_deposit_wallet + get_deposit_binance
         paired_left = get_paired_wallet - sell_paired_binance
         total_value_left = deposit_left + paired_left * realized_sell_price
 
         gas_deposit_used = trade_info[3]["gasUsed"]
-        gas_deposit_price = trade_info[3].get("effectiveGasPrice") or trade_info[3].get("gasPrice")
+        gas_deposit_price = trade_info[3].get("effectiveGasPrice", trade_info[3].get("gasPrice"))
         gas_withdraw_used = trade_info[4]["gasUsed"]
-        gas_withdraw_price = trade_info[3].get("effectiveGasPrice") or trade_info[3].get("gasPrice")
-        if self.network == 'BSC':
-            gas_token_price = self.binanceClient.get_price('BNBUSDT')
-        else:
-            gas_token_price = self.binanceClient.get_price('ETHUSDT')
-        gas_total_cost = gas_token_price * (gas_deposit_used * gas_deposit_price + gas_withdraw_used * gas_withdraw_price) / 10 ** 18
+        gas_withdraw_price = trade_info[4].get("effectiveGasPrice", trade_info[4].get("gasPrice"))
 
+        if self.network == 'BSC':
+            gas_token_price = self.binanceClient.get_price(specific_symbol='BNBUSDT')
+        else: # OR OTHER GAS!
+            gas_token_price = self.binanceClient.get_price(specific_symbol='ETHUSDT')
+        gas_fee_deposit = gas_deposit_used * gas_deposit_price / 10 ** 18
+        gas_fee_withdraw = gas_withdraw_used * gas_withdraw_price / 10 ** 18
+        gas_fee_total = gas_fee_deposit + gas_fee_withdraw
+        gas_total_cost = gas_fee_total * gas_token_price
+        self.last_gas_total_cost = gas_total_cost
+        
         realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100
-        realized_sell_price = get_deposit_binance / sell_paired_binance
         
         paired_futures_last = self.binanceClient.paired_futures_last
         paired_spot_last = self.binanceClient.paired_spot_last
@@ -53,9 +58,9 @@ class TradeLogger:
         total_value_in_bot = (total_paired_in_deposit_binance + deposit_amount + deposit_spot_last + total_paired_in_deposit_wallet)
 
         pnl = total_value_left - deposit_amount
-        pnl_pct = (pnl) / total_value_in_bot
+        pnl_pct = (pnl / total_value_in_bot) * 100
         pnl_with_gas = pnl - gas_total_cost
-        PnL_with_gas_pct = ((pnl) / total_value_in_bot) * 100 - 100
+        PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot) * 100
 
         ts = sell_order.get("transactTime", int(time.time()))
         if ts > 1e12:
