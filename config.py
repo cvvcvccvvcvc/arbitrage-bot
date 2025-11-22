@@ -11,7 +11,7 @@ class BotConfig:
     zero_discrep_counter_need: int = 3
     vol_wait_seconds: int = 10 # 100 / 10 - test
     deposit_token_amount = 'full' # / full / float - test
-    short_interval: int = 10
+    short_interval: int = 60
     interval: int = 60
     long_interval: int = 600
     safe_timeout: int = 600

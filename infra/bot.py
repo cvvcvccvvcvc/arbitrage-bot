@@ -107,7 +107,7 @@ class ArbBot:
                     deposit_token_amount = self.config.deposit_token_amount
                     deposit_token_amount_with_decimal = deposit_token_amount * 10**18
 
-                trade_info, sell_order = self.real_trade(deposit_token_amount_with_decimal, with_decimal=True)
+                trade_info, sell_order = self.real_trade(deposit_token_amount_with_decimal)
                 self.balance_state = 'changed'
                 self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
             self.last_trade_time = time.time()
