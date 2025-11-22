@@ -1,3 +1,4 @@
+import time
 import signal
 from loguru import logger
 from config import BotConfig
@@ -43,14 +44,12 @@ def run_bot():
         scheduler=scheduler
     )
 
-    install_signal_handlers(bot)
+#     install_signal_handlers(bot)
 
-    discrepancy = 0.5
-    logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
-    deposit_token_amount = 50
-    trade_info, sell_order = bot.real_trade(deposit_token_amount)
-    safe_mode, no_wait = trade_logger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
-
-    print(safe_mode, no_wait)
-# print(BotConfig.log_dir_path[0], BotConfig.log_dir_path.__class__, BotConfig.monitor_path, BotConfig.monitor_path.__class__)
-run_bot()
+#     discrepancy = 0.5
+#     logger.info("---ТЕСТОВАЯ СДЕЛКА---")
+#     test_deposit_token_amount = 0.1
+#     bot.test_trade(test_deposit_token_amount, discrepancy)
+#     # 
+# run_bot()
+time.sleep(1)

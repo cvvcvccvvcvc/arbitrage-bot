@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 import os
 import json
 from loguru import logger
+import time
 
 class rpcClient:
     def __init__(self, monitor_path, MY_ADDRESS): # not tested
@@ -11,6 +12,7 @@ class rpcClient:
         
         logger.info(f'Подключаюсь к BSC RPC')
         RPC_URL = os.getenv("BSC_RPC")
+        # logger.info(RPC_URL)
         self.w3 = Web3(Web3.HTTPProvider(RPC_URL))
         assert self.w3.is_connected(), "Не удалось подключиться к BSC RPC"
 
@@ -22,6 +24,7 @@ class rpcClient:
         self.vault_abi_path = monitoringDict['vault_abi_path']
         self.paired_token_adress = monitoringDict['paired_token_adress']
         self.deposit_token_adress = monitoringDict['deposit_token_adress']
+        self.gas_token_adress = monitoringDict['gas_token_adress']
         self.erc_20_abi_path = monitoringDict['token_abi_path']
         self.MY_ADDRESS = Web3.to_checksum_address(MY_ADDRESS)
         self.CHAIN_ID = monitoringDict['CHAIN_ID']
@@ -40,6 +43,7 @@ class rpcClient:
         self.lp_contract = self.w3.eth.contract(address=self.vault_address, abi=erc_20_abi)
         self.deposit_token_contract = self.w3.eth.contract(address=self.deposit_token_adress, abi=erc_20_abi)
         self.paired_token_contract = self.w3.eth.contract(address=self.paired_token_adress, abi=erc_20_abi)
+        self.self.gas_contract = self.w3.eth.contract(address=self.gas_token_adress, abi=erc_20_abi)
 
         with open(self.pool_abi_path, "r") as f:
             pool_abi = json.load(f)
@@ -47,6 +51,8 @@ class rpcClient:
 
         self.paired_last = self.get_balance('paired') / 10 ** 18
         logger.info("ABIs загружены")
+
+        self.need_gas = False
 
     def get_balance(self, deposit_or_paired): # not tested
         if deposit_or_paired == "deposit":
@@ -56,8 +62,11 @@ class rpcClient:
             self.paired_last = balance / 10 ** 18
         elif deposit_or_paired == "lp":
             balance = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
+        elif deposit_or_paired == 'gas':
+            if self.CHAIN_ID == 56:
+                balance = self.gas_contract.functions.balanceOf(self.MY_ADDRESS).call()
         else:
-            raise ValueError("deposit_or_paired должен быть 'deposit' или 'paired' или 'lp'")
+            raise ValueError("deposit_or_paired должен быть 'deposit' или 'paired' или 'lp' или 'gas'")
         return balance
     
     def _deposit(self, amount_with_decimals): # not tested
@@ -69,12 +78,13 @@ class rpcClient:
     def _withdraw(self, lp_amount_with_decimals): # not tested
         func = self.vault_contract.functions.withdraw(lp_amount_with_decimals, Web3.to_checksum_address(self.MY_ADDRESS))
         receipt = self._build_sign_send(func)
-        logger.info(F'withdraw {lp_amount_with_decimals / 10**18} LP tokens from vault')
+        logger.info(F'withdraw {lp_amount_with_decimals / 10**18:.2f} LP tokens from vault')
         return receipt
     
     def trade(self, deposit_token_amount): # not tested
         deposit_token_amount_with_decimals = int(deposit_token_amount * 10**18) # decimals should be dynamic
         deposit_receipt = self._deposit(deposit_token_amount_with_decimals)
+        time.sleep(1)
         
         lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         withdraw_receipt = self._withdraw(lp_balance_with_decimals)
@@ -88,7 +98,7 @@ class rpcClient:
         price = self.get_price()
         paired_returned_in_deposit = paired_amnt_returned_with_decimals/10**18 * price
         paired_returned_pct = paired_returned_in_deposit / (deposit_amnt_returned_with_decimals/10**18 + paired_returned_in_deposit) * 100
-        logger.info(f'realized_price {realized_price} (true:{price}) в THE вернулось {paired_returned_pct:.2f} %')
+        logger.info(f'realized_price {realized_price:.4f} (true:{price:.4f}) в THE вернулось {paired_returned_pct:.2f} %')
         return (deposit_amnt_returned_with_decimals, paired_amnt_returned_with_decimals, realized_price, deposit_receipt, withdraw_receipt)
     
     def get_price(self): # not tested
@@ -118,34 +128,27 @@ class rpcClient:
             "chainId": self.CHAIN_ID,
             "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price,
         }
-        tx = func_tx.build_transaction(tx_dict)
+        try:
+            tx = func_tx.build_transaction(tx_dict)
+        except Exception as e:
+            logger.warning(f'Ошибка в построении транзакции {e}')
+            if "gas required exceeds allowance" in str(e):
+                logger.warning(f'Кажется, нужен газ. Запрашиваю')
+                self.need_gas = True
         try:
             gas_est = self.w3.eth.estimate_gas(tx)
         except Exception as e:
-            # logger.warning(f"estimate_gas failed: {e}")
-            if "execution reverted" in str(e):
-                print("REVERT:", str(e))
+            logger.warning(f"estimate_gas failed: {e}")
             gas_est = 300_000
         tx["gas"] = int(gas_est * 1.1)
         signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
         try:
             tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
         except Exception as e:
-            self.get_more_gas()
-            logger.warning(f'Ошибка в отправке транзакции. Возможно дело в газе')
+            logger.warning(f'Ошибка в отправке транзакции. {e}')
         receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
         return receipt
-    
-    def get_more_gas(self): # not tested
-        pass
-        # check bnb amount in wallet
-        # if less than threshold:
-        #     заводим USDT на биржу
-        #     чекаем баланс раз в период
-        #     если появился, покупаем BNB
-        #     выводим BNB
-        #     мониторим кошелек. когда придет, идем дальше
-    
+
     def deposit_to_binance(self, deposit_or_paired): # not tested
         if deposit_or_paired not in ["deposit", "paired"]:
             raise ValueError("deposit_or_paired должен быть deposit или paired")

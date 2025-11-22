@@ -88,10 +88,10 @@ class BinanceClient:
         adj_qty = self._floor_to_step(qty, step)
         adj_qty_in_quote = adj_qty * Decimal(self.get_price())
         if adj_qty_in_quote < min_q:
-            logger.info(f"После округления количество {adj_qty_in_quote} < minQty {min_q}. Попробуйте увеличить quantity.")
+            logger.info(f"малый объем. {adj_qty_in_quote:.2f} < minQty {min_q:.2f}")
             return None
         if adj_qty_in_quote > max_q:
-            logger.info(f"После округления количество {adj_qty_in_quote} > maxQty {max_q}. Уменьшите quantity.")
+            logger.info(f"большой объем. {adj_qty_in_quote:.2f} > maxQty {max_q:.2f}")
             return None
 
         qty_str = format(adj_qty, 'f')

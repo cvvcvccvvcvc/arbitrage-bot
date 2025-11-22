@@ -106,7 +106,7 @@ class ArbBot:
 
                 trade_info, sell_order = self.real_trade(deposit_token_amount)
                 self.balance_state = 'changed'
-                self.safe_mode = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
+                self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
             self.last_trade_time = time.time()
         except Exception as e:
             logger.info(f'Error in trade block {e}. balance - changed.')
@@ -249,6 +249,9 @@ class ArbBot:
         wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** 18
         self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)
 
+        # gas 
+        if self.rpcClient.need_gas:
+            self.get_more_gas(self.config.gas_amount_buy)
 
         # CHECK BINANCE
         deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
@@ -285,5 +288,38 @@ class ArbBot:
         else:
             discrepancy = 0
         return discrepancy
+    
+    def get_more_gas(self, amount_in_usdt): # not tested
+        pass
+        # Очень много тонкостей + опасная фунция без тестов
+        
+        # logger.info(f"Buying BNB on Binance...")
+        # order = self.BinanceClient.client.make_order(
+        #     symbol="BNBUSDT",
+        #     quoteOrderQty=str(amount_in_usdt)
+        # )
+
+        # bought_bnb = float(order["executedQty"])
+
+        # # 2) Withdraw to wallet
+        # logger.info(f"Withdrawing {bought_bnb:.5f} BNB to wallet {self.MY_ADDRESS}...")
+        # wd = self.client.withdraw(
+        #     coin="BNB",
+        #     network="BSC",
+        #     address=self.MY_ADDRESS,
+        #     amount=bought_bnb
+        # )
+
+        # logger.info(f"BNB withdrawal tx: {wd}")
+
+        # return True
+        # # check bnb amount in wallet
+        # # if less than threshold:
+        # #     заводим USDT на биржу
+        # #     чекаем баланс раз в период
+        # #     если появился, покупаем BNB
+        # #     выводим BNB
+        # #     мониторим кошелек. когда придет, идем дальше
+    
 
 
