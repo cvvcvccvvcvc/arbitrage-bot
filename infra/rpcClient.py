@@ -43,7 +43,7 @@ class rpcClient:
         self.lp_contract = self.w3.eth.contract(address=self.vault_address, abi=erc_20_abi)
         self.deposit_token_contract = self.w3.eth.contract(address=self.deposit_token_adress, abi=erc_20_abi)
         self.paired_token_contract = self.w3.eth.contract(address=self.paired_token_adress, abi=erc_20_abi)
-        self.self.gas_contract = self.w3.eth.contract(address=self.gas_token_adress, abi=erc_20_abi)
+        self.gas_contract = self.w3.eth.contract(address=self.gas_token_adress, abi=erc_20_abi)
 
         with open(self.pool_abi_path, "r") as f:
             pool_abi = json.load(f)
