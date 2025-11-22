@@ -100,11 +100,13 @@ class ArbBot:
                 logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
 
                 if self.config.deposit_token_amount == 'full':
-                    deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**18
+                    deposit_token_amount_with_decimal = self.rpcClient.get_balance('deposit')
+                    deposit_token_amount = deposit_token_amount_with_decimal / 10**18
                 else:
                     deposit_token_amount = self.config.deposit_token_amount
+                    deposit_token_amount_with_decimal = deposit_token_amount * 10**18
 
-                trade_info, sell_order = self.real_trade(deposit_token_amount)
+                trade_info, sell_order = self.real_trade(deposit_token_amount_with_decimal, with_decimal=True)
                 self.balance_state = 'changed'
                 self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
             self.last_trade_time = time.time()
@@ -130,7 +132,7 @@ class ArbBot:
         self.price_stream.stop()
 
     def real_trade(self, deposit_token_amount):
-        trade_info =self.rpcClient.trade(deposit_token_amount)
+        trade_info =self.rpcClient.trade(deposit_token_amount, with_decimal=True)
         
         paired_amnt_returned = round(trade_info[1] / 10**18, 4)
         paired_amnt_remains_to_trade = paired_amnt_returned
@@ -292,7 +294,7 @@ class ArbBot:
     def get_more_gas(self, amount_in_usdt): # not tested
         pass
         # Очень много тонкостей + опасная фунция без тестов
-        
+
         # logger.info(f"Buying BNB on Binance...")
         # order = self.BinanceClient.client.make_order(
         #     symbol="BNBUSDT",

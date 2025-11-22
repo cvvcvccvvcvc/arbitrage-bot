@@ -81,8 +81,12 @@ class rpcClient:
         logger.info(F'withdraw {lp_amount_with_decimals / 10**18:.2f} LP tokens from vault')
         return receipt
     
-    def trade(self, deposit_token_amount): # not tested
-        deposit_token_amount_with_decimals = int(deposit_token_amount * 10**18) # decimals should be dynamic
+    def trade(self, deposit_token_amount, with_decimal=False): # not tested
+        # deposit_token_amount - NO DECIMAL
+        if with_decimal:
+            deposit_token_amount_with_decimals = deposit_token_amount
+        else:
+            deposit_token_amount_with_decimals = int(deposit_token_amount) * 10**18 # decimals should be dynamic
         deposit_receipt = self._deposit(deposit_token_amount_with_decimals)
         time.sleep(1)
         

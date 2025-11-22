@@ -52,4 +52,7 @@ def run_bot():
 #     bot.test_trade(test_deposit_token_amount, discrepancy)
 #     # 
 # run_bot()
-time.sleep(1)
+from decimal import Decimal 
+amnt = 500.9990
+amnt_int = int(amnt) * 10**18
+print(amnt_int)
