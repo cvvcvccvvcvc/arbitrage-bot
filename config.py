@@ -7,7 +7,7 @@ class BotConfig:
     vol_threshold: float = 2.2 # 2.2 / 10 - test
     twap_period: int = 1200 # 1200 / 100 - test
     twap_drawdown_limit: float = -0.005 # -0.005 / -100 - test
-    discrepancy_global_threshold: float = 0.4
+    discrepancy_global_threshold: float = 0.15
     zero_discrep_counter_need: int = 3
     vol_wait_seconds: int = 10 # 100 / 10 - test
     deposit_token_amount = 'full' # / full / float - test
@@ -21,7 +21,7 @@ class BotConfig:
     min_paired_pct_binance = 0.26
     test_trade_big_discrepancy_thr: float = 1.5
     test_trade_big_discrepancy_sleep: int = 600
-    test_trade_good_discrepancy_thr: float = 0.35
+    test_trade_good_discrepancy_thr: float = 0.15
     test_trade_small_discrepancy_sleep: int = 120
     test_trade_negative_discrepancy_sleep: int = 600
     test_deposit_token_amount: float = 0.1
