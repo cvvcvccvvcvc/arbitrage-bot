@@ -28,7 +28,7 @@ def run_bot():
         monitor_path=monitor_path
     )
     vol_service = VolatilityService(price_window)
-    scheduler = Scheduler()
+    scheduler = Scheduler(config=BotConfig)
     cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
     rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
     trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)

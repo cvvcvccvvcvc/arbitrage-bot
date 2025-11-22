@@ -27,6 +27,7 @@ class ArbBot:
         self.balance_state = None
         self.zero_discrep_counter = 0
         self.long_wait = False
+        self.short_wait = False
         self.no_wait = False
 
         logger.info(f'initial reset state')
@@ -95,7 +96,7 @@ class ArbBot:
         try:
             if self.safe_mode:
                 logger.info("---ТЕСТОВАЯ СДЕЛКА---")
-                self.safe_mode, self.no_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
+                self.safe_mode, self.no_wait, self.short_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
             else:
                 logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
 
@@ -122,11 +123,10 @@ class ArbBot:
                 self.no_wait = True
                 logger.info(f"Unexpected error in step: {e}")
 
-            self.no_wait = self.scheduler.regular_delay(
+            self.no_wait, self.short_wait = self.scheduler.regular_delay(
                 no_wait=self.no_wait,
                 long_wait=self.long_wait,
-                short_interval=self.config.interval,
-                long_interval=self.config.long_interval,
+                short_wait=self.short_wait,
                 stop_event=self.stop_event
             )
         self.price_stream.stop()
@@ -170,8 +170,8 @@ class ArbBot:
     def test_trade(self, test_deposit_token_amount, expected_discrepancy):
         safe_mode = False
         no_wait = False
-        trade_info =self.rpcClient.trade(test_deposit_token_amount)
-        delay = 360
+        short_wait = False
+        trade_info = self.rpcClient.trade(test_deposit_token_amount)
         paired_amnt_returned_with_decimals = trade_info[1]
         realized_buy_price = trade_info[2]
         real_price = self.rpcClient.get_price()
@@ -202,26 +202,26 @@ class ArbBot:
         if self.config.test_trade_big_discrepancy_thr <= real_dicrepancy: 
             logger.info(f'Есть расхождение {real_dicrepancy:.2f} - выглядит подозрительно. break {self.config.test_trade_big_discrepancy_sleep} sec')
             self.scheduler.sleep_steped(seconds=self.config.test_trade_big_discrepancy_sleep, stop_event=self.stop_event)
-            return safe_mode, no_wait
         elif self.config.test_trade_good_discrepancy_thr <= real_dicrepancy:
             if pnl_real_trade_with_gas > 0:
                 safe_mode = False 
                 logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Выходим из сейф мода')
                 no_wait = True
             else:
-                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Но потенциальный P&L отрицательный {pnl_real_trade_with_gas:.4f}. break {self.config.test_trade_small_discrepancy_sleep} sec')
-                time.sleep(self.config.test_trade_small_discrepancy_sleep)
-            return safe_mode, no_wait 
+                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Но потенциальный P&L отрицательный {pnl_real_trade_with_gas:.4f}. short_wait = True')
+                # time.sleep(self.config.test_trade_small_discrepancy_sleep)
+                short_wait = True 
         else:
             logger.info(f'Не выгодно выходить из сейф мода')
             if real_dicrepancy < 0:
                 logger.info(f'Реальное расхождение < 0. break {self.config.test_trade_negative_discrepancy_sleep} sec')
-                time.sleep(self.config.test_trade_negative_discrepancy_sleep)
+                self.scheduler.sleep_steped(seconds=self.config.test_trade_negative_discrepancy_sleep, stop_event=self.stop_event)
             else:
-                logger.info(f'{self.config.test_trade_good_discrepancy_thr} > Реальное расхождение > 0. break {self.config.test_trade_small_discrepancy_sleep} sec') 
-                time.sleep(self.config.test_trade_small_discrepancy_sleep)
+                logger.info(f'{self.config.test_trade_good_discrepancy_thr} > Реальное расхождение > 0. short_wait = True') 
+                # time.sleep(self.config.test_trade_small_discrepancy_sleep)
+                short_wait = True
             safe_mode = True
-            return safe_mode, no_wait
+        return safe_mode, no_wait, short_wait
 
     def rebalance(self):
         # весь usdt выводим с биржи

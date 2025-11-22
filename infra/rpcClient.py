@@ -86,7 +86,9 @@ class rpcClient:
         if with_decimal:
             deposit_token_amount_with_decimals = deposit_token_amount
         else:
-            deposit_token_amount_with_decimals = int(deposit_token_amount) * 10**18 # decimals should be dynamic
+            precision = 4
+            deposit_token_amount_with_decimals = int(deposit_token_amount * 10**precision) * 10**(18-precision) # decimals should be dynamic
+            logger.warning(f'превращаю deposit_token_amount {deposit_token_amount} в deposit_token_amount_with_decimals {deposit_token_amount_with_decimals}')
         deposit_receipt = self._deposit(deposit_token_amount_with_decimals)
         time.sleep(1)
         

@@ -29,7 +29,7 @@ def run_bot():
         monitor_path=monitor_path
     )
     vol_service = VolatilityService(price_window)
-    scheduler = Scheduler()
+    scheduler = Scheduler(config=BotConfig)
     rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
     cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
     trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)
@@ -44,15 +44,12 @@ def run_bot():
         scheduler=scheduler
     )
 
-#     install_signal_handlers(bot)
+    install_signal_handlers(bot)
 
-#     discrepancy = 0.5
-#     logger.info("---ТЕСТОВАЯ СДЕЛКА---")
-#     test_deposit_token_amount = 0.1
-#     bot.test_trade(test_deposit_token_amount, discrepancy)
-#     # 
-# run_bot()
-from decimal import Decimal 
-amnt = 500.9990
-amnt_int = int(amnt) * 10**18
-print(amnt_int)
+    discrepancy = 0.5
+    logger.info("---ТЕСТОВАЯ СДЕЛКА---")
+    test_deposit_token_amount = 0.01
+    safe_mode, no_wait, short_wait = bot.test_trade(test_deposit_token_amount, discrepancy)
+    logger.info(f'safe_mode {safe_mode}, no_wait {no_wait}, short_wait {short_wait}')
+
+run_bot()
