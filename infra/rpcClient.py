@@ -131,22 +131,27 @@ class rpcClient:
             "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS),
             "value": 0,
             "chainId": self.CHAIN_ID,
-            "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price,
+            "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price
         }
         try:
             tx = func_tx.build_transaction(tx_dict)
             gas_est = self.w3.eth.estimate_gas(tx)
-        except Exception as e:
-            gas_est = 300_000
-            logger.error("Gas estimation error:")
-            logger.error(e.args)
-            logger.error(self.w3.eth.call(tx, "latest"))
+        except:
+            time.sleep(5)
+            try:
+                tx = func_tx.build_transaction(tx_dict)
+                gas_est = self.w3.eth.estimate_gas(tx)
+            except Exception as e:
+                gas_est = 300_000
+                logger.error("Gas estimation error:")
+                logger.error(f'{e.args}')
+                logger.error(f'{self.w3.eth.call(tx, "latest")}')
             
-            if "gas required exceeds allowance" in str(e):
-                logger.warning(f'Кажется, нужен газ. Запрашиваю')
-                self.need_gas = True
+                # if "gas required exceeds allowance" in str(e):
+                #     logger.warning(f'Кажется, нужен газ. Запрашиваю')
+                #     self.need_gas = True
 
-        tx["gas"] = int(gas_est * 1.1)
+        tx["gas"] = int(gas_est * 1.05)
         signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
         try:
             tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
