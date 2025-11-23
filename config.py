@@ -11,7 +11,7 @@ class BotConfig:
     short_interval: int
     interval: int
     long_interval: int
-    vol_window_seconds: int
+    deposit_ratio_thershold: float
     time_since_trade_safe_mode: int
     vol_threshold: float
     twap_period: int

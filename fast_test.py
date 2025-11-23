@@ -1,7 +1,6 @@
-import time
 import signal
 from loguru import logger
-from config import BotConfig
+from config import load_bot_config
 from infra.bot import ArbBot
 from infra.BinanceClient import BinanceClient
 from infra.rpcClient import rpcClient
@@ -19,23 +18,24 @@ def install_signal_handlers(bot):
     signal.signal(signal.SIGTERM, _handler)
 
 def run_bot():
+    bot_config = load_bot_config()
     price_window = PriceWindow(maxlen=5000)
 
-    monitor_path = BotConfig.monitor_path
-    log_dir_path = BotConfig.log_dir_path
+    monitor_path = bot_config.monitor_path
+    log_dir_path = bot_config.log_dir_path
 
     price_stream = BinancePriceStream(
         price_window=price_window,
         monitor_path=monitor_path
     )
     vol_service = VolatilityService(price_window)
-    scheduler = Scheduler(config=BotConfig)
-    rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
-    cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=BotConfig.MY_ADDRESS)
+    scheduler = Scheduler(config=bot_config)
+    rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=bot_config.MY_ADDRESS)
+    cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=bot_config.MY_ADDRESS)
     trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)
 
     bot = ArbBot(
-        config=BotConfig,
+        config=bot_config,
         rpcClient=rpc,
         BinanceClient=cex,
         price_stream=price_stream,
@@ -46,10 +46,9 @@ def run_bot():
 
     install_signal_handlers(bot)
 
-    discrepancy = 0.5
-    logger.info("---ТЕСТОВАЯ СДЕЛКА---")
-    test_deposit_token_amount = 0.01
-    safe_mode, no_wait, short_wait = bot.test_trade(test_deposit_token_amount, discrepancy)
-    logger.info(f'safe_mode {safe_mode}, no_wait {no_wait}, short_wait {short_wait}')
+    deposit_ratio = bot.get_current_deposit_ratio()
+    if deposit_ratio > bot.config.deposit_ratio_thershold:
+        bot.long_wait = True
+    print(deposit_ratio, bot.config.deposit_ratio_thershold, bot.long_wait)
 
 run_bot()

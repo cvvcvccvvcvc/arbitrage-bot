@@ -69,7 +69,7 @@ class ArbBot:
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
         self.price_stream.ensure_running()
-        
+
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
         current_vol, twap = self.vol_service.compute(
             self.config.vol_window_seconds,
@@ -86,7 +86,9 @@ class ArbBot:
                 f"OR twap {twap:.4f} >> price {current_price:.4f} "
                 f"SKIP trade"
             )
-            self.scheduler.sleep_steped(self.config.vol_wait_seconds, self.stop_event)
+            longest_twap = self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
+            logger.info(f'BREAK: {longest_twap} sec')
+            self.scheduler.sleep_steped(longest_twap, self.stop_event)
             return True, 0 # # stop, discrepancy
 
         # 3) RESET STATE IF NEEDED
