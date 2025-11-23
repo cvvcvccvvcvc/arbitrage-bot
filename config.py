@@ -27,7 +27,7 @@ class BotConfig:
     test_trade_small_discrepancy_sleep: int
     test_trade_negative_discrepancy_sleep: int
     gas_amount_buy: float
-    vol_wait_seconds: int
+    vol_window_seconds: int
     monitor_path: str
 
 

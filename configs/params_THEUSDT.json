@@ -25,6 +25,6 @@
   "test_trade_negative_discrepancy_sleep": 600,
 
   "gas_amount_buy": 10,
-  "vol_wait_seconds": 10
+  "vol_window_seconds": 600
 }
 
