@@ -105,7 +105,7 @@ class ArbBot:
         binance_price = self.BinanceClient.get_price()
         pool_price = self.rpcClient.get_price()
         discrepancy = self.check_trading_possibility(pool_price, binance_price)
-        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} % | safe {self.safe_mode} | long {self.long_wait} | short {self.short_wait}')
+        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} % | safe {self.safe_mode}')
         # if disc = 0 so long -> long wait
         if discrepancy == 0:
             self.zero_discrep_counter += 1
