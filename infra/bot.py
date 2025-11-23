@@ -94,8 +94,8 @@ class ArbBot:
         # CHECK DEPOSIT RATIO (PNL -CORRELATED)
         deposit_ratio = self.get_current_deposit_ratio()
         if deposit_ratio > self.config.deposit_ratio_thershold:
-            logger.info(f'deposit ratio {deposit_ratio*100:.1f} %') # OR // HUGE BREAK 30 MIN // 1 HOUR // MORE
-            self.long_wait = True
+            logger.info(f'deposit ratio {deposit_ratio*100:.4f} %') # OR // HUGE BREAK 30 MIN // 1 HOUR // MORE
+            self.scheduler.sleep_steped(3600, self.stop_event)
             return True, 0
         
         # 3) RESET STATE IF NEEDED
