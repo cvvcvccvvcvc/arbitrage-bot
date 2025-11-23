@@ -133,5 +133,5 @@ class BinanceClient:
         position_diff_usdt = position_diff * spot_price
         logger.debug(f'spot + wallet {spot_paired_balance + wallet_paired_balance:.2f} ({spot_paired_balance:.0f} + {wallet_paired_balance:.0f}), futures {futures_paired_balance:.2f}. diff {position_diff:.2f}. usdt_diff {position_diff_usdt:2f}')
         if position_diff_usdt > 6: # better to check min lot size
-            logger.debug(f"Разница (spot + wallet) − futures: {position_diff_usdt:.2f} {self.deposit_token_name} > 6. Продаю на бинансе")
+            logger.debug(f"{position_diff_usdt:.2f} {self.deposit_token_name} > 6")
             self.market_sell(quantity=round(position_diff, 4))
