@@ -3,6 +3,8 @@ import time
 from loguru import logger
 
 class ArbBot:
+
+    
     def __init__(
         self,
         config,
@@ -33,70 +35,17 @@ class ArbBot:
         logger.info(f'initial reset state')
         self.reset_state()
 
-    def stop(self):
-        self.stop_event.set()
-
     def step(self):
-        # 1) twm -- ensure running
-        self.price_stream.ensure_running()
         
-        # 2) vol + twap
-        current_vol, twap = self.vol_service.compute(
-            self.config.vol_window_seconds,
-            self.config.twap_period
-        )
-        current_price = self.BinanceClient.get_price()
-        
-        # vol >= threshold OR == 0 (means no data)
-        vol_decision = current_vol >= self.config.vol_threshold or current_vol == 0 # # if +inf -> always ok
-        # twap >> current_price (means downtrend)
-        twap_decision = (current_price - twap) / current_price < self.config.twap_drawdown_limit # if -inf -> always ok
-
-        if vol_decision or twap_decision:
-            logger.info(
-                f"High volatility ({current_vol:.2f} >= {self.config.vol_threshold}) "
-                f"OR twap {twap:.4f} >> price {current_price:.4f} "
-                f"SKIP trade"
-            )
-            self.scheduler.sleep_steped(self.config.vol_wait_seconds, self.stop_event)
-            return
-
-        # 2) balance update
-        if self.balance_state is None or self.balance_state == 'changed':
-            self.balance_state = self.reset_state()
-        
-        # 3) safe_mode по таймауту
-        time_since_trade = time.time() - self.last_trade_time
-        if time_since_trade > self.config.safe_timeout and not self.safe_mode:
-            self.safe_mode = True
-
-        # 4) stop trading
-        if self.balance_state is False:
-            return
-        
-        # 5) fetch price and check trading
-        binance_price = self.BinanceClient.get_price()
-        pool_price = self.rpcClient.get_price()
-        discrepancy = self.check_trading_possibility(pool_price, binance_price)
-
-        logger.info(f'{self.BinanceClient.symbol} has D={discrepancy:.4f} %. safe {self.safe_mode}. long_wait {self.long_wait}')
-    
-        if discrepancy == 0:
-            self.zero_discrep_counter += 1
-            if self.zero_discrep_counter >= self.config.zero_discrep_counter_need:
-                self.long_wait = True
-        else:
-            self.zero_discrep_counter = 0
-            self.long_wait = False
-
-        if discrepancy <= self.config.discrepancy_global_threshold:
+        stop, discrepancy = self.pre_trade_things()
+        if stop:
             return
         
         # 6) trade block
         try:
             if self.safe_mode:
                 logger.info("---ТЕСТОВАЯ СДЕЛКА---")
-                self.safe_mode, self.no_wait, self.short_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
+                self.safe_mode, self.no_wait, self.short_wait, self.long_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
             else:
                 logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
 
@@ -112,8 +61,64 @@ class ArbBot:
                 self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
             self.last_trade_time = time.time()
         except Exception as e:
-            logger.info(f'Error in trade block {e}. balance - changed.')
+            logger.info(f'Error in trade block {e}')
             self.balance_state = 'changed'
+            self.safe_mode = False
+    
+    def pre_trade_things(self):
+        # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
+        self.price_stream.ensure_running()
+        
+        # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
+        current_vol, twap = self.vol_service.compute(
+            self.config.vol_window_seconds,
+            self.config.twap_period)
+        current_price = self.BinanceClient.get_price()
+        
+        # vol >= threshold OR == 0 (means no data)
+        vol_decision = current_vol >= self.config.vol_threshold or current_vol == 0 # # if +inf -> always ok
+        # twap >> current_price (means downtrend)
+        twap_decision = (current_price - twap) / current_price < self.config.twap_drawdown_limit # if -inf -> always ok
+        if vol_decision or twap_decision:
+            logger.info(
+                f"High volatility ({current_vol:.2f} >= {self.config.vol_threshold}) "
+                f"OR twap {twap:.4f} >> price {current_price:.4f} "
+                f"SKIP trade"
+            )
+            self.scheduler.sleep_steped(self.config.vol_wait_seconds, self.stop_event)
+            return True, 0 # # stop, discrepancy
+
+        # 3) RESET STATE IF NEEDED
+        if self.balance_state is None or self.balance_state == 'changed':
+            self.balance_state = self.reset_state()
+        
+        # 4) TIME SINCE TRADE SAFE_MODE ON
+        time_since_trade = time.time() - self.last_trade_time
+        if time_since_trade > self.config.time_since_trade_safe_mode and not self.safe_mode:
+            self.safe_mode = True
+
+        # 5) STOP DEALING
+        if self.balance_state is False:
+            return True, 0 # # stop, discrepancy
+        
+        # 5) FETCH PRICE AND CHECK TRADING POSSIBILITY
+        binance_price = self.BinanceClient.get_price()
+        pool_price = self.rpcClient.get_price()
+        discrepancy = self.check_trading_possibility(pool_price, binance_price)
+        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} % | safe {self.safe_mode} | long {self.long_wait} | short {self.short_wait}')
+        # if disc = 0 so long -> long wait
+        if discrepancy == 0:
+            self.zero_discrep_counter += 1
+            if self.zero_discrep_counter >= self.config.zero_discrep_counter_need:
+                self.long_wait = True
+        else:
+            self.zero_discrep_counter = 0
+            self.long_wait = False
+        # check global thr
+        if discrepancy <= self.config.discrepancy_global_threshold:
+            return True, 0 # # stop, discrepancy
+        
+        return False, discrepancy # stop, discrepancy
 
     def run_forever(self):
         while not self.stop_event.is_set():
@@ -132,54 +137,53 @@ class ArbBot:
         self.price_stream.stop()
 
     def real_trade(self, deposit_token_amount):
+        # deposit -> withdraw
         trade_info =self.rpcClient.trade(deposit_token_amount, with_decimal=True)
         
+        # sell binance
         paired_amnt_returned = round(trade_info[1] / 10**18, 4)
         paired_amnt_remains_to_trade = paired_amnt_returned
-
         paired_amnt_binance = self.BinanceClient.get_balance('paired')
         logger.debug(f'Вернулось {paired_amnt_returned} THE. На бинансе {paired_amnt_binance} THE')
         if paired_amnt_remains_to_trade <= paired_amnt_binance:
+            # Резервов на бинансе хватает
             logger.debug(f'Резервов хватает. продаю')
             _, sell_order = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
         else:
-            logger.info(f'Не хватает {paired_amnt_binance:.4f} THE на бине, чтобы полностью обработать сделку')
-            logger.info(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} THE')
+            # Резервов на бинансе мало (продаем -> ребаланс -> продаем)
+            logger.debug(f'Не хватает {paired_amnt_binance:.4f} THE на бине, чтобы полностью обработать сделку')
+            logger.debug(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} THE')
+            # Первая сделка
             trade_amnt = round(paired_amnt_binance, 4)
             _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
-
-            status = self.rebalance()
+            # Ребаланс и ожидание
+            _ = self.rebalance()
             paired_amnt_binance = 0
             while paired_amnt_remains_to_trade > paired_amnt_binance:
                 paired_amnt_binance = self.BinanceClient.get_balance('paired')
                 self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
-
+            # Вторая сделка
             trade_amnt = round(paired_amnt_remains_to_trade, 4)
             _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt)
-
+            # Объединение ордеров для логирования
             sell_order = sell_order1
             sell_order['origQty'] = float(sell_order['origQty'])
             sell_order['origQty'] += float(sell_order0['origQty'])
             sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
             sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
             
-
         return trade_info, sell_order
 
     def test_trade(self, test_deposit_token_amount, expected_discrepancy):
-        safe_mode = False
-        no_wait = False
-        short_wait = False
+        # real discrepancy calc
         trade_info = self.rpcClient.trade(test_deposit_token_amount)
-        paired_amnt_returned_with_decimals = trade_info[1]
         realized_buy_price = trade_info[2]
-        real_price = self.rpcClient.get_price()
-        
         binance_price = self.BinanceClient.get_price()
-        real_dicrepancy = (binance_price * (1 - 0.001) / realized_buy_price - 1) * 100
+        real_dicrepancy = (binance_price * (1 - self.BinanceClient.taker_fee) / realized_buy_price - 1) * 100
         logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
         
+        # expected pnl calc
         get_deposit_wallet = float(trade_info[0]) / 10**18
         get_paired_wallet = float(trade_info[1]) / 10**18
         realized_buy_price = float(trade_info[2])
@@ -197,31 +201,23 @@ class ArbBot:
         pnl_real_trade = pnl_pct * deposit_token_amount
         pnl_real_trade_with_gas = pnl_real_trade - self.TradeLogger.last_gas_total_cost
         
-        logger.debug(f'потенциальный P&L реальной сделки с газом - {pnl_real_trade_with_gas:.4f}')
+        # Проверка на странные штуки
+        if real_dicrepancy > self.config.test_trade_big_discrepancy_thr:
+            logger.warning(f'Расхождение {real_dicrepancy:.2f} подозрительное')
+            safe_mode, no_wait, short_wait, long_wait = True, False, False, True # ЖДЕМ ДОЛГО
 
-        if self.config.test_trade_big_discrepancy_thr <= real_dicrepancy: 
-            logger.info(f'Есть расхождение {real_dicrepancy:.2f} - выглядит подозрительно. break {self.config.test_trade_big_discrepancy_sleep} sec')
-            self.scheduler.sleep_steped(seconds=self.config.test_trade_big_discrepancy_sleep, stop_event=self.stop_event)
-        elif self.config.test_trade_good_discrepancy_thr <= real_dicrepancy:
-            if pnl_real_trade_with_gas > 0:
-                safe_mode = False 
-                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Выходим из сейф мода')
-                no_wait = True
-            else:
-                logger.info(f'Есть расхождение {real_dicrepancy:.2f} оно больше {self.config.test_trade_good_discrepancy_thr}. Но потенциальный P&L отрицательный {pnl_real_trade_with_gas:.4f}. short_wait = True')
-                # time.sleep(self.config.test_trade_small_discrepancy_sleep)
-                short_wait = True 
+        # Принятие решения о выходе из сейф мода
+        if pnl_real_trade_with_gas >= self.config.min_expected_pnl:
+            logger.debug(f"Потенциальный P&L {pnl_real_trade_with_gas:.2f} > желаемого {self.config.min_expected_pnl:.2f}")
+            safe_mode, no_wait, short_wait, long_wait = False, True, False, False # НЕ ЖДЕМ!
+        elif 0 < pnl_real_trade_with_gas < self.config.min_expected_pnl:
+            logger.debug(f'Потенциальный P&L 0 < {pnl_real_trade_with_gas:.2f} < {self.config.min_expected_pnl:.2f}')
+            safe_mode, no_wait, short_wait, long_wait = True, False, True, False # ЖДЕМ, НО НЕ ДОЛГО!
         else:
-            logger.info(f'Не выгодно выходить из сейф мода')
-            if real_dicrepancy < 0:
-                logger.info(f'Реальное расхождение < 0. break {self.config.test_trade_negative_discrepancy_sleep} sec')
-                self.scheduler.sleep_steped(seconds=self.config.test_trade_negative_discrepancy_sleep, stop_event=self.stop_event)
-            else:
-                logger.info(f'{self.config.test_trade_good_discrepancy_thr} > Реальное расхождение > 0. short_wait = True') 
-                # time.sleep(self.config.test_trade_small_discrepancy_sleep)
-                short_wait = True
-            safe_mode = True
-        return safe_mode, no_wait, short_wait
+            logger.debug(f'Потенциальный P&L {pnl_real_trade_with_gas:.2f} < 0')
+            safe_mode, no_wait, short_wait, long_wait = True, False, False, True # ЖДЕМ ДОЛГО!
+
+        return safe_mode, no_wait, short_wait, long_wait # safe_mode, no_wait, short_wait, long_wait
 
     def rebalance(self):
         # весь usdt выводим с биржи
@@ -323,5 +319,5 @@ class ArbBot:
         # #     выводим BNB
         # #     мониторим кошелек. когда придет, идем дальше
     
-
-
+    def stop(self):
+        self.stop_event.set()

@@ -7,23 +7,25 @@ from loguru import logger
 
 class BinanceClient:
     def __init__(self, monitor_path, MY_ADDRESS, timeout=30):
+        self.MY_ADDRESS = MY_ADDRESS
+
         load_dotenv()
+        API_KEY = os.getenv("BINANCE_API_KEY")
+        API_SECRET = os.getenv("BINANCE_API_SECRET")
+        
         with open(monitor_path, "r") as f:
             monitoringDict = json.load(f)
 
-        API_KEY = os.getenv("BINANCE_API_KEY")
-        API_SECRET = os.getenv("BINANCE_API_SECRET")
-        self.client = Client(API_KEY, API_SECRET, requests_params={'timeout': timeout})
         self.deposit_token_name = monitoringDict['deposit_token_name']
         self.paired_token_name = monitoringDict['paired_token_name']
         self.network = monitoringDict['network']
         self.symbol = monitoringDict['symbol']
+
+        self.client = Client(API_KEY, API_SECRET, requests_params={'timeout': timeout})
         self.paired_spot_last = self.get_balance('paired', spot_or_futures='spot')
         self.paired_futures_last = self.get_balance('paired', spot_or_futures='futures')
         self.deposit_spot_last = self.get_balance('deposit', spot_or_futures='spot')
         self.taker_fee = float(self.client.get_trade_fee(symbol="THEUSDT")[0]["takerCommission"])
-        self.MY_ADDRESS = MY_ADDRESS
-        # binance fee подтянуть
 
     def get_price(self, specific_symbol=None): # tested
         if specific_symbol:
@@ -129,7 +131,7 @@ class BinanceClient:
         futures_paired_balance = self.get_balance('paired', spot_or_futures='futures')
         position_diff = spot_paired_balance + wallet_paired_balance + futures_paired_balance
         position_diff_usdt = position_diff * spot_price
-        logger.info(f'spot + wallet {spot_paired_balance + wallet_paired_balance:.2f} ({spot_paired_balance:.0f} + {wallet_paired_balance:.0f}), futures {futures_paired_balance:.2f}. diff {position_diff:.2f}. usdt_diff {position_diff_usdt:2f}')
+        logger.debug(f'spot + wallet {spot_paired_balance + wallet_paired_balance:.2f} ({spot_paired_balance:.0f} + {wallet_paired_balance:.0f}), futures {futures_paired_balance:.2f}. diff {position_diff:.2f}. usdt_diff {position_diff_usdt:2f}')
         if position_diff_usdt > 6: # better to check min lot size
-            logger.info(f"Разница (spot + wallet) − futures: {position_diff_usdt:.2f} {self.deposit_token_name} > 6. Продаю на бинансе")
+            logger.debug(f"Разница (spot + wallet) − futures: {position_diff_usdt:.2f} {self.deposit_token_name} > 6. Продаю на бинансе")
             self.market_sell(quantity=round(position_diff, 4))

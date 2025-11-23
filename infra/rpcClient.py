@@ -8,30 +8,30 @@ import time
 
 class rpcClient:
     def __init__(self, monitor_path, MY_ADDRESS): # not tested
+        self.MY_ADDRESS = Web3.to_checksum_address(MY_ADDRESS)
+
         load_dotenv()
+        self.PRIVATE_KEY = os.getenv("PRIVATE_KEY")
+        self.DEPOSIT_ADDRESS = Web3.to_checksum_address(os.getenv("DEPOSIT_ADDRESS"))
         
         logger.info(f'Подключаюсь к BSC RPC')
         RPC_URL = os.getenv("BSC_RPC")
-        # logger.info(RPC_URL)
         self.w3 = Web3(Web3.HTTPProvider(RPC_URL))
         assert self.w3.is_connected(), "Не удалось подключиться к BSC RPC"
 
         with open(monitor_path, "r") as f:
             monitoringDict = json.load(f)
         self.pool_id = monitoringDict['pool_id']
-        self.pool_abi_path = monitoringDict['pool_abi_path']
         self.vault_address = monitoringDict['vault_address']
-        self.vault_abi_path = monitoringDict['vault_abi_path']
         self.paired_token_adress = monitoringDict['paired_token_adress']
         self.deposit_token_adress = monitoringDict['deposit_token_adress']
         self.gas_token_adress = monitoringDict['gas_token_adress']
+        self.pool_abi_path = monitoringDict['pool_abi_path']
+        self.vault_abi_path = monitoringDict['vault_abi_path']
         self.erc_20_abi_path = monitoringDict['token_abi_path']
-        self.MY_ADDRESS = Web3.to_checksum_address(MY_ADDRESS)
-        self.CHAIN_ID = monitoringDict['CHAIN_ID']
-        self.PRIVATE_KEY = os.getenv("PRIVATE_KEY")
         self.deposit_token_name = monitoringDict['deposit_token_name']
         self.paired_token_name = monitoringDict['paired_token_name']
-        self.DEPOSIT_ADDRESS = Web3.to_checksum_address(os.getenv("DEPOSIT_ADDRESS"))
+        self.CHAIN_ID = monitoringDict['CHAIN_ID']
 
         logger.info("Loading  ABIs...")
         with open(self.vault_abi_path, "r") as f:
@@ -88,9 +88,8 @@ class rpcClient:
         else:
             precision = 4
             deposit_token_amount_with_decimals = int(deposit_token_amount * 10**precision) * 10**(18-precision) # decimals should be dynamic
-            logger.warning(f'превращаю deposit_token_amount {deposit_token_amount} в deposit_token_amount_with_decimals {deposit_token_amount_with_decimals}')
         deposit_receipt = self._deposit(deposit_token_amount_with_decimals)
-        time.sleep(1)
+        time.sleep(4)
         
         lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         withdraw_receipt = self._withdraw(lp_balance_with_decimals)
@@ -104,7 +103,7 @@ class rpcClient:
         price = self.get_price()
         paired_returned_in_deposit = paired_amnt_returned_with_decimals/10**18 * price
         paired_returned_pct = paired_returned_in_deposit / (deposit_amnt_returned_with_decimals/10**18 + paired_returned_in_deposit) * 100
-        logger.info(f'realized_price {realized_price:.4f} (true:{price:.4f}) в THE вернулось {paired_returned_pct:.2f} %')
+        logger.debug(f'realized_price {realized_price:.4f} (true:{price:.4f}) в THE вернулось {paired_returned_pct:.2f} %')
         return (deposit_amnt_returned_with_decimals, paired_amnt_returned_with_decimals, realized_price, deposit_receipt, withdraw_receipt)
     
     def get_price(self): # not tested
