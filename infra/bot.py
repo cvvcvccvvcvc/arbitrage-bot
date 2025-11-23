@@ -138,7 +138,7 @@ class ArbBot:
 
     def real_trade(self, deposit_token_amount):
         # deposit -> withdraw
-        trade_info =self.rpcClient.trade(deposit_token_amount, with_decimal=True)
+        trade_info = self.rpcClient.trade(deposit_token_amount, with_decimal=True)
         
         # sell binance
         paired_amnt_returned = round(trade_info[1] / 10**18, 4)
@@ -151,10 +151,10 @@ class ArbBot:
             _, sell_order = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
         else:
             # Резервов на бинансе мало (продаем -> ребаланс -> продаем)
-            logger.debug(f'Не хватает {paired_amnt_binance:.4f} THE на бине, чтобы полностью обработать сделку')
-            logger.debug(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} THE')
             # Первая сделка
+            logger.debug(f'Резервов не хватает. 2 сделки')
             trade_amnt = round(paired_amnt_binance, 4)
+            logger.debug(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} THE')
             _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
             # Ребаланс и ожидание
