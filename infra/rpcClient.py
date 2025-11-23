@@ -135,16 +135,17 @@ class rpcClient:
         }
         try:
             tx = func_tx.build_transaction(tx_dict)
+            gas_est = self.w3.eth.estimate_gas(tx)
         except Exception as e:
-            logger.warning(f'Ошибка в построении транзакции {e}')
+            gas_est = 300_000
+            logger.error("Gas estimation error:")
+            logger.error(e.args)
+            logger.error(self.w3.eth.call(tx, "latest"))
+            
             if "gas required exceeds allowance" in str(e):
                 logger.warning(f'Кажется, нужен газ. Запрашиваю')
                 self.need_gas = True
-        try:
-            gas_est = self.w3.eth.estimate_gas(tx)
-        except Exception as e:
-            logger.warning(f"estimate_gas failed: {e}")
-            gas_est = 300_000
+
         tx["gas"] = int(gas_est * 1.1)
         signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
         try:
