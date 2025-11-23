@@ -6,7 +6,7 @@ class BotConfig:
     deposit_token_amount = 'full' # сколько депозитим токена с кошелькаы
     test_deposit_token_amount: float = 0.1 # тест трейд амаунт
     min_expected_pnl = 0.14
-    short_interval: int = 30 # перерыв если тестовая позитивная или ошибка
+    short_interval: int = 50 # перерыв если тестовая позитивная или ошибка
     interval: int = 60 # если все как обычно. ждем расхождение
     long_interval: int = 600 # тестовая негативная или много раз ноль
     vol_window_seconds: int = 600 # по какому промежутку считаем волатильность?
