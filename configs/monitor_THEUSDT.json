@@ -11,5 +11,6 @@
     "deposit_token_adress": "0x55d398326f99059fF775485246999027B3197955",
     "paired_token_adress": "0xF4C8E32EaDEC4BFe97E0F595AdD0f4450a863a11",
     "gas_token_adress": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
-    "CHAIN_ID": 56
+    "CHAIN_ID": 56,
+    "MY_ADDRESS": "0x6236438eba62bb4c297d5db6281b092af6eeae3e"
 }
