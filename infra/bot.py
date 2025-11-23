@@ -91,6 +91,13 @@ class ArbBot:
             self.scheduler.sleep_steped(longest_twap, self.stop_event)
             return True, 0 # # stop, discrepancy
 
+        # CHECK DEPOSIT RATIO (PNL -CORRELATED)
+        deposit_ratio = self.get_current_deposit_ratio()
+        if deposit_ratio > self.config.deposit_ratio_thershold:
+            logger.info(f'deposit ratio {deposit_ratio*100:.1f} %') # OR // HUGE BREAK 30 MIN // 1 HOUR // MORE
+            self.long_wait = True
+            return True, 0
+        
         # 3) RESET STATE IF NEEDED
         if self.balance_state is None or self.balance_state == 'changed':
             self.balance_state = self.reset_state()
@@ -324,3 +331,9 @@ class ArbBot:
     
     def stop(self):
         self.stop_event.set()
+
+    def get_current_deposit_ratio(self):
+        total_deposit_amount, total_paired_amount = self.rpcClient.get_total_amounts_in_vault()
+        price = self.BinanceClient.get_price()
+        deposit_ratio = total_deposit_amount / (total_paired_amount * price + total_deposit_amount)
+        return deposit_ratio

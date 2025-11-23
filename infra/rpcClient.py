@@ -170,3 +170,7 @@ class rpcClient:
         transfer_func = self.paired_token_contract.functions.transfer(self.DEPOSIT_ADDRESS, token_balance_with_decimals)
         receipt = self._build_sign_send(transfer_func)
         logger.info(f'{token_balance:.4f} {token_name} отправлен на Binance')
+    
+    def get_total_amounts_in_vault(self):
+        total_deposit_amount, total_paired_amount = self.vault_contract.functions.getTotalAmounts().call()
+        return total_deposit_amount, total_paired_amount
