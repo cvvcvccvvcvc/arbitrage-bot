@@ -63,7 +63,7 @@ class ArbBot:
         except Exception as e:
             logger.info(f'Error in trade block {e}')
             self.balance_state = 'changed'
-            self.safe_mode = False
+            self.safe_mode = True
     
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
