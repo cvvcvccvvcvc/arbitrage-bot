@@ -13,7 +13,8 @@ class ArbBot:
         price_stream,
         vol_service,
         TradeLogger,
-        scheduler
+        scheduler,
+        initial_reset=True
     ):
         self.config = config
         self.rpcClient = rpcClient
@@ -32,8 +33,9 @@ class ArbBot:
         self.short_wait = False
         self.no_wait = False
 
-        logger.info(f'initial reset state')
-        self.reset_state()
+        if initial_reset:
+            logger.info(f'initial reset state')
+            self.reset_state()
 
     def step(self):
         

@@ -174,3 +174,16 @@ class rpcClient:
     def get_total_amounts_in_vault(self):
         total_deposit_amount, total_paired_amount = self.vault_contract.functions.getTotalAmounts().call()
         return total_deposit_amount, total_paired_amount
+    
+    def approve_deposit_token(self, amount=None):  # not tested
+        if amount is None:
+            amount = 2**256 - 1
+
+        func = self.deposit_token_contract.functions.approve(
+            Web3.to_checksum_address(self.vault_address),
+            int(amount)
+        )
+
+        receipt = self._build_sign_send(func)
+        logger.info(f"Approved {self.deposit_token_name}: {amount/1e18:.4f} to vault")
+        return receipt

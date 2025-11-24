@@ -41,11 +41,11 @@ def run_bot():
         price_stream=price_stream,
         vol_service=vol_service,
         TradeLogger=trade_logger,
-        scheduler=scheduler
+        scheduler=scheduler,
+        initial_reset=False
     )
 
     install_signal_handlers(bot)
 
-    price = cex.get_price(specific_symbol='USDCDAI')
-    print(price)
+    rpc.approve_deposit_token()
 run_bot()

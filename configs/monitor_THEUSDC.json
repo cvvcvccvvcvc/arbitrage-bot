@@ -1,5 +1,7 @@
 {
     "symbol": "THEUSDC",
+    "main_pair": "THEUSDT",
+    "additional_pair": "USDCUSDT",
     "pool_id": "0x7c0B5D39765b221810d477E8f02d47a9badF018a", 
     "deposit_token_name": "USDC",
     "paired_token_name": "THE",
