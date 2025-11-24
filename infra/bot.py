@@ -154,7 +154,7 @@ class ArbBot:
         paired_amnt_returned = round(trade_info[1] / 10**18, 4)
         paired_amnt_remains_to_trade = paired_amnt_returned
         paired_amnt_binance = self.BinanceClient.get_balance('paired')
-        logger.debug(f'Вернулось {paired_amnt_returned} THE. На бинансе {paired_amnt_binance} THE')
+        logger.debug(f'Вернулось {paired_amnt_returned} {self.BinanceClient.paired_token_name}. На бинансе {paired_amnt_binance} {self.BinanceClient.paired_token_name}')
         if paired_amnt_remains_to_trade <= paired_amnt_binance:
             # Резервов на бинансе хватает
             logger.debug(f'Резервов хватает. продаю')
@@ -164,7 +164,7 @@ class ArbBot:
             # Первая сделка
             logger.debug(f'Резервов не хватает. 2 сделки')
             trade_amnt = round(paired_amnt_binance, 4)
-            logger.debug(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} THE')
+            logger.debug(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} {self.BinanceClient.paired_token_name}')
             _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
             # Ребаланс и ожидание
@@ -249,7 +249,7 @@ class ArbBot:
                 try:
                     self.BinanceClient.market_sell(quantity=round(paired_returned / 10**18, 4))
                 except Exception as e:
-                    logger.warning(f'unable to sell THE {paired_returned / 10**18:.4f} на бинансе (вероятно < 5$)')
+                    logger.warning(f'unable to sell {self.BinanceClient.paired_token_name} {paired_returned / 10**18:.4f} на бинансе (вероятно < 5$)')
             except:
                 return False
             
@@ -271,10 +271,10 @@ class ArbBot:
         paired_pct_good = paired_balance_in_deposit > deposit_balance_wallet * self.config.min_paired_pct_binance
         
         if paired_pct_good:
-            logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} USDT. Binance:{paired_balance_in_deposit:.2f} THE (in USD). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
+            logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} {self.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.deposit_token_name}). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
             return 'ok'
         else:
-            logger.info(f'Reserves are Bad. Wallet:{deposit_balance_wallet:.2f} USDT. Binance:{paired_balance_in_deposit:.2f} THE (in USD). It is {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
+            logger.info(f'Reserves are Bad. Wallet:{deposit_balance_wallet:.2f} {self.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.deposit_token_name}). It is {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
             try:
                 res = self.rebalance()
                 if res:

@@ -25,7 +25,7 @@ class BinanceClient:
         self.paired_spot_last = self.get_balance('paired', spot_or_futures='spot')
         self.paired_futures_last = self.get_balance('paired', spot_or_futures='futures')
         self.deposit_spot_last = self.get_balance('deposit', spot_or_futures='spot')
-        self.taker_fee = float(self.client.get_trade_fee(symbol="THEUSDT")[0]["takerCommission"])
+        self.taker_fee = float(self.client.get_trade_fee(symbol=self.symbol)[0]["takerCommission"])
 
     def get_price(self, specific_symbol=None): # tested
         if specific_symbol:
@@ -104,9 +104,9 @@ class BinanceClient:
             type='MARKET',
             quantity=qty_str
         )
-        sell_the_binance = float(order.get('origQty'))
-        get_usdt_binance = float(order.get('cummulativeQuoteQty'))
-        logger.info(f"Продал на бинансе {sell_the_binance:.4f} THE за {get_usdt_binance:.4f} USDT")
+        sell_paired_binance = float(order.get('origQty'))
+        get_deposit_binance = float(order.get('cummulativeQuoteQty'))
+        logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
         return qty_str, order
     
     def withdraw_token_from_binance(self, deposit_or_paired): # tested
