@@ -46,9 +46,6 @@ def run_bot():
 
     install_signal_handlers(bot)
 
-    deposit_ratio = bot.get_current_deposit_ratio()
-    if deposit_ratio > bot.config.deposit_ratio_thershold:
-        bot.long_wait = True
-    print(deposit_ratio, bot.config.deposit_ratio_thershold, bot.long_wait)
-
+    price = cex.get_price(specific_symbol='USDCDAI')
+    print(price)
 run_bot()

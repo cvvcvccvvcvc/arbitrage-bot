@@ -271,10 +271,10 @@ class ArbBot:
         paired_pct_good = paired_balance_in_deposit > deposit_balance_wallet * self.config.min_paired_pct_binance
         
         if paired_pct_good:
-            logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} {self.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.deposit_token_name}). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
+            logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} {self.BinanceClient.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.BinanceClient.deposit_token_name}). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
             return 'ok'
         else:
-            logger.info(f'Reserves are Bad. Wallet:{deposit_balance_wallet:.2f} {self.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.deposit_token_name}). It is {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
+            logger.info(f'Reserves are Bad. Wallet:{deposit_balance_wallet:.2f} {self.BinanceClient.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.BinanceClient.deposit_token_name}). It is {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
             try:
                 res = self.rebalance()
                 if res:
@@ -337,3 +337,14 @@ class ArbBot:
         price = self.BinanceClient.get_price()
         deposit_ratio = total_deposit_amount / (total_paired_amount * price + total_deposit_amount)
         return deposit_ratio
+
+    def discrepency_checker(self):
+        while not self.stop_event.is_set():
+            try:
+                pool_price = self.rpcClient.get_price()
+                cex_price = self.BinanceClient.get_price()
+                discrepancy = self.check_trading_possibility(pool_price, cex_price)
+                logger.info(f"pool_price {pool_price}, cex_price {cex_price}, discrepancy {discrepancy}")
+                self.scheduler.sleep_steped(60, self.stop_event)
+            except Exception as e:
+                logger.warning(f"error in disc checker {e}")

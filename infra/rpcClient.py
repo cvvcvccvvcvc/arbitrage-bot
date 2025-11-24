@@ -103,7 +103,7 @@ class rpcClient:
         price = self.get_price()
         paired_returned_in_deposit = paired_amnt_returned_with_decimals/10**18 * price
         paired_returned_pct = paired_returned_in_deposit / (deposit_amnt_returned_with_decimals/10**18 + paired_returned_in_deposit) * 100
-        logger.debug(f'realized_price {realized_price:.4f} (true:{price:.4f}) в THE вернулось {paired_returned_pct:.2f} %')
+        logger.debug(f'realized_price {realized_price:.4f} (true:{price:.4f}) в {self.paired_token_name} вернулось {paired_returned_pct:.2f} %')
         return (deposit_amnt_returned_with_decimals, paired_amnt_returned_with_decimals, realized_price, deposit_receipt, withdraw_receipt)
     
     def get_price(self): # not tested

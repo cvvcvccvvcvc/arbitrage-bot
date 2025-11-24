@@ -17,7 +17,7 @@ def install_signal_handlers(bot):
     signal.signal(signal.SIGINT, _handler)
     signal.signal(signal.SIGTERM, _handler)
 
-def run_bot():
+def run_checker():
     bot_config = load_bot_config()
     price_window = PriceWindow(maxlen=5000)
 
@@ -46,7 +46,6 @@ def run_bot():
 
     install_signal_handlers(bot)
     
-    pool_price = rpc.get_price()
-    cex_price = cex.get_price()
-    bot.check_trading_possibility()
+    bot.discrepency_checker()
 
+run_checker()
