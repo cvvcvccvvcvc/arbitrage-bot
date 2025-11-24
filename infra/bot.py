@@ -267,6 +267,7 @@ class ArbBot:
         deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
         paired_balance = self.BinanceClient.get_balance('paired')
         deposit_balance_wallet = self.rpcClient.get_balance('deposit') / 10**18
+        wallet = deposit_balance_wallet > self.conif.min_deposit_wallet_to_rebalance
         
         paired_price = self.BinanceClient.get_price()
         paired_balance_in_deposit = paired_balance * paired_price
