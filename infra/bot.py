@@ -152,6 +152,7 @@ class ArbBot:
         self.price_stream.stop()
 
     def real_trade(self, deposit_token_amount):
+        # with decimals!
         # deposit -> withdraw
         trade_info = self.rpcClient.trade(deposit_token_amount, with_decimal=True)
         
@@ -261,7 +262,7 @@ class ArbBot:
         # sell spot if [wallet + binance > futures]
         wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** 18
         # check another wallet:
-        if self.BinanceClient.symbol == 'THEUSDC':
+        if 'THE' in self.BinanceClient.symbol:
             wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** 18
         wallet_paired_balance += wallet_paired_balance_second
         self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)

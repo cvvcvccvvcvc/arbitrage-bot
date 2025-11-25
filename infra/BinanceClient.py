@@ -79,21 +79,23 @@ class BinanceClient:
             raise ValueError("spot_or_futures должен быть 'spot' или 'futures'")
         return asset_balance
     
-    def _get_lot_filters(self):  # tested
-        res = {}
-        info = self.client.get_symbol_info(self.symbol)
+    def _get_lot_filters(self, symbol):
+        info = self.client.get_symbol_info(symbol)
         if not info:
-            raise ValueError(f"Symbol info not found: {self.symbol}")
-        for f in info.get("filters", []):
+            raise ValueError(f"Symbol info not found: {symbol}")
+
+        res = {}
+        for f in info["filters"]:
             if f["filterType"] == "LOT_SIZE":
+                res['minQty'] = Decimal(f["minQty"])
+                res['maxQty'] = Decimal(f["maxQty"])
                 res['stepSize'] = Decimal(f["stepSize"])
+
             if f["filterType"] == "NOTIONAL":
-                res['minQty'] = Decimal(f['minNotional'])
-                res['maxQty'] = Decimal(f['maxNotional'])
-        if res:
-            return res
-        else: 
-            raise ValueError("LOT_SIZE and NOTIONAL filter not found for symbol " + self.symbol)
+                res['minNotional'] = Decimal(f['minNotional'])
+                res['maxNotional'] = Decimal(f['maxNotional'])
+
+        return res
 
     def _floor_to_step(self, qty, step): 
         if step == 0:
@@ -101,17 +103,31 @@ class BinanceClient:
         n = (qty / step).to_integral_value(rounding=ROUND_DOWN)
         return (n * step).normalize()
 
+    def determine_side(self, symbol, asset_to_sell):
+        info = self.client.get_symbol_info(symbol)
+        base = info['baseAsset']
+        quote = info['quoteAsset']
+
+        if asset_to_sell == base:
+            return "SELL"   # продаём базовый → получаем котируемый
+        elif asset_to_sell == quote:
+            return "BUY"    # тратим котируемый → покупаем базовый
+        else:
+            raise ValueError(f"Asset {asset_to_sell} not in trading pair {symbol}")
+
+# SELL = продаём baseAsset, получаем quoteAsset.
+
     def market_sell(self, quantity): # tested
 
         if self.additional_pair:
             main_pair_symbol = self.main_pair
-            qty_str, order = self.deal_on_binance(symbol=main_pair_symbol, quantity=quantity)
+            qty_str, order = self.deal_on_binance(symbol=main_pair_symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
             sell_paired_binance = float(order.get('origQty'))
             get_additional_binance = float(order.get('cummulativeQuoteQty'))
             logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_additional_binance:.4f} {self.additional_token_name}")
             
             additional_pair_symbol = self.additional_pair
-            qty_str, order = self.deal_on_binance(symbol=additional_pair_symbol, quantity=get_additional_binance, side='BUY')
+            qty_str, order = self.deal_on_binance(symbol=additional_pair_symbol, quantity=get_additional_binance, asset_to_sell=self.additional_token_name)
             sell_additional_binance = float(order.get('origQty'))
             get_deposit_binance = float(order.get('cummulativeQuoteQty'))
             logger.info(f"Продал на бинансе {sell_additional_binance:.4f} {self.additional_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
@@ -122,34 +138,54 @@ class BinanceClient:
             return qty_str, sell_order
         else:
             symbol = self.symbol.upper()
-            qty_str, order = self.deal_on_binance(symbol=symbol, quantity=quantity)
+            qty_str, order = self.deal_on_binance(symbol=symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
             sell_paired_binance = float(order.get('origQty'))
             get_deposit_binance = float(order.get('cummulativeQuoteQty'))
             logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
             return qty_str, order
     
-    def deal_on_binance(self, symbol, quantity, side='SELL'):
-        qty = Decimal(str(quantity))
-        filters = self._get_lot_filters()
-        min_q = filters["minQty"]
-        max_q = filters["maxQty"]
+    def deal_on_binance(self, symbol, quantity, asset_to_sell):
+        # Определяем сторону сделки
+        side = self.determine_side(symbol, asset_to_sell)
+
+        # Получаем фильтры
+        filters = self._get_lot_filters(symbol)
+        min_notional = filters["minNotional"]
+        max_notional = filters["maxNotional"]
         step = filters["stepSize"]
+
+        # Корректируем количество
+        qty = Decimal(str(quantity))
         adj_qty = self._floor_to_step(qty, step)
-        adj_qty_in_quote = adj_qty * Decimal(self.get_price())
-        if adj_qty_in_quote < min_q:
-            logger.info(f"малый объем. {adj_qty_in_quote:.2f} < minQty {min_q:.2f}")
+
+        # Цена
+        price = Decimal(self.get_price(specific_symbol=symbol))
+
+        # Рассчитываем notional для проверки
+        if side == "SELL":
+            notional = adj_qty * price
+        else:
+            notional = adj_qty * price
+
+        # Проверки
+        if notional < min_notional:
+            logger.info(f"Notional too small: {notional} < {min_notional}")
             return None
-        if adj_qty_in_quote > max_q:
-            logger.info(f"большой объем. {adj_qty_in_quote:.2f} > maxQty {max_q:.2f}")
+
+        if notional > max_notional:
+            logger.info(f"Notional too big: {notional} > {max_notional}")
             return None
+
         qty_str = format(adj_qty, 'f')
+
         order = self.client.create_order(
             symbol=symbol,
             side=side,
             type='MARKET',
-            quantity=qty_str
+            quantity=qty_str,
         )
         return qty_str, order
+
     
     def withdraw_token_from_binance(self, deposit_or_paired): # tested
         if deposit_or_paired not in ['deposit', 'paired']:
@@ -177,5 +213,5 @@ class BinanceClient:
         logger.debug(f'spot + wallet {spot_paired_balance + wallet_paired_balance:.2f} ({spot_paired_balance:.0f} + {wallet_paired_balance:.0f}), futures {futures_paired_balance:.2f}. diff {position_diff:.2f}. usdt_diff {position_diff_usdt:2f}')
         if position_diff_usdt > 6: # better to check min lot size
             logger.debug(f"{position_diff_usdt:.2f} {self.deposit_token_name} > 6")
-            # self.market_sell(quantity=round(position_diff, 4))
+            self.market_sell(quantity=round(position_diff, 4))
 

@@ -18,34 +18,34 @@ def install_signal_handlers(bot):
     signal.signal(signal.SIGTERM, _handler)
 
 def run_bot():
-    bot_config = load_bot_config()
+    config = load_bot_config()
     price_window = PriceWindow(maxlen=5000)
 
-    monitor_path = bot_config.monitor_path
-    log_dir_path = bot_config.log_dir_path
+    log_dir_path = config.log_dir_path
 
     price_stream = BinancePriceStream(
         price_window=price_window,
-        monitor_path=monitor_path
+        config=config
     )
-    vol_service = VolatilityService(price_window)
-    scheduler = Scheduler(config=bot_config)
-    rpc = rpcClient(monitor_path=monitor_path, MY_ADDRESS=bot_config.MY_ADDRESS)
-    cex = BinanceClient(monitor_path=monitor_path, MY_ADDRESS=bot_config.MY_ADDRESS)
-    trade_logger = TradeLogger(cex, rpc, log_dir_path, monitor_path)
+    vol_service = VolatilityService(price_window=price_window)
+    scheduler = Scheduler(config=config)
+    cex = BinanceClient(config=config)
+    rpc = rpcClient(config=config)
+    trade_logger = TradeLogger(cex, rpc, config)
 
     bot = ArbBot(
-        config=bot_config,
+        config=config,
         rpcClient=rpc,
         BinanceClient=cex,
         price_stream=price_stream,
         vol_service=vol_service,
         TradeLogger=trade_logger,
         scheduler=scheduler,
-        initial_reset=False
+        initial_reset=True
     )
 
     install_signal_handlers(bot)
-    print(rpc.SECOND_ADDRESS)
-    print(rpc.paired_token_contract.functions.balanceOf(rpc.SECOND_ADDRESS).call())
+
+    bot.real_trade(deposit_token_amount=50*10**18)
+
 run_bot()
