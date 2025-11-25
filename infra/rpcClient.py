@@ -7,31 +7,30 @@ from loguru import logger
 import time
 
 class rpcClient:
-    def __init__(self, monitor_path, MY_ADDRESS): # not tested
-        self.MY_ADDRESS = Web3.to_checksum_address(MY_ADDRESS)
+    def __init__(self, config): # not tested
+        self.MY_ADDRESS = Web3.to_checksum_address(config.MY_ADDRESS)
 
         load_dotenv()
+        self.SECOND_ADDRESS = Web3.to_checksum_address(config.SECOND_ADDRESS)
         self.PRIVATE_KEY = os.getenv("PRIVATE_KEY")
-        self.DEPOSIT_ADDRESS = Web3.to_checksum_address(os.getenv("DEPOSIT_ADDRESS"))
+        self.DEPOSIT_ADDRESS = Web3.to_checksum_address(config.DEPOSIT_ADDRESS)
         
         logger.info(f'Подключаюсь к BSC RPC')
         RPC_URL = os.getenv("BSC_RPC")
         self.w3 = Web3(Web3.HTTPProvider(RPC_URL))
         assert self.w3.is_connected(), "Не удалось подключиться к BSC RPC"
 
-        with open(monitor_path, "r") as f:
-            monitoringDict = json.load(f)
-        self.pool_id = monitoringDict['pool_id']
-        self.vault_address = monitoringDict['vault_address']
-        self.paired_token_adress = monitoringDict['paired_token_adress']
-        self.deposit_token_adress = monitoringDict['deposit_token_adress']
-        self.gas_token_adress = monitoringDict['gas_token_adress']
-        self.pool_abi_path = monitoringDict['pool_abi_path']
-        self.vault_abi_path = monitoringDict['vault_abi_path']
-        self.erc_20_abi_path = monitoringDict['token_abi_path']
-        self.deposit_token_name = monitoringDict['deposit_token_name']
-        self.paired_token_name = monitoringDict['paired_token_name']
-        self.CHAIN_ID = monitoringDict['CHAIN_ID']
+        self.pool_id = config.pool_id
+        self.vault_address = config.vault_address
+        self.paired_token_adress = config.paired_token_adress
+        self.deposit_token_adress = config.deposit_token_adress
+        self.gas_token_adress = config.gas_token_adress
+        self.pool_abi_path = config.pool_abi_path
+        self.vault_abi_path = config.vault_abi_path
+        self.erc_20_abi_path = config.token_abi_path
+        self.deposit_token_name = config.deposit_token_name
+        self.paired_token_name = config.paired_token_name
+        self.CHAIN_ID = config.CHAIN_ID
 
         logger.info("Loading  ABIs...")
         with open(self.vault_abi_path, "r") as f:

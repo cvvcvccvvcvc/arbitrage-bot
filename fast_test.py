@@ -46,6 +46,6 @@ def run_bot():
     )
 
     install_signal_handlers(bot)
-
-    rpc.approve_deposit_token()
+    print(rpc.SECOND_ADDRESS)
+    print(rpc.paired_token_contract.functions.balanceOf(rpc.SECOND_ADDRESS).call())
 run_bot()

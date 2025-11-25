@@ -6,30 +6,28 @@ import json
 from loguru import logger
 
 class BinanceClient:
-    def __init__(self, monitor_path, MY_ADDRESS, timeout=30):
-        self.MY_ADDRESS = MY_ADDRESS
+    def __init__(self, config, timeout=30):
+        self.MY_ADDRESS = config.MY_ADDRESS
 
         load_dotenv()
         API_KEY = os.getenv("BINANCE_API_KEY")
         API_SECRET = os.getenv("BINANCE_API_SECRET")
         
-        with open(monitor_path, "r") as f:
-            monitoringDict = json.load(f)
-
-        self.deposit_token_name = monitoringDict['deposit_token_name']
-        self.paired_token_name = monitoringDict['paired_token_name']
-        self.network = monitoringDict['network']
-        self.symbol = monitoringDict['symbol']
+        self.deposit_token_name = config.deposit_token_name
+        self.paired_token_name = config.paired_token_name
+        self.network = config.network
+        self.symbol = config.symbol
         self.client = Client(API_KEY, API_SECRET, requests_params={'timeout': timeout})
 
-        if 'additional_pair' in monitoringDict: 
+        if config.additional_pair: 
             # если нет прямой пары на бинанса напр THEUSDC, можно указать доп пару напр USDCUSDT.
             # тогда продажа на бинансе идет по пути main_pair -> additional_pair.
-            self.additional_pair = monitoringDict['additional_pair']
-            self.main_pair = monitoringDict['main_pair']
+            self.additional_pair = config.additional_pair
+            self.main_pair = config.main_pair
             additional_pair_fee = float(self.client.get_trade_fee(symbol=self.additional_pair)[0]["takerCommission"])
             main_pair_fee = float(self.client.get_trade_fee(symbol=self.main_pair)[0]["takerCommission"])
             self.taker_fee = additional_pair_fee + main_pair_fee # приблизительно
+            self.additional_token_name = config.additional_token_name
         else:
             self.additional_pair = False
             self.main_pair = False
@@ -48,7 +46,7 @@ class BinanceClient:
             if self.additional_pair: # make general logic
                 THEUSDT_price = float(self.client.get_symbol_ticker(symbol=self.main_pair)['price'])
                 USDCUSDT_price = float(self.client.get_symbol_ticker(symbol=self.additional_pair)['price'])
-                THEUSDC_price = THEUSDT_price / USDCUSDT_price
+                THEUSDC_price = THEUSDT_price / USDCUSDT_price # NOT SURE!
                 return THEUSDC_price
             else:
                 ticker = self.client.get_symbol_ticker(symbol=self.symbol)
@@ -110,10 +108,14 @@ class BinanceClient:
             qty_str, order = self.deal_on_binance(symbol=main_pair_symbol, quantity=quantity)
             sell_paired_binance = float(order.get('origQty'))
             get_additional_binance = float(order.get('cummulativeQuoteQty'))
+            logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_additional_binance:.4f} {self.additional_token_name}")
             
             additional_pair_symbol = self.additional_pair
-            qty_str, order = self.deal_on_binance(symbol=additional_pair_symbol, quantity=get_additional_binance)
-
+            qty_str, order = self.deal_on_binance(symbol=additional_pair_symbol, quantity=get_additional_binance, side='BUY')
+            sell_additional_binance = float(order.get('origQty'))
+            get_deposit_binance = float(order.get('cummulativeQuoteQty'))
+            logger.info(f"Продал на бинансе {sell_additional_binance:.4f} {self.additional_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
+            
             sell_order = {}
             sell_order['origQty'] = sell_paired_binance
             sell_order['cummulativeQuoteQty'] = float(order['cummulativeQuoteQty'])
@@ -121,6 +123,9 @@ class BinanceClient:
         else:
             symbol = self.symbol.upper()
             qty_str, order = self.deal_on_binance(symbol=symbol, quantity=quantity)
+            sell_paired_binance = float(order.get('origQty'))
+            get_deposit_binance = float(order.get('cummulativeQuoteQty'))
+            logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
             return qty_str, order
     
     def deal_on_binance(self, symbol, quantity, side='SELL'):
@@ -144,9 +149,6 @@ class BinanceClient:
             type='MARKET',
             quantity=qty_str
         )
-        sell_paired_binance = float(order.get('origQty'))
-        get_deposit_binance = float(order.get('cummulativeQuoteQty'))
-        logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
         return qty_str, order
     
     def withdraw_token_from_binance(self, deposit_or_paired): # tested
@@ -168,8 +170,8 @@ class BinanceClient:
         # [wallet + binance > futures]
         spot_price = self.get_price()
         spot_paired_balance = self.get_balance('paired')
+        
         futures_paired_balance = self.get_balance('paired', spot_or_futures='futures')
-        print('spot_price', spot_price, "spot_paired_balance", spot_paired_balance, "futures_paired_balance", futures_paired_balance)
         position_diff = spot_paired_balance + wallet_paired_balance + futures_paired_balance
         position_diff_usdt = position_diff * spot_price
         logger.debug(f'spot + wallet {spot_paired_balance + wallet_paired_balance:.2f} ({spot_paired_balance:.0f} + {wallet_paired_balance:.0f}), futures {futures_paired_balance:.2f}. diff {position_diff:.2f}. usdt_diff {position_diff_usdt:2f}')

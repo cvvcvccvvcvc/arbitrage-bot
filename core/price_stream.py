@@ -24,10 +24,9 @@ class PriceWindow:
 
 
 class BinancePriceStream:
-    def __init__(self, price_window, monitor_path):
-        with open(monitor_path, "r") as f:
-            monitoringDict = json.load(f)
-        self.symbol = monitoringDict['symbol']
+    def __init__(self, price_window, config):
+        
+        self.symbol = config.symbol
         self.API_KEY = os.getenv("BINANCE_API_KEY")
         self.API_SECRET = os.getenv("BINANCE_API_SECRET")
         self.price_window = price_window

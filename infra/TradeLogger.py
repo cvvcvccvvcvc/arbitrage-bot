@@ -8,16 +8,13 @@ from loguru import logger
 
 class TradeLogger:
     
-    def __init__(self, binanceClient, rpcClient, log_dir_path, monitor_path):
+    def __init__(self, binanceClient, rpcClient, config):
         self.binanceClient = binanceClient
         self.rpcClient = rpcClient
-        
-        with open(monitor_path, "r") as f:
-            monitoringDict = json.load(f)
 
-        self.network = monitoringDict['network']
+        self.network = config.network
 
-        self.log_dir_path = log_dir_path
+        self.log_dir_path = config.log_dir_path
         self.last_gas_total_cost = 0
     
     def prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct): # not tested

@@ -2,6 +2,7 @@ import json
 from dataclasses import dataclass
 import os
 from dotenv import load_dotenv
+from loguru import logger
 
 @dataclass
 class BotConfig:
@@ -19,8 +20,7 @@ class BotConfig:
     discrepancy_global_threshold: float
     zero_discrep_counter_need: int
     min_paired_pct_binance: float
-    log_dir_path: str
-    MY_ADDRESS: str
+    min_deposit_wallet_to_rebalance: float
     test_trade_big_discrepancy_thr: float
     test_trade_big_discrepancy_sleep: int
     test_trade_good_discrepancy_thr: float
@@ -28,24 +28,39 @@ class BotConfig:
     test_trade_negative_discrepancy_sleep: int
     gas_amount_buy: float
     vol_window_seconds: int
-    monitor_path: str
+    symbol: str
+    main_pair: str
+    pool_id: str
+    deposit_token_name: str
+    paired_token_name: str
+    additional_pair: str
+    additional_token_name: str
+    network: str
+    vault_address: str
+    vault_abi_path: str
+    token_abi_path: str
+    pool_abi_path: str
+    deposit_token_adress: str
+    paired_token_adress: str
+    gas_token_adress: str
+    CHAIN_ID: int
+    MY_ADDRESS: str
+    SECOND_ADDRESS: str
+    DEPOSIT_ADDRESS: str
+    log_dir_path: str
 
 
 def load_bot_config() -> BotConfig:
     load_dotenv()
-    pool = os.getenv("POOL")
-    MY_ADDRESS = os.getenv("MY_ADDRESS")
+    pair = os.getenv("pair")
 
-    config_path = f"configs/params_{pool}.json"
-    monitor_path = f"configs/monitor_{pool}.json"
-    log_dir_path = f"trade_logs/trades_{pool}.json"
+    config_path = f"configs/params_{pair}.json"
+    log_dir_path = f"trade_logs/trades_{pair}.json"
 
+    logger.info(f'Load {config_path} config')
     with open(config_path) as f:
         data = json.load(f)
 
-    # Добавляем путь к мониторингу
-    data["monitor_path"] = monitor_path
-    data['MY_ADDRESS'] = MY_ADDRESS
     data['log_dir_path'] = log_dir_path
 
     return BotConfig(**data)

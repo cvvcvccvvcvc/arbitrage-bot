@@ -32,6 +32,7 @@ class ArbBot:
         self.long_wait = False
         self.short_wait = False
         self.no_wait = False
+        self.first_step = True
 
         if initial_reset:
             logger.info(f'initial reset state')
@@ -72,6 +73,11 @@ class ArbBot:
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
         self.price_stream.ensure_running()
 
+        if self.first_step:
+            longest_twap = self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
+            logger.info(f'BREAK: {longest_twap} sec')
+            self.scheduler.sleep_steped(longest_twap+500, self.stop_event)
+
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
         current_vol, twap = self.vol_service.compute(
             self.config.vol_window_seconds,
@@ -88,9 +94,6 @@ class ArbBot:
                 f"OR twap {twap:.4f} >> price {current_price:.4f} "
                 f"SKIP trade"
             )
-            longest_twap = self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
-            logger.info(f'BREAK: {longest_twap} sec')
-            self.scheduler.sleep_steped(longest_twap, self.stop_event)
             return True, 0 # # stop, discrepancy
 
         # CHECK DEPOSIT RATIO (PNL -CORRELATED)
@@ -257,6 +260,10 @@ class ArbBot:
             
         # sell spot if [wallet + binance > futures]
         wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** 18
+        # check another wallet:
+        if self.BinanceClient.symbol == 'THEUSDC':
+            wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** 18
+        wallet_paired_balance += wallet_paired_balance_second
         self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)
 
         # gas 
@@ -267,7 +274,7 @@ class ArbBot:
         deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
         paired_balance = self.BinanceClient.get_balance('paired')
         deposit_balance_wallet = self.rpcClient.get_balance('deposit') / 10**18
-        wallet = deposit_balance_wallet > self.conif.min_deposit_wallet_to_rebalance
+        wallet = deposit_balance_wallet > self.config.min_deposit_wallet_to_rebalance
         
         paired_price = self.BinanceClient.get_price()
         paired_balance_in_deposit = paired_balance * paired_price
