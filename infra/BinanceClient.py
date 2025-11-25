@@ -18,6 +18,7 @@ class BinanceClient:
         self.network = config.network
         self.symbol = config.symbol
         self.client = Client(API_KEY, API_SECRET, requests_params={'timeout': timeout})
+        self.futures_symbol = config.futures_symbol
 
         if config.additional_pair: 
             # если нет прямой пары на бинанса напр THEUSDC, можно указать доп пару напр USDCUSDT.
@@ -64,14 +65,10 @@ class BinanceClient:
             else:
                 self.paired_spot_last = asset_balance
         elif spot_or_futures == 'futures':
-            if self.additional_pair:
-                symbol = self.main_pair # NOT GENERAL
-            else:
-                symbol = self.symbol
             futures_positions = self.client.futures_position_information()
             asset_balance = 0.0
             for pos in futures_positions:
-                if pos['symbol'] == symbol:
+                if pos['symbol'] == self.futures_symbol:
                     asset_balance = float(pos['positionAmt'])
                     break
             self.paired_futures_last = asset_balance
@@ -135,6 +132,11 @@ class BinanceClient:
             sell_order = {}
             sell_order['origQty'] = sell_paired_binance
             sell_order['cummulativeQuoteQty'] = float(order['cummulativeQuoteQty'])
+            # из-за LOT_SIZE часть токенов остается в paired и в additional.
+            # в кейсе THEUSDC можно просто сложить остаток additional и сказать что он равноценен deposit
+            remains_additional = get_additional_binance - float(order.get('origQty'))
+            sell_order['cummulativeQuoteQty'] += remains_additional
+
             return qty_str, sell_order
         else:
             symbol = self.symbol.upper()
