@@ -25,9 +25,9 @@ class BinanceClient:
             # тогда продажа на бинансе идет по пути main_pair -> additional_pair.
             self.additional_pair = config.additional_pair
             self.main_pair = config.main_pair
-            additional_pair_fee = float(self.client.get_trade_fee(symbol=self.additional_pair)[0]["takerCommission"])
-            main_pair_fee = float(self.client.get_trade_fee(symbol=self.main_pair)[0]["takerCommission"])
-            self.taker_fee = additional_pair_fee + main_pair_fee # приблизительно
+            self.taker_fee_additional = float(self.client.get_trade_fee(symbol=self.additional_pair)[0]["takerCommission"])
+            self.taker_fee_main = float(self.client.get_trade_fee(symbol=self.main_pair)[0]["takerCommission"])
+            self.taker_fee = self.taker_fee_main + self.taker_fee_additional # приблизительно
             self.additional_token_name = config.additional_token_name
         else:
             self.additional_pair = False
@@ -113,6 +113,9 @@ class BinanceClient:
             raise ValueError(f"Asset {asset_to_sell} not in trading pair {symbol}")
 
 # SELL = продаём baseAsset, получаем quoteAsset.
+# BUY = покупаем baseAsset, отдаем quoteAsset
+# Price = ??? сколько бейс получаем за 1 квот
+# NOTIONAL = ???
 
     def market_sell(self, quantity): # tested
 
@@ -120,18 +123,18 @@ class BinanceClient:
             main_pair_symbol = self.main_pair
             qty_str, order = self.deal_on_binance(symbol=main_pair_symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
             sell_paired_binance = float(order.get('origQty'))
-            get_additional_binance = float(order.get('cummulativeQuoteQty'))
+            get_additional_binance = float(order.get('cummulativeQuoteQty')) * (1 - self.taker_fee_main)
             logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_additional_binance:.4f} {self.additional_token_name}")
             
             additional_pair_symbol = self.additional_pair
             qty_str, order = self.deal_on_binance(symbol=additional_pair_symbol, quantity=get_additional_binance, asset_to_sell=self.additional_token_name)
             sell_additional_binance = float(order.get('origQty'))
-            get_deposit_binance = float(order.get('cummulativeQuoteQty'))
+            get_deposit_binance = float(order.get('cummulativeQuoteQty'))  * (1 - self.taker_fee_additional)
             logger.info(f"Продал на бинансе {sell_additional_binance:.4f} {self.additional_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
             
             sell_order = {}
             sell_order['origQty'] = sell_paired_binance
-            sell_order['cummulativeQuoteQty'] = float(order['cummulativeQuoteQty'])
+            sell_order['cummulativeQuoteQty'] = get_deposit_binance
             # из-за LOT_SIZE часть токенов остается в paired и в additional.
             # в кейсе THEUSDC можно просто сложить остаток additional и сказать что он равноценен deposit
             remains_additional = get_additional_binance - float(order.get('origQty'))
@@ -142,7 +145,7 @@ class BinanceClient:
             symbol = self.symbol.upper()
             qty_str, order = self.deal_on_binance(symbol=symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
             sell_paired_binance = float(order.get('origQty'))
-            get_deposit_binance = float(order.get('cummulativeQuoteQty'))
+            get_deposit_binance = float(order.get('cummulativeQuoteQty')) * (1 - self.taker_fee)
             logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
             return qty_str, order
     
@@ -163,11 +166,7 @@ class BinanceClient:
         # Цена
         price = Decimal(self.get_price(specific_symbol=symbol))
 
-        # Рассчитываем notional для проверки
-        if side == "SELL":
-            notional = adj_qty * price
-        else:
-            notional = adj_qty * price
+        notional = adj_qty * price
 
         # Проверки
         if notional < min_notional:

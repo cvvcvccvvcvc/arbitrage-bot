@@ -174,12 +174,16 @@ class ArbBot:
             logger.debug(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} {self.BinanceClient.paired_token_name}')
             _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
+             
             # Ребаланс и ожидание
             _ = self.rebalance()
+            self.scheduler.sleep_steped(seconds=5, stop_event=self.stop_event) # даем время на депозит
             paired_amnt_binance = 0
             while paired_amnt_remains_to_trade > paired_amnt_binance:
                 paired_amnt_binance = self.BinanceClient.get_balance('paired')
-                self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
+                logger.info(f"Ждем пополнения бинанса. Сейчас там {paired_amnt_binance:.3f}. Нужно как минимум {paired_amnt_remains_to_trade:.3f}")
+                if paired_amnt_remains_to_trade > paired_amnt_binance:
+                    self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
             # Вторая сделка
             trade_amnt = round(paired_amnt_remains_to_trade, 4)
             _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt)

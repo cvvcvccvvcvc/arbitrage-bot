@@ -46,6 +46,4 @@ def run_bot():
 
     install_signal_handlers(bot)
 
-    bot.real_trade(deposit_token_amount=50*10**18)
-
 run_bot()

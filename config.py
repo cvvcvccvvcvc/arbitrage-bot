@@ -56,7 +56,7 @@ def load_bot_config() -> BotConfig:
     pair = os.getenv("pair")
 
     config_path = f"configs/params_{pair}.json"
-    log_dir_path = f"trade_logs/trades_{pair}.json"
+    log_dir_path = f"trade_logs/trades_{pair}.csv"
 
     logger.info(f'Load {config_path} config')
     with open(config_path) as f:
