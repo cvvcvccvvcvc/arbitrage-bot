@@ -145,7 +145,7 @@ class BinanceClient:
             symbol = self.symbol.upper()
             qty_str, order = self.deal_on_binance(symbol=symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
             sell_paired_binance = float(order.get('origQty'))
-            get_deposit_binance = float(order.get('cummulativeQuoteQty')) * (1 - self.taker_fee)
+            get_deposit_binance = float(order.get('cummulativeQuoteQty'))
             logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
             return qty_str, order
     

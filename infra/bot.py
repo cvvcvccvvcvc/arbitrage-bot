@@ -33,6 +33,7 @@ class ArbBot:
         self.short_wait = False
         self.no_wait = False
         self.first_step = True
+        self.error_counter = 0
 
         if initial_reset:
             logger.info(f'initial reset state')
@@ -68,6 +69,7 @@ class ArbBot:
             self.balance_state = 'changed'
             self.safe_mode = True
             self.no_wait = True
+            self.error_counter += 1
     
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
@@ -78,6 +80,10 @@ class ArbBot:
             logger.info(f'BREAK: {longest_twap} sec')
             self.scheduler.sleep_steped(longest_twap, self.stop_event)
             self.first_step = False
+        
+        if self.error_counter > 5:
+            logger.info(f'Было встречено больше 5 ошибок. Бот остановлен')
+            return True, 0
 
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
         current_vol, twap = self.vol_service.compute(
@@ -143,6 +149,7 @@ class ArbBot:
             except Exception as e:
                 self.no_wait = True
                 logger.info(f"Unexpected error in step: {e}")
+                self.error_counter += 1
 
             self.no_wait, self.short_wait = self.scheduler.regular_delay(
                 no_wait=self.no_wait,
