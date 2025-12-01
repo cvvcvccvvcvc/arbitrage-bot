@@ -176,10 +176,11 @@ class ArbBot:
         else:
             # Резервов на бинансе мало (продаем -> ребаланс -> продаем)
             # Первая сделка
-            trade_amnt = round(paired_amnt_binance * (1 - self.BinanceClient.taker_fee), 4)
-            logger.debug(f'Резервов не хватает. Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} {self.BinanceClient.paired_token_name}')
-            _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
-            paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
+            trade_fees = paired_amnt_binance * self.BinanceClient.taker_fee
+            trade_amnt0 = round(paired_amnt_binance - trade_fees, 4)
+            logger.debug(f'Резервов не хватает. Разобъем сделку на {trade_amnt0:.4f} + {paired_amnt_returned - trade_amnt0:.4f} {self.BinanceClient.paired_token_name}')
+            _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
+            paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
              
             # Ребаланс и ожидание
             _ = self.rebalance()
@@ -191,8 +192,18 @@ class ArbBot:
                 if paired_amnt_remains_to_trade > paired_amnt_binance:
                     self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
             # Вторая сделка
-            trade_amnt = round(paired_amnt_remains_to_trade, 4)
-            _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt)
+            trade_amnt1 = round(paired_amnt_remains_to_trade, 4)
+
+            try:
+                _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt1)
+            except Exception as e:
+                logger.warning(f"Вторая продажа FAILED: {e}. Похоже, сделка слишком мала. Считаю её нулевой.")
+                trade_amnt1 = 0
+                sell_order1 = {
+                    "origQty": "0",
+                    "cummulativeQuoteQty": "0"
+                }
+
             # Объединение ордеров для логирования
             sell_order = sell_order1
             sell_order['origQty'] = float(sell_order['origQty'])
@@ -282,6 +293,7 @@ class ArbBot:
             logger.warning(f'Ошибка в sell_spot_if_needed {e}. Вероятно мало THE на бинансе. Вызываю ребаланс')
             self.rebalance()
             self.scheduler.sleep_steped(120, self.stop_event)
+            return 'changed'
             
         # gas 
         if self.rpcClient.need_gas:
