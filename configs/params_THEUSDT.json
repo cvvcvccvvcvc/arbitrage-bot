@@ -17,7 +17,7 @@
   "discrepancy_global_threshold": 0.4,
   "zero_discrep_counter_need": 3,
   "min_paired_pct_binance": 0.26,
-  "min_deposit_wallet_to_rebalance": 10,
+  "min_deposit_wallet_to_rebalance": 150,
 
   "test_trade_big_discrepancy_thr": 1.5,
   "test_trade_big_discrepancy_sleep": 600,
