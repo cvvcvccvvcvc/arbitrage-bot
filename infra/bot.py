@@ -83,6 +83,7 @@ class ArbBot:
         
         if self.error_counter > 5:
             logger.info(f'Было встречено больше 5 ошибок. Бот остановлен')
+            self.scheduler.sleep_steped(3600, self.stop_event)
             return True, 0
 
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
