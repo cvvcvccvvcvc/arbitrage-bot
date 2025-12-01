@@ -183,8 +183,8 @@ class ArbBot:
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
              
             # Ребаланс и ожидание
+            self.scheduler.slep_steped(seconds=5, stop_event=self.stop_event)
             _ = self.rebalance()
-            self.scheduler.sleep_steped(seconds=5, stop_event=self.stop_event) # даем время на депозит
             paired_amnt_binance = 0
             while paired_amnt_remains_to_trade > paired_amnt_binance:
                 paired_amnt_binance = self.BinanceClient.get_balance('paired')
@@ -307,9 +307,10 @@ class ArbBot:
         
         paired_price = self.BinanceClient.get_price()
         paired_balance_in_deposit = paired_balance * paired_price
-        paired_pct_good = paired_balance_in_deposit > deposit_balance_wallet * self.config.min_paired_pct_binance
+        logger.debug(f'max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet}. надо > {self.config.min_paired_pct_binance}')
+        paired_pct_good = paired_balance_in_deposit/deposit_balance_wallet > self.config.min_paired_pct_binance
         
-        if paired_pct_good or wallet:
+        if paired_pct_good and wallet:
             logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} {self.BinanceClient.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.BinanceClient.deposit_token_name}). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
             return 'ok'
         else:

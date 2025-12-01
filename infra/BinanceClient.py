@@ -56,14 +56,17 @@ class BinanceClient:
     def get_balance(self, deposit_or_paired, spot_or_futures='spot'): # tested
         if deposit_or_paired not in ['deposit', 'paired']:
             logger.warning('wrong call binance_client.get_balance. should be deposit or paired')
+        
         asset_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
         
         if spot_or_futures == 'spot':
             asset_balance = float(self.client.get_asset_balance(asset=asset_name)['free'])
+            
             if deposit_or_paired == 'deposit':
                 self.deposit_spot_last = asset_balance
             else:
                 self.paired_spot_last = asset_balance
+        
         elif spot_or_futures == 'futures':
             futures_positions = self.client.futures_position_information()
             asset_balance = 0.0
@@ -71,7 +74,9 @@ class BinanceClient:
                 if pos['symbol'] == self.futures_symbol:
                     asset_balance = float(pos['positionAmt'])
                     break
+            
             self.paired_futures_last = asset_balance
+        
         else:
             raise ValueError("spot_or_futures должен быть 'spot' или 'futures'")
         return asset_balance
@@ -194,7 +199,8 @@ class BinanceClient:
         
         token_amount = self.get_balance(deposit_or_paired)
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
-        
+
+        logger.debug(f'Пытаюсь вывести {token_amount:.4f} {token_name}')
         result = self.client.withdraw(
             coin=token_name,
             address=self.MY_ADDRESS,
