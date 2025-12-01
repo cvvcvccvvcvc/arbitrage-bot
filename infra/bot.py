@@ -184,7 +184,7 @@ class ArbBot:
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
              
             # Ребаланс и ожидание
-            self.scheduler.slep_steped(seconds=5, stop_event=self.stop_event)
+            self.scheduler.sleep_steped(seconds=5, stop_event=self.stop_event)
             _ = self.rebalance()
             paired_amnt_binance = 0
             while paired_amnt_remains_to_trade > paired_amnt_binance:
@@ -202,7 +202,7 @@ class ArbBot:
                 trade_amnt1 = 0
                 sell_order1 = {
                     "origQty": "0",
-                    "cummulativeQuoteQty": "0"
+                    "cugmmulativeQuoteQty": "0"
                 }
 
             # Объединение ордеров для логирования
