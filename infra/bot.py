@@ -176,9 +176,8 @@ class ArbBot:
         else:
             # Резервов на бинансе мало (продаем -> ребаланс -> продаем)
             # Первая сделка
-            logger.debug(f'Резервов не хватает. 2 сделки')
             trade_amnt = round(paired_amnt_binance, 4)
-            logger.debug(f'Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} {self.BinanceClient.paired_token_name}')
+            logger.debug(f'Резервов не хватает. Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} {self.BinanceClient.paired_token_name}')
             _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
              
@@ -277,8 +276,13 @@ class ArbBot:
         if 'THE' in self.BinanceClient.symbol:
             wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** 18
         wallet_paired_balance += wallet_paired_balance_second
-        self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)
-
+        try:
+            self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)  
+        except Exception as e:
+            logger.warning(f'Ошибка в sell_spot_if_needed {e}. Вероятно мало THE на бинансе. Вызываю ребаланс')
+            self.rebalance()
+            self.scheduler.sleep_steped(120, self.stop_event)
+            
         # gas 
         if self.rpcClient.need_gas:
             self.get_more_gas(self.config.gas_amount_buy)
