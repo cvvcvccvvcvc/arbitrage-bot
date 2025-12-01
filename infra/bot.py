@@ -165,18 +165,18 @@ class ArbBot:
         trade_info = self.rpcClient.trade(deposit_token_amount, with_decimal=True)
         
         # sell binance
-        paired_amnt_returned = round(trade_info[1] / 10**18, 4)
+        paired_amnt_returned = round(trade_info[1] / 10**18 , 4)
         paired_amnt_remains_to_trade = paired_amnt_returned
         paired_amnt_binance = self.BinanceClient.get_balance('paired')
         logger.debug(f'Вернулось {paired_amnt_returned} {self.BinanceClient.paired_token_name}. На бинансе {paired_amnt_binance} {self.BinanceClient.paired_token_name}')
-        if paired_amnt_remains_to_trade <= paired_amnt_binance:
+        if paired_amnt_remains_to_trade * (1 + self.BinanceClient.taker_fee) <= paired_amnt_binance:
             # Резервов на бинансе хватает
             logger.debug(f'Резервов хватает. продаю')
             _, sell_order = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
         else:
             # Резервов на бинансе мало (продаем -> ребаланс -> продаем)
             # Первая сделка
-            trade_amnt = round(paired_amnt_binance, 4)
+            trade_amnt = round(paired_amnt_binance * (1 - self.BinanceClient.taker_fee), 4)
             logger.debug(f'Резервов не хватает. Разобъем сделку на {trade_amnt:.4f} + {paired_amnt_returned - trade_amnt:.4f} {self.BinanceClient.paired_token_name}')
             _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt)
             paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt
