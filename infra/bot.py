@@ -297,7 +297,7 @@ class ArbBot:
         paired_balance_in_deposit = paired_balance * paired_price
         paired_pct_good = paired_balance_in_deposit > deposit_balance_wallet * self.config.min_paired_pct_binance
         
-        if paired_pct_good:
+        if paired_pct_good or wallet:
             logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} {self.BinanceClient.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.BinanceClient.paired_token_name} (in {self.BinanceClient.deposit_token_name}). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
             return 'ok'
         else:
