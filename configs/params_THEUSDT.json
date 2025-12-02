@@ -2,7 +2,7 @@
   "deposit_token_amount": "full",
   "test_deposit_token_amount": 0.01,
 
-  "min_expected_pnl": 0.25,
+  "min_expected_pnl": 0.2,
 
   "short_interval": 50,
   "interval": 60,
