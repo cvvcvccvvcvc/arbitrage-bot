@@ -8,7 +8,7 @@
   "interval": 60,
   "long_interval": 600,
 
-  "deposit_ratio_thershold": 0.96,
+  "deposit_ratio_thershold": 0.95,
   "time_since_trade_safe_mode": 120,
   "vol_threshold": 2.2,
   "twap_period": 1200,
