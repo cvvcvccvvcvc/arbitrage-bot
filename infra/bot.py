@@ -1,6 +1,7 @@
 import threading
 import time
 from loguru import logger
+import random
 
 class ArbBot:
 
@@ -122,6 +123,19 @@ class ArbBot:
 
         # 5) STOP DEALING
         if self.balance_state is False:
+            logger.info(f'Была ошибка в ребалансе. Ставлю долгое ожидание, буду пробовать ребалансить')
+            self.long_wait = True
+            if random.random() > 0.9:
+                try:
+                    res = self.rebalance()
+                    if res:
+                        return False, 0
+                    else:
+                        return True, 0
+                except Exception as e:
+                    logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
+                    return False, 0
+
             return True, 0 # # stop, discrepancy
         
         # 5) FETCH PRICE AND CHECK TRADING POSSIBILITY
@@ -322,8 +336,8 @@ class ArbBot:
                     return 'ok'
                 else:
                     return False
-            except:
-                logger.info('Reserves are Bad. Rebalance unknown error!')
+            except Exception as e:
+                logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
                 return False
 
     def check_trading_possibility(self, pool_price, binance_price):
