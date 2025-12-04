@@ -251,7 +251,7 @@ class ArbBot:
             safe_mode, no_wait, short_wait, long_wait = False, True, False, False # НЕ ЖДЕМ!
         elif 0 < pnl_real_trade_with_gas < self.config.min_expected_pnl:
             logger.debug(f'Потенциальный P&L 0 < {pnl_real_trade_with_gas:.2f} < {self.config.min_expected_pnl:.2f}')
-            safe_mode, no_wait, short_wait, long_wait = True, False, True, False # ЖДЕМ, НО НЕ ДОЛГО!
+            safe_mode, no_wait, short_wait, long_wait = True, False, False, True # ЖДЕМ ДОЛГО!
         else:
             logger.debug(f'Потенциальный P&L {pnl_real_trade_with_gas:.2f} < 0')
             safe_mode, no_wait, short_wait, long_wait = True, False, False, True # ЖДЕМ ДОЛГО!
