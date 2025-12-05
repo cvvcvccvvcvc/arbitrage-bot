@@ -125,16 +125,16 @@ class ArbBot:
         if self.balance_state is False:
             logger.info(f'Была ошибка в ребалансе. Ставлю долгое ожидание, буду пробовать ребалансить')
             self.long_wait = True
-            if random.random() > 0.9:
-                try:
-                    res = self.rebalance()
-                    if res:
-                        return False, 0
-                    else:
-                        return True, 0
-                except Exception as e:
-                    logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
+            try:
+                res = self.rebalance()
+                if res:
+                    self.balance_state = 'ok'
                     return False, 0
+                else:
+                    return True, 0
+            except Exception as e:
+                logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
+                return False, 0
 
             return True, 0 # # stop, discrepancy
         
