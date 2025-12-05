@@ -44,6 +44,6 @@ def run_bot():
         initial_reset=True
     )
 
-    install_signal_handlers(bot)
-
+    info = cex.client.get_symbol_info('THEUSDC')
+    print(info)
 run_bot()

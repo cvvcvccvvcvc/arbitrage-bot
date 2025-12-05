@@ -1,6 +1,6 @@
 {
   "deposit_token_amount": "full",
-  "test_deposit_token_amount": 0.1,
+  "test_deposit_token_amount": 0.01,
 
   "min_expected_pnl": 0.05,
 
@@ -17,7 +17,7 @@
   "discrepancy_global_threshold": 0.4,
   "zero_discrep_counter_need": 3,
   "min_paired_pct_binance": 0.26,
-  "min_deposit_wallet_to_rebalance": 10,
+  "min_deposit_wallet_to_rebalance": 150,
 
   "test_trade_big_discrepancy_thr": 1.5,
   "test_trade_big_discrepancy_sleep": 600,
@@ -29,12 +29,12 @@
   "vol_window_seconds": 600,
 
   "symbol": "THEUSDC",
-  "main_pair": "THEUSDT",
-  "additional_pair": "USDCUSDT",
+  "main_pair": "THEUSDC",
+  "additional_pair": "",
   "pool_id": "0x7c0B5D39765b221810d477E8f02d47a9badF018a", 
   "deposit_token_name": "USDC",
   "paired_token_name": "THE",
-  "additional_token_name": "USDT",
+  "additional_token_name": "",
   "network": "BSC",
   "vault_address": "0xA84Bd0fB53790CbC9Db2C7e44933eD9CeA8836ae",
   "vault_abi_path": "abis/0xA84Bd0fB53790CbC9Db2C7e44933eD9CeA8836ae.json",
@@ -50,4 +50,3 @@
   "DEPOSIT_ADDRESS": "0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e",
   "futures_symbol": "THEUSDT"
 }
-
