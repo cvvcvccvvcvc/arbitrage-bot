@@ -56,10 +56,10 @@ class ArbBot:
 
                 if self.config.deposit_token_amount == 'full':
                     deposit_token_amount_with_decimal = self.rpcClient.get_balance('deposit')
-                    deposit_token_amount = deposit_token_amount_with_decimal / 10**18
+                    deposit_token_amount = deposit_token_amount_with_decimal / 10**self.rpcClient.deposit_token_decimals
                 else:
                     deposit_token_amount = self.config.deposit_token_amount
-                    deposit_token_amount_with_decimal = deposit_token_amount * 10**18
+                    deposit_token_amount_with_decimal = deposit_token_amount * 10**self.rpcClient.deposit_token_decimals
 
                 trade_info, sell_order = self.real_trade(deposit_token_amount_with_decimal)
                 self.balance_state = 'changed'
@@ -180,7 +180,7 @@ class ArbBot:
         trade_info = self.rpcClient.trade(deposit_token_amount, with_decimal=True)
         
         # sell binance
-        paired_amnt_returned = round(trade_info[1] / 10**18 , 4)
+        paired_amnt_returned = round(trade_info[1] / 10**self.rpcClient.paired_token_decimals , 4)
         paired_amnt_remains_to_trade = paired_amnt_returned
         paired_amnt_binance = self.BinanceClient.get_balance('paired')
         logger.debug(f'Вернулось {paired_amnt_returned} {self.BinanceClient.paired_token_name}. На бинансе {paired_amnt_binance} {self.BinanceClient.paired_token_name}')
@@ -237,8 +237,8 @@ class ArbBot:
         logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
         
         # expected pnl calc
-        get_deposit_wallet = float(trade_info[0]) / 10**18
-        get_paired_wallet = float(trade_info[1]) / 10**18
+        get_deposit_wallet = float(trade_info[0]) / 10**self.rpcClient.deposit_token_decimals
+        get_paired_wallet = float(trade_info[1]) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info[2])
         sell_paired_binance = get_paired_wallet
         get_deposit_binance = sell_paired_binance * binance_price # assume sell cur price
@@ -248,7 +248,7 @@ class ArbBot:
         pnl = total_value_left - test_deposit_token_amount
         pnl_pct = pnl / test_deposit_token_amount
         if self.config.deposit_token_amount == 'full':
-            deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**18
+            deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
         else:
             deposit_token_amount = self.config.deposit_token_amount
         pnl_real_trade = pnl_pct * deposit_token_amount
@@ -284,28 +284,29 @@ class ArbBot:
         lp_balance = self.rpcClient.get_balance(deposit_or_paired='lp')
         
         if lp_balance > 0.01:
-            logger.info(f'LP balance {lp_balance/10**18:.4f} exists. Withdrawing first.')
+            logger.info(f'LP balance {lp_balance/10**self.rpcClient.lp_token_decimals:.4f} exists. Withdrawing first.')
             try:
                 receipt = self.rpcClient._withdraw(lp_balance)
                 amounts_dict = self.rpcClient.fetch_output(receipt)
                 paired_returned  = amounts_dict.get(self.rpcClient.paired_token_adress, 0)
                 try:
-                    self.BinanceClient.market_sell(quantity=round(paired_returned / 10**18, 4))
+                    self.BinanceClient.market_sell(quantity=round(paired_returned / 10**self.rpcClient.paired_token_decimals, 4))
                 except Exception as e:
-                    logger.warning(f'unable to sell {self.BinanceClient.paired_token_name} {paired_returned / 10**18:.4f} на бинансе (вероятно < 5$)')
+                    logger.warning(f'unable to sell {self.BinanceClient.paired_token_name} {paired_returned / 10**self.rpcClient.paired_token_decimals:.4f} на бинансе (вероятно < 5$)')
             except:
                 return False
             
         # sell spot if [wallet + binance > futures]
-        wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** 18
+        wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
         # check another wallet:
         if 'THE' in self.BinanceClient.symbol:
-            wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** 18
-        wallet_paired_balance += wallet_paired_balance_second
+            wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** self.rpcClient.paired_token_decimals
+            wallet_paired_balance += wallet_paired_balance_second
+
         try:
             self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)  
         except Exception as e:
-            logger.warning(f'Ошибка в sell_spot_if_needed {e}. Вероятно мало THE на бинансе. Вызываю ребаланс')
+            logger.warning(f'Ошибка в sell_spot_if_needed {e}. Вероятно мало {self.rpcClient.paired_token_name} на бинансе. Вызываю ребаланс')
             self.rebalance()
             self.scheduler.sleep_steped(120, self.stop_event)
             return 'changed'
@@ -317,7 +318,7 @@ class ArbBot:
         # CHECK BINANCE
         deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
         paired_balance = self.BinanceClient.get_balance('paired')
-        deposit_balance_wallet = self.rpcClient.get_balance('deposit') / 10**18
+        deposit_balance_wallet = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
         wallet = deposit_balance_wallet > self.config.min_deposit_wallet_to_rebalance
         
         paired_price = self.BinanceClient.get_price()

@@ -17,12 +17,12 @@ class TradeLogger:
         self.log_dir_path = config.log_dir_path
         self.last_gas_total_cost = 0
     
-    def prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct): # not tested
+    def prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct): # NOT GENERAL (GAS DECIMALS)
         # deposit_amount - no decimals
         sell_paired_binance = float(sell_order['origQty'])
         get_deposit_binance = float(sell_order['cummulativeQuoteQty'])
-        get_deposit_wallet = float(trade_info[0]) / 10**18
-        get_paired_wallet = float(trade_info[1]) / 10**18
+        get_deposit_wallet = float(trade_info[0]) / 10**self.rpcClient.deposit_token_decimals
+        get_paired_wallet = float(trade_info[1]) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info[2])
         realized_sell_price = get_deposit_binance / sell_paired_binance
 
@@ -39,7 +39,7 @@ class TradeLogger:
             gas_token_price = self.binanceClient.get_price(specific_symbol='BNBUSDT')
         else: # OR OTHER GAS!
             gas_token_price = self.binanceClient.get_price(specific_symbol='ETHUSDT')
-        gas_fee_deposit = gas_deposit_used * gas_deposit_price / 10 ** 18
+        gas_fee_deposit = gas_deposit_used * gas_deposit_price / 10 ** 18 # gas token - 18 decimals
         gas_fee_withdraw = gas_withdraw_used * gas_withdraw_price / 10 ** 18
         gas_fee_total = gas_fee_deposit + gas_fee_withdraw
         gas_total_cost = gas_fee_total * gas_token_price
