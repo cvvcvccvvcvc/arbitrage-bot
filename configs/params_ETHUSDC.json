@@ -14,7 +14,7 @@
   "twap_period": 1200,
   "twap_drawdown_limit": -0.005,
 
-  "discrepancy_global_threshold": 0.3,
+  "discrepancy_global_threshold": 0.15,
   "zero_discrep_counter_need": 3,
   "min_paired_pct_binance": 0.26,
   "min_deposit_wallet_to_rebalance": 150,
@@ -48,5 +48,5 @@
   "SECOND_ADDRESS": "",
   
   "DEPOSIT_ADDRESS": "0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e",
-  "futures_symbol": "ETHUSDT"
+  "futures_symbol": "ETHUSDC"
 }
