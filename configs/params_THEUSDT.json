@@ -10,7 +10,7 @@
 
   "deposit_ratio_thershold": 0.95,
   "time_since_trade_safe_mode": 120,
-  "vol_threshold": 2.2,
+  "vol_threshold": 5,
   "twap_period": 1200,
   "twap_drawdown_limit": -0.005,
 
