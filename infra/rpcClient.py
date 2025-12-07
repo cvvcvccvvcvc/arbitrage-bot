@@ -110,7 +110,7 @@ class rpcClient:
         deposit_amnt_returned_with_decimals = tokens_get.get(self.deposit_token_adress, 0.0001)
         paired_amnt_returned_with_decimals  = tokens_get.get(self.paired_token_adress, 0.0001)
 
-        realized_price = (deposit_token_amount_with_decimals - deposit_amnt_returned_with_decimals) / paired_amnt_returned_with_decimals
+        realized_price = ((deposit_token_amount_with_decimals - deposit_amnt_returned_with_decimals) / 10**self.deposit_token_decimals) / (paired_amnt_returned_with_decimals / 10**self.paired_token_decimals)
         price = self.get_price()
         paired_returned_in_deposit = paired_amnt_returned_with_decimals/10**self.paired_token_decimals * price
         paired_returned_pct = paired_returned_in_deposit / (deposit_amnt_returned_with_decimals/10**self.deposit_token_decimals + paired_returned_in_deposit) * 100
@@ -184,7 +184,7 @@ class rpcClient:
 
     def get_total_amounts_in_vault(self):
         total_deposit_amount, total_paired_amount = self.vault_contract.functions.getTotalAmounts().call()
-        return total_deposit_amount, total_paired_amount
+        return total_deposit_amount / 10 ** self.deposit_token_decimals, total_paired_amount / 10 ** self.paired_token_decimals
     
     def approve_deposit_token(self, amount=None):  # not tested
         if amount is None:
