@@ -140,17 +140,36 @@ class rpcClient:
         lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         if lp_balance_with_decimals <= 0:
             logger.warning("LP balance is zero after deposit. Let's wait a bit more.")
-            for i in range(60):
+            for i in range(20):
                 lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
                 logger.warning(f"{i} iteration. LP balance {lp_balance_with_decimals:.4f}")
                 if lp_balance_with_decimals > 0:
                     break
                 time.sleep(2)
 
+        balance_deposit_before = self.get_balance('deposit')  # decimals included
+        balance_paired_before  = self.get_balance('paired')
         withdraw_receipt = self._withdraw(lp_balance_with_decimals)
         tokens_get = self.fetch_output(withdraw_receipt)
-        deposit_amnt_returned_with_decimals = tokens_get.get(self.deposit_token_adress, 0.0001)
-        paired_amnt_returned_with_decimals  = tokens_get.get(self.paired_token_adress, 0.0001)
+        deposit_amnt_returned_with_decimals = tokens_get.get(self.deposit_token_adress, 0)
+        paired_amnt_returned_with_decimals  = tokens_get.get(self.paired_token_adress, 0)
+        if deposit_amnt_returned_with_decimals == 0 and paired_amnt_returned_with_decimals == 0:
+            logger.warning("Withdraw returned zero by events. Waiting for real balance update...")
+            for i in range(20):
+                balance_deposit_after = self.get_balance('deposit')
+                balance_paired_after  = self.get_balance('paired')
+
+                delta_d = balance_deposit_after - balance_deposit_before
+                delta_p = balance_paired_after - balance_paired_before
+
+                logger.warning(
+                    f"{i} iteration. Δdeposit={delta_d:.4f} Δpaired={delta_p:.4f}"
+                )
+                if delta_d > 0 or delta_p > 0:
+                    deposit_returned = max(delta_d, 0)
+                    paired_returned  = max(delta_p, 0)
+                    break
+                time.sleep(2)
 
         realized_price = ((deposit_token_amount_with_decimals - deposit_amnt_returned_with_decimals) / 10**self.deposit_token_decimals) / (paired_amnt_returned_with_decimals / 10**self.paired_token_decimals)
         price = self.get_price()
@@ -197,7 +216,6 @@ class rpcClient:
         except Exception as e:
             logger.warning(f"Gas estimation error: {e}")
             logger.error(f'{e.args}')
-            logger.error(f'{self.w3.eth.call(tx, "latest")}')
             gas_est = 300_000
         
             # if "gas required exceeds allowance" in str(e):
