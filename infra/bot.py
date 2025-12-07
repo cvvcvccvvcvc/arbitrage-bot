@@ -323,7 +323,6 @@ class ArbBot:
         
         paired_price = self.BinanceClient.get_price()
         paired_balance_in_deposit = paired_balance * paired_price
-        logger.debug(f'max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet}. надо > {self.config.min_paired_pct_binance}')
         paired_pct_good = paired_balance_in_deposit/deposit_balance_wallet > self.config.min_paired_pct_binance
         
         if paired_pct_good and wallet:
