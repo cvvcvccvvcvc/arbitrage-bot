@@ -194,8 +194,13 @@ class ArbBot:
             trade_fees = paired_amnt_binance * self.BinanceClient.taker_fee
             trade_amnt0 = round(paired_amnt_binance - trade_fees, 4)
             logger.debug(f'Резервов не хватает. Разобъем сделку на {trade_amnt0:.4f} + {paired_amnt_returned - trade_amnt0:.4f} {self.BinanceClient.paired_token_name}')
-            _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
-            paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
+            
+            try:
+                _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
+                paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
+            except Exception as e:
+                logger.warning(f'Ошибка в первой сделке. Наверное, недостаточный баланс. Сделаем полную сделку во второй')
+                paired_amnt_remains_to_trade= paired_amnt_returned
              
             # Ребаланс и ожидание
             self.scheduler.sleep_steped(seconds=5, stop_event=self.stop_event)
