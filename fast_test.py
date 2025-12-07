@@ -41,9 +41,9 @@ def run_bot():
         vol_service=vol_service,
         TradeLogger=trade_logger,
         scheduler=scheduler,
-        initial_reset=True
+        initial_reset=False
     )
 
-
+    print(bot.get_current_deposit_ratio())
 
 run_bot()

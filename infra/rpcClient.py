@@ -58,6 +58,8 @@ class rpcClient:
 
         self.need_gas = False
 
+        self.t0_deposit = self.vault_contract.functions.allowToken0().call()
+
     def get_balance(self, deposit_or_paired):
         if deposit_or_paired == "deposit":
             balance = self.deposit_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
@@ -118,9 +120,13 @@ class rpcClient:
         return (deposit_amnt_returned_with_decimals, paired_amnt_returned_with_decimals, realized_price, deposit_receipt, withdraw_receipt)
     
     def get_price(self): # NOT GENERAL
-        sqrtPrice = self.pool_contract.functions.globalState().call()[0] # sqrtPriceX96
+        sqrtPrice = self.pool_contract.functions.globalState().call()[0] 
         # NOT GENERAL!!!
-        price = 1 / (sqrtPrice/2**96)**2 * 10 ** (self.paired_token_decimals - self.deposit_token_decimals)
+        if self.t0_deposit:
+            price = 1 / (sqrtPrice/2**96)**2 * 10 ** (self.paired_token_decimals - self.deposit_token_decimals)
+        else:
+            price = (sqrtPrice/2**96)**2 * 10 ** (self.paired_token_decimals - self.deposit_token_decimals)
+        
         return price
 
     def fetch_output(self, receipt): 
@@ -183,7 +189,11 @@ class rpcClient:
             logger.info(f'Нет токенов. Нечего заводить')
 
     def get_total_amounts_in_vault(self):
-        total_deposit_amount, total_paired_amount = self.vault_contract.functions.getTotalAmounts().call()
+        if self.t0_deposit:
+            total_deposit_amount, total_paired_amount = self.vault_contract.functions.getTotalAmounts().call()
+        else:
+            total_paired_amount, total_deposit_amount = self.vault_contract.functions.getTotalAmounts().call()
+        # print(total_deposit_amount, 10 ** self.deposit_token_decimals, total_paired_amount, 10 ** self.paired_token_decimals)
         return total_deposit_amount / 10 ** self.deposit_token_decimals, total_paired_amount / 10 ** self.paired_token_decimals
     
     def approve_deposit_token(self, amount=None):  # not tested

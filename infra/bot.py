@@ -395,6 +395,7 @@ class ArbBot:
     def get_current_deposit_ratio(self):
         total_deposit_amount, total_paired_amount = self.rpcClient.get_total_amounts_in_vault()
         price = self.BinanceClient.get_price()
+        # print(total_deposit_amount, total_paired_amount, price)
         deposit_ratio = total_deposit_amount / (total_paired_amount * price + total_deposit_amount)
         return deposit_ratio
 
