@@ -196,7 +196,7 @@ class BinanceClient:
         if deposit_or_paired not in ['deposit', 'paired']:
             raise ValueError("deposit_or_paired должен быть 'deposit' или 'paired'")
         
-        token_amount = self.get_balance(deposit_or_paired)
+        token_amount = (int(self.get_balance(deposit_or_paired) * 1000 - 1)) / 1000
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
         if token_amount > 1:
             logger.info(f'Withdraw {token_amount:.2f} {token_name} from Binance')
