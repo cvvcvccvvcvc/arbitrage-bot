@@ -82,10 +82,10 @@ class ArbBot:
             self.scheduler.sleep_steped(longest_twap, self.stop_event)
             self.first_step = False
         
-        if self.error_counter > 5:
-            logger.info(f'Было встречено больше 5 ошибок. Бот остановлен')
-            self.scheduler.sleep_steped(3600, self.stop_event)
-            return True, 0
+        # if self.error_counter > 20:
+        #     logger.info(f'Было встречено больше 20 ошибок. Бот остановлен')
+        #     self.scheduler.sleep_steped(3600, self.stop_event)
+        #     return True, 0
 
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
         current_vol, twap = self.vol_service.compute(
@@ -292,7 +292,7 @@ class ArbBot:
                 try:
                     self.BinanceClient.market_sell(quantity=round(paired_returned / 10**self.rpcClient.paired_token_decimals, 4))
                 except Exception as e:
-                    logger.warning(f'unable to sell {self.BinanceClient.paired_token_name} {paired_returned / 10**self.rpcClient.paired_token_decimals:.4f} на бинансе (вероятно < 5$)')
+                    logger.warning(f'unable to sell {self.BinanceClient.paired_token_name} {paired_returned / 10**self.rpcClient.paired_token_decimals:.4f} на бинансе (вероятно < 5$). {e}')
             except:
                 return False
             
