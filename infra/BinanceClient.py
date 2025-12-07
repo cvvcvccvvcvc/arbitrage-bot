@@ -38,7 +38,6 @@ class BinanceClient:
         self.paired_futures_last = self.get_balance('paired', spot_or_futures='futures')
         self.deposit_spot_last = self.get_balance('deposit', spot_or_futures='spot')
         
-
     def get_price(self, specific_symbol=None): # tested
         if specific_symbol:
             ticker = self.client.get_symbol_ticker(symbol=specific_symbol)
@@ -199,7 +198,7 @@ class BinanceClient:
         
         token_amount = self.get_balance(deposit_or_paired)
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
-        if token_amount > 0:
+        if token_amount > 1:
             result = self.client.withdraw(
                 coin=token_name,
                 address=self.MY_ADDRESS,
@@ -208,7 +207,7 @@ class BinanceClient:
             )
             logger.info(f'Withdraw {token_amount:.2f} {token_name} from Binance')
         else:
-            logger.info(f'Нет токенов. Нечего выводить')
+            logger.info(f'Нет токенов. Нечего выводить c Binance')
     
     def sell_spot_if_needed(self, wallet_paired_balance): 
         # [wallet + binance > futures]

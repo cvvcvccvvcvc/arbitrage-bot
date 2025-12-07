@@ -44,6 +44,5 @@ def run_bot():
         initial_reset=False
     )
 
-    print(bot.get_current_deposit_ratio())
-
+    bot.rebalance()
 run_bot()

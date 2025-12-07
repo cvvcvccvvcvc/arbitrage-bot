@@ -37,7 +37,9 @@ class TradeLogger:
 
         if self.network == 'BSC':
             gas_token_price = self.binanceClient.get_price(specific_symbol='BNBUSDT')
-        else: # OR OTHER GAS!
+        elif self.network == 'SONIC':
+            gas_token_price = self.binanceClient.get_price(specific_symbol='SUSDT')
+        else:
             gas_token_price = self.binanceClient.get_price(specific_symbol='ETHUSDT')
         gas_fee_deposit = gas_deposit_used * gas_deposit_price / 10 ** 18 # gas token - 18 decimals
         gas_fee_withdraw = gas_withdraw_used * gas_withdraw_price / 10 ** 18

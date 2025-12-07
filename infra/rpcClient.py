@@ -43,6 +43,10 @@ class rpcClient:
         self.lp_contract = self.w3.eth.contract(address=self.vault_address, abi=erc_20_abi)
         self.deposit_token_contract = self.w3.eth.contract(address=self.deposit_token_adress, abi=erc_20_abi)
         self.paired_token_contract = self.w3.eth.contract(address=self.paired_token_adress, abi=erc_20_abi)
+        if self.paired_token_adress == "0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38":  # wS special case
+            with open('abis/0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38.json', "r") as f:
+                wS_abi = json.load(f)
+            self.paired_token_contract = self.w3.eth.contract(address=self.paired_token_adress, abi=wS_abi)
         self.gas_contract = self.w3.eth.contract(address=self.gas_token_adress, abi=erc_20_abi)
 
         self.deposit_token_decimals = self.deposit_token_contract.functions.decimals().call()
@@ -76,7 +80,10 @@ class rpcClient:
         return balance
     
     def _deposit(self, amount_with_decimals): 
-        func = self.vault_contract.functions.deposit(amount_with_decimals, 0, Web3.to_checksum_address(self.MY_ADDRESS)) 
+        if self.t0_deposit:
+            func = self.vault_contract.functions.deposit(amount_with_decimals, 0, Web3.to_checksum_address(self.MY_ADDRESS)) 
+        else:
+            func = self.vault_contract.functions.deposit(0, amount_with_decimals, Web3.to_checksum_address(self.MY_ADDRESS))
         receipt = self._build_sign_send(func)
         logger.info(f'deposit {amount_with_decimals / 10 ** self.deposit_token_decimals} {self.deposit_token_name} to vault')
         return receipt
@@ -87,7 +94,40 @@ class rpcClient:
         logger.info(F'withdraw {lp_amount_with_decimals / 10 ** self.lp_token_decimals:.2f} LP tokens from vault')
         return receipt
     
-    def trade(self, deposit_token_amount, with_decimal=False):
+    def trade(self, deposit_token_amount, with_decimal=False):# S - PAIRED. 
+        # if self.deposit_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': # wS - special case
+        #     s_balance = self.w3.eth.get_balance(self.MY_ADDRESS)
+        #     wS_balance_was = self.get_balance('paired')
+    
+        #     s_price = self.get_price()
+        #     s_balance_in_usd = s_balance / 10**self.paired_token_decimals * s_price
+
+        #     if s_balance_in_usd <= 5:
+        #         logger.info(f"S balance is {s_balance_in_usd:.6f}$, too small to wrap (need > 5$)")
+        #         return
+            
+        #     # how much S to keep
+        #     s_to_keep_wei = int((2 / s_price) * 10**self.deposit_token_decimals)
+        #     s_to_wrap_wei = s_balance - s_to_keep_wei
+                    
+        #     logger.info(f"Wrapping {s_to_wrap_wei / 10**self.deposit_token_decimals:.6f} S to wS (keeping 2$ in S)")
+
+        #     # wrap S → wS
+        #     func = self.deposit_token_contract.functions.deposit(s_to_wrap_wei)
+        #     wrap_receipt = self._build_sign_send(func)
+
+
+        #     # wait until wS increases
+        #     wS_balance_new = self.get_balance('paired')
+        #     for i in range(60):
+        #         wS_balance_new = self.get_balance('deposit')
+        #         logger.info(
+        #             f"{i} iteration. wS balance {wS_balance_new / 10**self.deposit_token_decimals:.6f}. was {wS_balance_was / 10**self.deposit_token_decimals:.6f}")
+        #         if wS_balance_new > wS_balance_was:
+        #             break
+        #         time.sleep(5)
+        #     return
+
         # deposit_token_amount - NO DECIMAL
         if with_decimal:
             deposit_token_amount_with_decimals = deposit_token_amount
@@ -174,6 +214,49 @@ class rpcClient:
         return receipt
 
     def deposit_to_binance(self, deposit_or_paired): # not tested
+        if self.paired_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': # wS - special case
+            if deposit_or_paired == 'paired':
+                s_balance_was = self.w3.eth.get_balance(self.MY_ADDRESS)
+                wS_balance_with_decimals = self.get_balance('paired')
+                if wS_balance_with_decimals > 0:
+                    logger.info(f"Unwrapping {wS_balance_with_decimals / 10**self.paired_token_decimals:.6f} wS to S")
+                    func = self.paired_token_contract.functions.withdraw(wS_balance_with_decimals)
+                    unwrap_receipt = self._build_sign_send(func)
+                    if s_balance_was < s_balance_new:
+                        for i in range(60):
+                            s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
+                            logger.info(f"{i} iteration. S balance {s_balance_new / 10**self.paired_token_decimals:.6f}. was balance {s_balance_was / 10**self.paired_token_decimals:.6f}")
+                            if s_balance_new > s_balance_was:
+                                break
+                            time.sleep(5)
+                                    
+                else:
+                    logger.info("No wS balance to unwrap")
+                    s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
+                
+                s_price = self.get_price()
+                s_balance_in_usd = s_balance_new / 10**self.paired_token_decimals * s_price
+                s_balance_to_send = (s_balance_in_usd - 2) / s_price  # keep 2$ in S
+                
+                tx = {
+                    "from": self.MY_ADDRESS,
+                    "to": self.DEPOSIT_ADDRESS,
+                    "value": int(s_balance_to_send * 10 ** self.paired_token_decimals),
+                    "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS),
+                    "chainId": self.CHAIN_ID,
+                    "gasPrice": self.w3.eth.gas_price,
+                }
+
+                gas_est = self.w3.eth.estimate_gas(tx)
+                tx["gas"] = int(gas_est * 1.02)
+
+                signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
+                tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+                receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
+
+                logger.info(f"Sent {s_balance_to_send:.6f} S to Binance")
+                return
+
         if deposit_or_paired not in ["deposit", "paired"]:
             raise ValueError("deposit_or_paired должен быть deposit или paired")
         token_name = self.paired_token_name if deposit_or_paired == 'paired' else self.deposit_token_name
