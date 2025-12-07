@@ -199,13 +199,13 @@ class BinanceClient:
         token_amount = self.get_balance(deposit_or_paired)
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
         if token_amount > 1:
+            logger.info(f'Withdraw {token_amount:.2f} {token_name} from Binance')
             result = self.client.withdraw(
                 coin=token_name,
                 address=self.MY_ADDRESS,
-                amount=token_amount,
+                amount=round(token_amount, 4),
                 network=self.network
             )
-            logger.info(f'Withdraw {token_amount:.2f} {token_name} from Binance')
         else:
             logger.info(f'Нет токенов. Нечего выводить c Binance')
     
