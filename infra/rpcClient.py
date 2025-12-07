@@ -82,7 +82,7 @@ class rpcClient:
     def _withdraw(self, lp_amount_with_decimals):
         func = self.vault_contract.functions.withdraw(lp_amount_with_decimals, Web3.to_checksum_address(self.MY_ADDRESS))
         receipt = self._build_sign_send(func)
-        logger.info(F'withdraw {lp_amount_with_decimals / self.lp_token_decimals:.2f} LP tokens from vault')
+        logger.info(F'withdraw {lp_amount_with_decimals / 10 ** self.lp_token_decimals:.2f} LP tokens from vault')
         return receipt
     
     def trade(self, deposit_token_amount, with_decimal=False):
@@ -172,7 +172,7 @@ class rpcClient:
         token_decimals = self.paired_token_decimals if deposit_or_paired == 'paired' else self.deposit_token_decimals
 
         token_balance_with_decimals = self.get_balance(deposit_or_paired)
-        token_balance = token_balance_with_decimals / token_decimals
+        token_balance = token_balance_with_decimals / 10 ** token_decimals
         if token_balance > 0:
             transfer_func = self.paired_token_contract.functions.transfer(self.DEPOSIT_ADDRESS, token_balance_with_decimals)
             receipt = self._build_sign_send(transfer_func)
