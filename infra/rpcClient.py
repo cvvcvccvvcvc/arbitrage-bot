@@ -96,12 +96,19 @@ class rpcClient:
         time.sleep(4)
         
         lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
-        withdraw_receipt = self._withdraw(lp_balance_with_decimals)
-        
-        tokens_get = self.fetch_output(withdraw_receipt)
+        if lp_balance_with_decimals <= 0:
+            logger.warning("LP balance is zero after deposit. Let's wait a bit more.")
+            for i in range(60):
+                lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
+                logger.warning(f"{i} iteration. LP balance {lp_balance_with_decimals:.4f}")
+                if lp_balance_with_decimals > 0:
+                    break
+                time.sleep(2)
 
-        deposit_amnt_returned_with_decimals = tokens_get.get(self.deposit_token_adress, 0)
-        paired_amnt_returned_with_decimals  = tokens_get.get(self.paired_token_adress, 0)
+        withdraw_receipt = self._withdraw(lp_balance_with_decimals)
+        tokens_get = self.fetch_output(withdraw_receipt)
+        deposit_amnt_returned_with_decimals = tokens_get.get(self.deposit_token_adress, 0.0001)
+        paired_amnt_returned_with_decimals  = tokens_get.get(self.paired_token_adress, 0.0001)
 
         realized_price = (deposit_token_amount_with_decimals - deposit_amnt_returned_with_decimals) / paired_amnt_returned_with_decimals
         price = self.get_price()
@@ -138,25 +145,20 @@ class rpcClient:
             "chainId": self.CHAIN_ID,
             "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price
         }
+        tx = func_tx.build_transaction(tx_dict)
         try:
-            tx = func_tx.build_transaction(tx_dict)
             gas_est = self.w3.eth.estimate_gas(tx)
-        except:
-            time.sleep(5)
-            try:
-                tx = func_tx.build_transaction(tx_dict)
-                gas_est = self.w3.eth.estimate_gas(tx)
-            except Exception as e:
-                gas_est = 300_000
-                logger.error("Gas estimation error:")
-                logger.error(f'{e.args}')
-                logger.error(f'{self.w3.eth.call(tx, "latest")}')
-            
-                # if "gas required exceeds allowance" in str(e):
-                #     logger.warning(f'Кажется, нужен газ. Запрашиваю')
-                #     self.need_gas = True
+        except Exception as e:
+            logger.warning(f"Gas estimation error: {e}")
+            logger.error(f'{e.args}')
+            logger.error(f'{self.w3.eth.call(tx, "latest")}')
+            gas_est = 300_000
+        
+            # if "gas required exceeds allowance" in str(e):
+            #     logger.warning(f'Кажется, нужен газ. Запрашиваю')
+            #     self.need_gas = True
 
-        tx["gas"] = int(gas_est * 1.05)
+        tx["gas"] = int(gas_est * 1.02)
         signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
         try:
             tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
