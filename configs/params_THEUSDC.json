@@ -28,6 +28,8 @@
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
 
+  "max_deposit_amnt": 1083,
+
   "symbol": "THEUSDC",
   "main_pair": "THEUSDC",
   "additional_pair": "",

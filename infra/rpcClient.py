@@ -243,8 +243,8 @@ class rpcClient:
                     s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
                     if s_balance_was < s_balance_new:
                         for i in range(60):
-                            s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
                             logger.info(f"{i} iteration. S balance {s_balance_new / 10**self.paired_token_decimals:.6f}. was balance {s_balance_was / 10**self.paired_token_decimals:.6f}")
+                            s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
                             if s_balance_new > s_balance_was:
                                 break
                             time.sleep(5)
