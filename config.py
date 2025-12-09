@@ -49,6 +49,7 @@ class BotConfig:
     DEPOSIT_ADDRESS: str
     log_dir_path: str
     futures_symbol: str
+    max_deposit_amnt:int
 
 
 def load_bot_config() -> BotConfig:
