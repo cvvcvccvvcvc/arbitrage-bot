@@ -28,7 +28,7 @@
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
 
-  "max_deposit_amnt": 350,
+  "max_deposit_amnt": 400,
 
   "symbol": "ETHUSDC",
   "main_pair": "ETHUSDC",
