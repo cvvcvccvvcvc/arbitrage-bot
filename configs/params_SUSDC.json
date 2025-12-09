@@ -28,6 +28,8 @@
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
 
+  "max_deposit_amnt": 350,
+
   "symbol": "SUSDC",
   "main_pair": "SUSDC",
   "additional_pair": "",

@@ -310,7 +310,8 @@ class ArbBot:
 
     def rebalance(self):
         # весь usdt выводим с биржи
-        self.BinanceClient.withdraw_token_from_binance(deposit_or_paired='deposit')
+        wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / self.rpcClient.deposit_token_decimals
+        self.BinanceClient.withdraw_token_from_binance(deposit_or_paired='deposit', wallet_balance=wallet_balance)
         # всю тену на биржу заводим
         self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
         return True
