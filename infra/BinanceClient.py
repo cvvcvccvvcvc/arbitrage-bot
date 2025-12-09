@@ -8,6 +8,7 @@ from loguru import logger
 class BinanceClient:
     def __init__(self, config, timeout=30):
         self.MY_ADDRESS = config.MY_ADDRESS
+        self.config = config
 
         load_dotenv()
         API_KEY = os.getenv("BINANCE_API_KEY")
