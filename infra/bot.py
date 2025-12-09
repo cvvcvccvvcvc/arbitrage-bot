@@ -262,7 +262,7 @@ class ArbBot:
                 sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
                 sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
                 
-            return trade_info, sell_order
+        return trade_info, sell_order
 
     def test_trade(self, test_deposit_token_amount, expected_discrepancy):
         # real discrepancy calc
