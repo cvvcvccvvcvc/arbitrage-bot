@@ -155,7 +155,7 @@ class rpcClient:
         paired_amnt_returned_with_decimals  = tokens_get.get(self.paired_token_adress, 0)
         if deposit_amnt_returned_with_decimals == 0 and paired_amnt_returned_with_decimals == 0:
             logger.warning("Withdraw returned zero by events. Waiting for real balance update...")
-            for i in range(20):
+            for i in range(5):
                 balance_deposit_after = self.get_balance('deposit')
                 balance_paired_after  = self.get_balance('paired')
 

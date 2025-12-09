@@ -189,49 +189,80 @@ class ArbBot:
             logger.debug(f'Резервов хватает. продаю')
             _, sell_order = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
         else:
-            # Резервов на бинансе мало (продаем -> ребаланс -> продаем)
-            # Первая сделка
+            # РЕЗЕРВОВ НЕ ХВАТАЕТ
             trade_fees = paired_amnt_binance * self.BinanceClient.taker_fee
             trade_amnt0 = round(paired_amnt_binance - trade_fees, 4)
             logger.debug(f'Резервов не хватает. Разобъем сделку на {trade_amnt0:.4f} + {paired_amnt_returned - trade_amnt0:.4f} {self.BinanceClient.paired_token_name}')
-            
-            try:
-                _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
-                paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
-            except Exception as e:
-                logger.warning(f'Ошибка в первой сделке. Наверное, недостаточный баланс. Сделаем полную сделку во второй')
-                paired_amnt_remains_to_trade= paired_amnt_returned
-             
-            # Ребаланс и ожидание
-            self.scheduler.sleep_steped(seconds=5, stop_event=self.stop_event)
-            _ = self.rebalance()
-            paired_amnt_binance = 0
-            while paired_amnt_remains_to_trade > paired_amnt_binance:
-                paired_amnt_binance = self.BinanceClient.get_balance('paired')
-                logger.info(f"Ждем пополнения бинанса. Сейчас там {paired_amnt_binance:.3f}. Нужно как минимум {paired_amnt_remains_to_trade:.3f}")
-                if paired_amnt_remains_to_trade > paired_amnt_binance:
-                    self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
-            # Вторая сделка
-            trade_amnt1 = round(paired_amnt_remains_to_trade, 4)
+            _paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
+            price = self.BinanceClient.get_price()
+            if trade_amnt0 * price > 6 and _paired_amnt_remains_to_trade * price > 6:
+                logger.debug(f'Обе сделки больше минимального объема. Сделаем')
+                try:
+                    _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
+                    paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
+                except Exception as e:
+                    logger.warning(f'Ошибка в первой сделке. Наверное, недостаточный баланс. Сделаем полную сделку во второй')
+                    paired_amnt_remains_to_trade= paired_amnt_returned
+                
+                # Ребаланс и ожидание
+                self.scheduler.sleep_steped(seconds=5, stop_event=self.stop_event)
+                _ = self.rebalance()
+                paired_amnt_binance = 0
+                while paired_amnt_remains_to_trade > paired_amnt_binance:
+                    paired_amnt_binance = self.BinanceClient.get_balance('paired')
+                    logger.info(f"Ждем пополнения бинанса. Сейчас там {paired_amnt_binance:.3f}. Нужно как минимум {paired_amnt_remains_to_trade:.3f}")
+                    if paired_amnt_remains_to_trade > paired_amnt_binance:
+                        self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
+                trade_amnt1 = round(paired_amnt_remains_to_trade, 4)
 
-            try:
-                _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt1)
-            except Exception as e:
-                logger.warning(f"Вторая продажа FAILED: {e}. Похоже, сделка слишком мала. Считаю её нулевой.")
-                trade_amnt1 = 0
-                sell_order1 = {
-                    "origQty": "0",
-                    "cugmmulativeQuoteQty": "0"
-                }
+                try:
+                    _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt1)
+                except Exception as e:
+                    logger.warning(f"Вторая продажа FAILED: {e}. Похоже, сделка слишком мала. Считаю её нулевой.")
+                    trade_amnt1 = 0
+                    sell_order1 = {
+                        "origQty": "0",
+                        "cugmmulativeQuoteQty": "0"
+                    }
 
-            # Объединение ордеров для логирования
-            sell_order = sell_order1
-            sell_order['origQty'] = float(sell_order['origQty'])
-            sell_order['origQty'] += float(sell_order0['origQty'])
-            sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
-            sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
-            
-        return trade_info, sell_order
+                # Объединение ордеров для логирования
+                sell_order = sell_order1
+                sell_order['origQty'] = float(sell_order['origQty'])
+                sell_order['origQty'] += float(sell_order0['origQty'])
+                sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
+                sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
+            else:
+                logger.debug(f'Одна из сделок меньше мин объема. Делаем ребаланс и продаем все')
+                # Ребаланс и ожидание
+                _ = self.rebalance()
+                paired_amnt_remains_to_trade = self.BinanceClient.get_balance('paired')
+                paired_amnt_binance = 0
+                while paired_amnt_remains_to_trade > paired_amnt_binance:
+                    paired_amnt_binance = self.BinanceClient.get_balance('paired')
+                    logger.info(f"Ждем пополнения бинанса. Сейчас там {paired_amnt_binance:.3f}. Нужно как минимум {paired_amnt_remains_to_trade:.3f}")
+                    if paired_amnt_remains_to_trade > paired_amnt_binance:
+                        self.scheduler.sleep_steped(seconds=10, stop_event=self.stop_event)
+                # Вторая сделка
+                trade_amnt1 = round(paired_amnt_remains_to_trade, 4)
+
+                try:
+                    _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt1)
+                except Exception as e:
+                    logger.warning(f"Вторая продажа FAILED: {e}. Похоже, сделка слишком мала. Считаю её нулевой.")
+                    trade_amnt1 = 0
+                    sell_order1 = {
+                        "origQty": "0",
+                        "cugmmulativeQuoteQty": "0"
+                    }
+
+                # Объединение ордеров для логирования
+                sell_order = sell_order1
+                sell_order['origQty'] = float(sell_order['origQty'])
+                sell_order['origQty'] += float(sell_order0['origQty'])
+                sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
+                sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
+                
+            return trade_info, sell_order
 
     def test_trade(self, test_deposit_token_amount, expected_discrepancy):
         # real discrepancy calc

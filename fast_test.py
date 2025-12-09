@@ -45,5 +45,4 @@ def run_bot():
     )
 
     bot.rebalance()
-    # print(round(0.11119, 4))
 run_bot()

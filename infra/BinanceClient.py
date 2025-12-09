@@ -198,7 +198,7 @@ class BinanceClient:
         
         token_amount = (int(self.get_balance(deposit_or_paired) * 1000 - 1)) / 1000
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
-        if token_amount > 1:
+        if token_amount > 11: # NOT GENERAL
             logger.info(f'Withdraw {token_amount:.2f} {token_name} from Binance')
             result = self.client.withdraw(
                 coin=token_name,
