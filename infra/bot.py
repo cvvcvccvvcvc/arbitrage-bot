@@ -235,7 +235,7 @@ class ArbBot:
                 logger.debug(f'Одна из сделок меньше мин объема. Делаем ребаланс и продаем все')
                 # Ребаланс и ожидание
                 _ = self.rebalance()
-                paired_amnt_remains_to_trade = self.BinanceClient.get_balance('paired')
+                paired_amnt_remains_to_trade = paired_amnt_returned
                 paired_amnt_binance = 0
                 while paired_amnt_remains_to_trade > paired_amnt_binance:
                     paired_amnt_binance = self.BinanceClient.get_balance('paired')
