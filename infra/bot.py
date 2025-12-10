@@ -254,13 +254,7 @@ class ArbBot:
                         "origQty": "0",
                         "cugmmulativeQuoteQty": "0"
                     }
-
-                # Объединение ордеров для логирования
                 sell_order = sell_order1
-                sell_order['origQty'] = float(sell_order['origQty'])
-                sell_order['origQty'] += float(sell_order0['origQty'])
-                sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
-                sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
                 
         return trade_info, sell_order
 

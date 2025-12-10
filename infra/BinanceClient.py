@@ -201,7 +201,6 @@ class BinanceClient:
         need_withdraw = self.config.max_deposit_amnt - wallet_balance
         token_amount = min(need_withdraw, balance_binance)
         logger.debug(f'На бинансе {balance_binance:.3f}. На волете {wallet_balance:.3f}. Надо вывести {need_withdraw:.3f}. Выводим только {token_amount:.3f}')
-
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
         if token_amount > 11: # NOT GENERAL
             logger.info(f'Withdraw {token_amount:.2f} {token_name} from Binance')

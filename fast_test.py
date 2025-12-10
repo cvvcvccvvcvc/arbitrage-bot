@@ -45,5 +45,5 @@ def run_bot():
     )
 
     # bot.rebalance()
-    print(hex(1231))
+    print(hex(-1))
 run_bot()

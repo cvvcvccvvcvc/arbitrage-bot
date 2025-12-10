@@ -140,7 +140,7 @@ class rpcClient:
         lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         if lp_balance_with_decimals <= 0:
             logger.warning("LP balance is zero after deposit. Let's wait a bit more.")
-            for i in range(20):
+            for i in range(5):
                 lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
                 logger.warning(f"{i} iteration. LP balance {lp_balance_with_decimals:.4f}")
                 if lp_balance_with_decimals > 0:
@@ -253,28 +253,32 @@ class rpcClient:
                     logger.info("No wS balance to unwrap")
                     s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
                 
+                logger.debug(f"S balance after unwrap: {s_balance_new / 10**self.paired_token_decimals:.6f} S")
                 s_price = self.get_price()
                 s_balance_in_usd = s_balance_new / 10**self.paired_token_decimals * s_price
                 s_balance_to_send = (s_balance_in_usd - 2) / s_price  # keep 2$ in S
-                
-                tx = {
-                    "from": self.MY_ADDRESS,
-                    "to": self.DEPOSIT_ADDRESS,
-                    "value": hex(int(s_balance_to_send * 10 ** self.paired_token_decimals)),
-                    "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS),
-                    "chainId": self.CHAIN_ID,
-                    "gasPrice": self.w3.eth.gas_price,
-                }
+                if s_balance_to_send > 0:
+                    tx = {
+                        "from": self.MY_ADDRESS,
+                        "to": self.DEPOSIT_ADDRESS,
+                        "value": hex(int(s_balance_to_send * 10 ** self.paired_token_decimals)),
+                        "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS),
+                        "chainId": self.CHAIN_ID,
+                        "gasPrice": self.w3.eth.gas_price,
+                    }
 
-                gas_est = self.w3.eth.estimate_gas(tx)
-                tx["gas"] = int(gas_est * 1.02)
+                    gas_est = self.w3.eth.estimate_gas(tx)
+                    tx["gas"] = int(gas_est * 1.02)
 
-                signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
-                tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-                receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
+                    signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
+                    tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+                    receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
 
-                logger.info(f"Sent {s_balance_to_send:.6f} S to Binance")
-                return
+                    logger.info(f"Sent {s_balance_to_send:.6f} S to Binance")
+                    return
+                else:
+                    logger.info(f"S balance is {s_balance_in_usd:.6f}$, too small to send (need > 2$ after keeping)")
+                    return
 
         if deposit_or_paired not in ["deposit", "paired"]:
             raise ValueError("deposit_or_paired должен быть deposit или paired")
