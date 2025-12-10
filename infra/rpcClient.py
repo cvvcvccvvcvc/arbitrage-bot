@@ -260,7 +260,7 @@ class rpcClient:
                 tx = {
                     "from": self.MY_ADDRESS,
                     "to": self.DEPOSIT_ADDRESS,
-                    "value": int(s_balance_to_send * 10 ** self.paired_token_decimals),
+                    "value": hex(int(s_balance_to_send * 10 ** self.paired_token_decimals)),
                     "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS),
                     "chainId": self.CHAIN_ID,
                     "gasPrice": self.w3.eth.gas_price,
