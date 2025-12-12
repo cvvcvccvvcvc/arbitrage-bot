@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 import os
 import json
 from loguru import logger
+import math
 
 class BinanceClient:
     def __init__(self, config, timeout=30):
@@ -200,6 +201,7 @@ class BinanceClient:
         balance_binance = (int(self.get_balance(deposit_or_paired) * 1000 - 1)) / 1000
         need_withdraw = self.config.max_deposit_amnt - wallet_balance
         token_amount = min(need_withdraw, balance_binance)
+        token_amount = math.floor(token_amount * 1e4) / 1e4
         logger.debug(f'На бинансе {balance_binance:.3f}. На волете {wallet_balance:.3f}. Надо вывести {need_withdraw:.3f}. Выводим только {token_amount:.3f}')
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
         if token_amount > 11: # NOT GENERAL
@@ -207,7 +209,7 @@ class BinanceClient:
             result = self.client.withdraw(
                 coin=token_name,
                 address=self.MY_ADDRESS,
-                amount=round(token_amount, 4),
+                amount=token_amount,
                 network=self.network
             )
         else:
@@ -222,8 +224,8 @@ class BinanceClient:
         position_diff = spot_paired_balance + wallet_paired_balance + futures_paired_balance
         position_diff_usdt = position_diff * spot_price
         logger.debug(f'spot + wallet {spot_paired_balance + wallet_paired_balance:.2f} ({spot_paired_balance:.0f} + {wallet_paired_balance:.0f}), futures {futures_paired_balance:.2f}. diff {position_diff:.2f}. usdt_diff {position_diff_usdt:2f}')
-
+        position_diff = math.floor(position_diff * 1e4) / 1e4
         if position_diff_usdt > 6: # better to check min lot size            
             logger.debug(f"{position_diff_usdt:.2f} {self.deposit_token_name} > 6")
-            self.market_sell(quantity=round(position_diff, 4))
+            self.market_sell(quantity=position_diff)
 

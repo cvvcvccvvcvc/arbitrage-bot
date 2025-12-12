@@ -189,6 +189,7 @@ class rpcClient:
         return price
 
     def fetch_output(self, receipt): 
+
         transfer_topic = Web3.keccak(text="Transfer(address,address,uint256)").hex()
         result = {}
         for log in receipt.logs:
@@ -201,35 +202,57 @@ class rpcClient:
                         result[token_address] = 0
                     result[token_address] += value
         return result
-     
-    def _build_sign_send(self, func_tx): # not tested
+    
+    def wait_for_inclusion(self, tx_hash, timeout=600, poll=2):
+        start = time.time()
+
+        while time.time() - start < timeout:
+            try:
+                logger.debug(f'Waiting for TX inclusion')
+                receipt = self.w3.eth.get_transaction_receipt(tx_hash)
+                if receipt and receipt.blockNumber is not None:
+                    return receipt
+            except Exception:
+                pass
+
+            time.sleep(poll)
+
+        raise TimeoutError(f"TX not included in block: {tx_hash.hex()}")
+
+    def _build_sign_send(self, func_tx):
         tx_dict = {
             "from": self.MY_ADDRESS,
-            "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS),
+            "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending"),
             "value": 0,
             "chainId": self.CHAIN_ID,
-            "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price
+            "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price,
         }
+
         tx = func_tx.build_transaction(tx_dict)
+
         try:
             gas_est = self.w3.eth.estimate_gas(tx)
-        except Exception as e:
-            logger.warning(f"Gas estimation error: {e}")
-            logger.error(f'{e.args}')
+        except Exception:
             gas_est = 300_000
-        
-            # if "gas required exceeds allowance" in str(e):
-            #     logger.warning(f'Кажется, нужен газ. Запрашиваю')
-            #     self.need_gas = True
 
-        tx["gas"] = int(gas_est * 1.02)
+        tx["gas"] = int(gas_est * 1.05)
+
         signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
-        try:
-            tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-        except Exception as e:
-            logger.warning(f'Ошибка в отправке транзакции. {e}')
-        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
+
+        tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+        logger.info(f"TX sent: {tx_hash.hex()}")
+
+        receipt = self.wait_for_inclusion(tx_hash)
+
+        if receipt.status != 1:
+            raise RuntimeError(f"TX reverted: {tx_hash.hex()}")
+
+        logger.info(
+            f"TX included: {tx_hash.hex()} | block={receipt.blockNumber}"
+        )
+
         return receipt
+
 
     def deposit_to_binance(self, deposit_or_paired): # not tested
         if self.paired_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': # wS - special case
