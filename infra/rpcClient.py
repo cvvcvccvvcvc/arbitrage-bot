@@ -252,12 +252,12 @@ class rpcClient:
                 else:
                     logger.info("No wS balance to unwrap")
                     s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
-                
+                ## break пока нода не обновит балансы?
                 logger.debug(f"S balance after unwrap: {s_balance_new / 10**self.paired_token_decimals:.6f} S")
                 s_price = self.get_price()
                 s_balance_in_usd = s_balance_new / 10**self.paired_token_decimals * s_price
-                s_balance_to_send = (s_balance_in_usd - 2) / s_price  # keep 2$ in S
-                if s_balance_to_send > 0:
+                s_balance_to_send = (s_balance_in_usd - 1.5) / s_price  # keep 1.5$ in S
+                if s_balance_to_send > 1:
                     tx = {
                         "from": self.MY_ADDRESS,
                         "to": self.DEPOSIT_ADDRESS,

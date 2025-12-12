@@ -44,6 +44,11 @@ def run_bot():
         initial_reset=False
     )
 
-    # bot.rebalance()
-    print(hex(-1))
+    # rpc._deposit(int(0.000001 * 10**6))
+
+    lp_balance_with_decimals = rpc.lp_contract.functions.balanceOf(rpc.MY_ADDRESS).call()
+    rpc._withdraw(lp_balance_with_decimals)
+
+    # rpc.approve_deposit_token()
+
 run_bot()
