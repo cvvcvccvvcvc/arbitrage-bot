@@ -64,6 +64,8 @@ class rpcClient:
 
         self.t0_deposit = self.vault_contract.functions.allowToken0().call()
 
+        self.last_price = self.get_price()
+
     def get_balance(self, deposit_or_paired):
         if deposit_or_paired == "deposit":
             balance = self.deposit_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
@@ -185,7 +187,7 @@ class rpcClient:
             price = 1 / (sqrtPrice/2**96)**2 * 10 ** (self.paired_token_decimals - self.deposit_token_decimals)
         else:
             price = (sqrtPrice/2**96)**2 * 10 ** (self.paired_token_decimals - self.deposit_token_decimals)
-        
+        self.last_price = price
         return price
 
     def fetch_output(self, receipt): 
@@ -309,10 +311,13 @@ class rpcClient:
         token_name = self.paired_token_name if deposit_or_paired == 'paired' else self.deposit_token_name
         token_decimals = self.paired_token_decimals if deposit_or_paired == 'paired' else self.deposit_token_decimals
 
+
         token_balance_with_decimals = self.get_balance(deposit_or_paired)
         token_balance = token_balance_with_decimals / 10 ** token_decimals
-        if token_balance > 0:
-            transfer_func = self.paired_token_contract.functions.transfer(self.DEPOSIT_ADDRESS, token_balance_with_decimals)
+        token_balance_in_deposit = token_balance if deposit_or_paired == 'deposit' else token_balance * self.last_price # лучше сделать in STABLE!
+        if token_balance_in_deposit > 2:
+            if deposit_or_paired == 'paired':
+                transfer_func = self.paired_token_contract.functions.transfer(self.DEPOSIT_ADDRESS, token_balance_with_decimals)
             receipt = self._build_sign_send(transfer_func)
             logger.info(f'{token_balance:.4f} {token_name} отправлен на Binance')
         else:

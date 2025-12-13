@@ -206,7 +206,7 @@ class ArbBot:
                 
                 # Ребаланс и ожидание
                 self.scheduler.sleep_steped(seconds=5, stop_event=self.stop_event)
-                _ = self.rebalance()
+                _ = self.rebalance(only_deposit=True)
                 paired_amnt_binance = 0
                 while paired_amnt_remains_to_trade > paired_amnt_binance:
                     paired_amnt_binance = self.BinanceClient.get_balance('paired')
@@ -302,12 +302,17 @@ class ArbBot:
 
         return safe_mode, no_wait, short_wait, long_wait # safe_mode, no_wait, short_wait, long_wait
 
-    def rebalance(self):
-        # весь usdt выводим с биржи
-        wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
-        self.BinanceClient.withdraw_token_from_binance(deposit_or_paired='deposit', wallet_balance=wallet_balance)
-        # всю тену на биржу заводим
-        self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
+    def rebalance(self, only_deposit=False):
+        if only_deposit:    
+            # всю тену на биржу заводим 
+            wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
+            self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
+        else:
+            # всю тену на биржу заводим 
+            wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
+            self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
+            # весь usdt выводим с биржи
+            self.BinanceClient.withdraw_token_from_binance(deposit_or_paired='deposit', wallet_balance=wallet_balance)
         return True
         
     def reset_state(self):
