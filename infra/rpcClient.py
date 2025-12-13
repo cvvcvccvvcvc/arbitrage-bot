@@ -264,7 +264,7 @@ class rpcClient:
                     func = self.paired_token_contract.functions.withdraw(wS_balance_with_decimals)
                     unwrap_receipt = self._build_sign_send(func)
                     s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
-                    if s_balance_was > s_balance_new:
+                    if s_balance_was >= s_balance_new:
                         for i in range(5):
                             logger.info(f"{i} iteration. S balance {s_balance_new / 10**self.paired_token_decimals:.6f}. was balance {s_balance_was / 10**self.paired_token_decimals:.6f}")
                             s_balance_new = self.w3.eth.get_balance(self.MY_ADDRESS)
