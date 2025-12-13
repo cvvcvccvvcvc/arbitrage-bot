@@ -281,7 +281,7 @@ class rpcClient:
                 logger.debug(f"S balance after unwrap: {s_balance_new / 10**self.paired_token_decimals:.6f} S")
                 s_price = self.get_price()
                 s_balance_in_usd = s_balance_new / 10**self.paired_token_decimals * s_price
-                s_balance_to_send = (s_balance_in_usd - 1.5) / s_price  # keep 1.5$ in S
+                s_balance_to_send = (s_balance_in_usd - 3) / s_price  # keep 1.5$ in S
                 if s_balance_to_send > 1:
                     time.sleep(1)
                     tx = {
