@@ -34,7 +34,6 @@ class ArbBot:
         self.short_wait = False
         self.no_wait = False
         self.first_step = True
-        self.error_counter = 0
 
         if initial_reset:
             logger.info(f'initial reset state')
@@ -70,7 +69,6 @@ class ArbBot:
             self.balance_state = 'changed'
             self.safe_mode = True
             self.no_wait = True
-            self.error_counter += 1
     
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
@@ -82,10 +80,6 @@ class ArbBot:
             self.scheduler.sleep_steped(longest_twap, self.stop_event)
             self.first_step = False
         
-        # if self.error_counter > 20:
-        #     logger.info(f'Было встречено больше 20 ошибок. Бот остановлен')
-        #     self.scheduler.sleep_steped(3600, self.stop_event)
-        #     return True, 0
 
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
         current_vol, twap = self.vol_service.compute(
@@ -164,7 +158,6 @@ class ArbBot:
             except Exception as e:
                 self.no_wait = True
                 logger.info(f"Unexpected error in step: {e}")
-                self.error_counter += 1
 
             self.no_wait, self.short_wait = self.scheduler.regular_delay(
                 no_wait=self.no_wait,
@@ -332,6 +325,13 @@ class ArbBot:
             except:
                 return False
             
+        # gas 
+        if self.rpcClient.paired_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38':
+            # sonic autogas buy
+            pass
+        else:
+            self.get_more_gas_if_needed()
+
         # sell spot if [wallet + binance > futures]
         wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
         # check another wallet:
@@ -347,9 +347,7 @@ class ArbBot:
             self.scheduler.sleep_steped(120, self.stop_event)
             return 'changed'
             
-        # gas 
-        if self.rpcClient.need_gas:
-            self.get_more_gas(self.config.gas_amount_buy)
+
 
         # CHECK BINANCE
         deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
@@ -388,16 +386,21 @@ class ArbBot:
             discrepancy = 0
         return discrepancy
     
-    def get_more_gas(self, amount_in_usdt): # not tested
+    def get_more_gas(self): # not tested
         pass
-        # Очень много тонкостей + опасная фунция без тестов
+        # gas_balance = self.rpcClient.w3.eth.get_balance(self.config.MY_ADDRESS)
+        # gas_token = 'BNB' if self.config.network == 'BSC' else 'ETH'
+        # gas_token_price = self.BinanceClient.get_price(specific_symbol=f'{gas_token}USDT')
+        # gas_balance_in_usdt = gas_balance * gas_token_price
 
-        # logger.info(f"Buying BNB on Binance...")
-        # order = self.BinanceClient.client.make_order(
-        #     symbol="BNBUSDT",
-        #     quoteOrderQty=str(amount_in_usdt)
-        # )
-
+        # logger.info(f"Баланс газ токена ({gas_token}) в USDT {gas_balance_in_usdt:.2f}")
+        # if gas_balance_in_usdt < 2:
+        #     logger.info(f"Это меньше 2$ (magic). Покупаю и вывожу")
+        #     usdt_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDT')
+        #     usdC_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDC')
+        #     logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
+        #     if usdt_balance > 6:
+        #         self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=6, asset_to_sell='USDC')
         # bought_bnb = float(order["executedQty"])
 
         # # 2) Withdraw to wallet
@@ -412,13 +415,6 @@ class ArbBot:
         # logger.info(f"BNB withdrawal tx: {wd}")
 
         # return True
-        # # check bnb amount in wallet
-        # # if less than threshold:
-        # #     заводим USDT на биржу
-        # #     чекаем баланс раз в период
-        # #     если появился, покупаем BNB
-        # #     выводим BNB
-        # #     мониторим кошелек. когда придет, идем дальше
     
     def stop(self):
         self.stop_event.set()

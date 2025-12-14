@@ -54,7 +54,10 @@ class BinanceClient:
                 ticker = self.client.get_symbol_ticker(symbol=self.symbol)
                 return float(ticker['price'])
     
-    def get_balance(self, deposit_or_paired, spot_or_futures='spot'): # tested
+    def get_balance(self, deposit_or_paired, spot_or_futures='spot', specific_symbol=None): # tested
+        if specific_symbol:
+            asset_balance = float(self.client.get_asset_balance(asset=specific_symbol)['free'])
+            return asset_balance
         if deposit_or_paired not in ['deposit', 'paired']:
             logger.warning('wrong call binance_client.get_balance. should be deposit or paired')
         
