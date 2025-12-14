@@ -386,7 +386,7 @@ class ArbBot:
             discrepancy = 0
         return discrepancy
     
-    def get_more_gas(self): # not tested
+    def get_more_gas_if_needed(self): # not tested
         pass
         # gas_balance = self.rpcClient.w3.eth.get_balance(self.config.MY_ADDRESS)
         # gas_token = 'BNB' if self.config.network == 'BSC' else 'ETH'
