@@ -387,34 +387,43 @@ class ArbBot:
         return discrepancy
     
     def get_more_gas_if_needed(self): # not tested
-        pass
-        # gas_balance = self.rpcClient.w3.eth.get_balance(self.config.MY_ADDRESS)
-        # gas_token = 'BNB' if self.config.network == 'BSC' else 'ETH'
-        # gas_token_price = self.BinanceClient.get_price(specific_symbol=f'{gas_token}USDT')
-        # gas_balance_in_usdt = gas_balance * gas_token_price
+        gas_balance = self.rpcClient.w3.eth.get_balance(self.rpcClient.MY_ADDRESS) / 10**18
+        gas_token = 'BNB' if self.config.network == 'BSC' else 'ETH'
+        gas_token_price = self.BinanceClient.get_price(specific_symbol=f'{gas_token}USDT')
+        gas_balance_in_usdt = gas_balance * gas_token_price
 
-        # logger.info(f"Баланс газ токена ({gas_token}) в USDT {gas_balance_in_usdt:.2f}")
-        # if gas_balance_in_usdt < 2:
-        #     logger.info(f"Это меньше 2$ (magic). Покупаю и вывожу")
-        #     usdt_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDT')
-        #     usdC_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDC')
-        #     logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
-        #     if usdt_balance > 6:
-        #         self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=6, asset_to_sell='USDC')
-        # bought_bnb = float(order["executedQty"])
-
-        # # 2) Withdraw to wallet
-        # logger.info(f"Withdrawing {bought_bnb:.5f} BNB to wallet {self.MY_ADDRESS}...")
-        # wd = self.client.withdraw(
-        #     coin="BNB",
-        #     network="BSC",
-        #     address=self.MY_ADDRESS,
-        #     amount=bought_bnb
-        # )
-
-        # logger.info(f"BNB withdrawal tx: {wd}")
-
-        # return True
+        logger.info(f"Баланс газ токена ({gas_token}) в USDT {gas_balance_in_usdt:.2f}")
+        if gas_balance_in_usdt < 1.5:
+            logger.info(f"Это меньше 1.5$. Покупаю и вывожу")
+            usdt_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDT')
+            usdC_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDC')
+            logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
+            if usdt_balance > 6:
+                logger.info(f'USDT > 6. Можем закупать')
+                # buy за usdt
+                gas_to_buy = 5.5 / gas_token_price
+                order = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=gas_to_buy, asset_to_sell='USDT')
+                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {5.5} USDT')
+            elif usdC_balance > 6:
+                logger.info(f'USDC > 6. Можем закупать')
+                # buy за usdc
+                gas_to_buy = 5.5 / gas_token_price
+                order = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=gas_to_buy, asset_to_sell='USDC')
+                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {5.5} USDC')
+            else:
+                logger.info(f'Недостаточно USD на Бинансе')
+                return 
+            # withdraw gas token
+            logger.info(f"Withdrawing {gas_to_buy:.5f} {gas_token} to wallet")
+            gas_to_withdraw = round(gas_to_buy*0.9, 4)
+            wd = self.client.withdraw(
+                coin=gas_token,
+                network=self.config.network,
+                address=self.MY_ADDRESS,
+                amount=gas_to_withdraw)
+        else:
+            logger.info(f'Газа достаточно. Не пополняем')
+            return
     
     def stop(self):
         self.stop_event.set()

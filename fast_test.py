@@ -44,11 +44,7 @@ def run_bot():
         initial_reset=False
     )
 
-    # rpc._deposit(int(0.000001 * 10**6))
-
-    lp_balance_with_decimals = rpc.lp_contract.functions.balanceOf(rpc.MY_ADDRESS).call()
-    rpc._withdraw(lp_balance_with_decimals)
-
-    # rpc.approve_deposit_token()
-
+    # bot.get_more_gas_if_needed()
+    gas_token = 'BNB' if config.network == 'BSC' else 'ETH'
+    bot.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=0.0065, asset_to_sell='BNB')
 run_bot()
