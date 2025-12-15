@@ -387,6 +387,8 @@ class ArbBot:
         return discrepancy
     
     def get_more_gas_if_needed(self): # not tested
+        if self.config.network == 'SONIC':
+            return
         gas_balance = self.rpcClient.w3.eth.get_balance(self.rpcClient.MY_ADDRESS) / 10**18
         gas_token = 'BNB' if self.config.network == 'BSC' else 'ETH'
         gas_token_price = self.BinanceClient.get_price(specific_symbol=f'{gas_token}USDT')
