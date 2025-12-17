@@ -483,7 +483,7 @@ class ArbBot:
             wd = self.BinanceClient.client.withdraw(
                 coin=gas_token,
                 network=self.config.network,
-                address=self.MY_ADDRESS,
+                address=self.config.MY_ADDRESS,
                 amount=gas_to_withdraw)
         else:
             logger.info(f'Газа достаточно. Не пополняем')
