@@ -43,8 +43,14 @@ def run_bot():
         scheduler=scheduler,
         initial_reset=False
     )
+    install_signal_handlers(bot)
 
-    # bot.get_more_gas_if_needed()
-    gas_token = 'BNB' if config.network == 'BSC' else 'ETH'
-    bot.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=0.0065, asset_to_sell='BNB')
+    bot.rebalance_spot_futures()
+
+    # cex.client.futures_account_transfer(
+    #     asset="USDT",
+    #     amount=1,
+    #     type=2   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
+    # )
+        
 run_bot()

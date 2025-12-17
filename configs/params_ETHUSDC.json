@@ -25,6 +25,9 @@
   "test_trade_small_discrepancy_sleep": 120,
   "test_trade_negative_discrepancy_sleep": 600,
 
+  "min_diff_for_rebalance_spot_futures": 10,
+  "futures_share": 0.5,
+
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
 
@@ -50,5 +53,5 @@
   "SECOND_ADDRESS": "",
   
   "DEPOSIT_ADDRESS": "0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e",
-  "futures_symbol": "ETHUSDC"
+  "futures_symbol": "ETHUSDT"
 }

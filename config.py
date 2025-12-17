@@ -50,6 +50,8 @@ class BotConfig:
     log_dir_path: str
     futures_symbol: str
     max_deposit_amnt:int
+    min_diff_for_rebalance_spot_futures:int
+    futures_share:float
 
 
 def load_bot_config() -> BotConfig:

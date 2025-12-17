@@ -25,6 +25,9 @@
   "test_trade_small_discrepancy_sleep": 120,
   "test_trade_negative_discrepancy_sleep": 600,
 
+  "min_diff_for_rebalance_spot_futures": 10,
+  "futures_share": 0.5,
+
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
 

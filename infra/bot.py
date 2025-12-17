@@ -338,7 +338,6 @@ class ArbBot:
         if 'THE' in self.BinanceClient.symbol:
             wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** self.rpcClient.paired_token_decimals
             wallet_paired_balance += wallet_paired_balance_second
-
         try:
             self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)  
         except Exception as e:
@@ -346,8 +345,9 @@ class ArbBot:
             self.rebalance()
             self.scheduler.sleep_steped(120, self.stop_event)
             return 'changed'
-            
 
+        # rebalance capital in spot / futures
+        self.rebalance_spot_futures()
 
         # CHECK BINANCE
         deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
@@ -373,7 +373,65 @@ class ArbBot:
             except Exception as e:
                 logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
                 return False
+            
+    def rebalance_spot_futures(self): # not general
+        # check spot and futures balance
+        # spot
+        price = self.BinanceClient.get_price() # not general - deposit-usd
+        spot_balance = self.BinanceClient.get_balance(deposit_or_paired='paired', spot_or_futures='spot')
+        spot_balance_in_usd = spot_balance * price
+        # futures
+        position = self.BinanceClient.client.futures_position_information(symbol=self.BinanceClient.futures_symbol)[0]
+        futures_balance_in_usd = float(position["isolatedWallet"]) + float(position["unRealizedProfit"])
 
+        ideal_spot_amnt = (futures_balance_in_usd + spot_balance_in_usd) * (1-self.config.futures_share)
+        ideal_futures_amnt = (futures_balance_in_usd + spot_balance_in_usd) * self.config.futures_share
+        diff = ideal_spot_amnt - spot_balance_in_usd
+        logger.debug(f'Spot balance: {spot_balance_in_usd:.2f} $, futures balance: {futures_balance_in_usd:.2f} $')
+        if abs(diff) < 5:#self.config.min_diff_for_rebalance_spot_futures:
+            logger.debug(f"Diff ({diff:.2f}) < {self.config.min_diff_for_rebalance_spot_futures}. No rebalance")
+            return
+        
+        if diff > 0:
+            # need buy on spot
+            logger.info(f'Close futures pos. Transfer funds to spot. Buy more on spot')
+            qty = round(((abs(float(position["positionAmt"])) * 10**4 - 1) / 10**4), 4)
+            # client.futures_create_order(
+            #     symbol=self.BinanceClient.futures_symbol,
+            #     side='BUY',
+            #     type="MARKET",
+            #     quantity=qty,
+            #     reduceOnly=True
+            # )
+            ideal_futures_amnt = round(((ideal_futures_amnt * 10**4 - 1) / 10**4), 4)
+            # client.futures_create_order(
+            #     symbol=self.BinanceClient.futures_symbol,
+            #     side='SELL',
+            #     type="MARKET",
+            #     quantity=round(ideal_futures_amnt, 4),
+            #     reduceOnly=True
+            # )
+
+            # acc = self.BinanceClient.client.futures_account()
+            # available_to_transfer = float(acc["availableBalance"])
+
+            # transfer
+
+            # buy more on spot
+
+
+
+        elif diff < 0:
+            # nedd sell on spot
+            logger.info(f'Sell on spot. Transfer funds to futures. Close futures pos. Buy more on futures')
+            # cex.client.futures_account_transfer(
+            #     asset="USDT",
+            #     amount=1,
+            #     type=2   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
+            # )
+        
+
+        
     def check_trading_possibility(self, pool_price, binance_price):
         binance_fee = self.BinanceClient.taker_fee
 
