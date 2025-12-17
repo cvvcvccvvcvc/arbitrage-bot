@@ -315,7 +315,6 @@ class ArbBot:
             pass
         else:
             self.get_more_gas_if_needed()
-            self.scheduler.sleep_steped(120, self.stop_event)
 
         # check lp balance. if exists - withdraw
         lp_balance = self.rpcClient.get_balance(deposit_or_paired='lp')
@@ -485,6 +484,8 @@ class ArbBot:
                 network=self.config.network,
                 address=self.config.MY_ADDRESS,
                 amount=gas_to_withdraw)
+            
+            self.scheduler.sleep_steped(120, self.stop_event)
         else:
             logger.info(f'Газа достаточно. Не пополняем')
             return
