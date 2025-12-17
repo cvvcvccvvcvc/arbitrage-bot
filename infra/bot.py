@@ -309,6 +309,14 @@ class ArbBot:
         return True
         
     def reset_state(self):
+        # gas 
+        if self.rpcClient.paired_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38':
+            # sonic autogas buy
+            pass
+        else:
+            self.get_more_gas_if_needed()
+            self.scheduler.sleep_steped(120, self.stop_event)
+
         # check lp balance. if exists - withdraw
         lp_balance = self.rpcClient.get_balance(deposit_or_paired='lp')
         
@@ -324,13 +332,6 @@ class ArbBot:
                     logger.warning(f'unable to sell {self.BinanceClient.paired_token_name} {paired_returned / 10**self.rpcClient.paired_token_decimals:.4f} на бинансе (вероятно < 5$). {e}')
             except:
                 return False
-            
-        # gas 
-        if self.rpcClient.paired_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38':
-            # sonic autogas buy
-            pass
-        else:
-            self.get_more_gas_if_needed()
 
         # sell spot if [wallet + binance > futures]
         wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
