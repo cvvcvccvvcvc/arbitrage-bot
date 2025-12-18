@@ -450,6 +450,7 @@ class ArbBot:
             gas_token = 'BNB' 
         elif self.config.network == 'SONIC':
             gas_token = 'S'
+            return # пока отключу на сонике
         else:
             gas_token = 'ETH'
         gas_token_price = self.BinanceClient.get_price(specific_symbol=f'{gas_token}USDT')
