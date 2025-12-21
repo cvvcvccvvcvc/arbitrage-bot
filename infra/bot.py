@@ -376,18 +376,21 @@ class ArbBot:
             
     def rebalance_spot_futures(self): # not general
         # check spot and futures balance
+        position = self.BinanceClient.client.futures_position_information(symbol=self.BinanceClient.futures_symbol)[0]
         # spot
         price = self.BinanceClient.get_price() # not general - deposit-usd
-        spot_balance = self.BinanceClient.get_balance(deposit_or_paired='paired', spot_or_futures='spot')
+        spot_balance = -float(position['positionAmt'])
         spot_balance_in_usd = spot_balance * price
         # futures
-        position = self.BinanceClient.client.futures_position_information(symbol=self.BinanceClient.futures_symbol)[0]
         futures_balance_in_usd = float(position["isolatedWallet"]) + float(position["unRealizedProfit"])
-
-        ideal_spot_amnt = (futures_balance_in_usd + spot_balance_in_usd) * (1-self.config.futures_share)
-        ideal_futures_amnt = (futures_balance_in_usd + spot_balance_in_usd) * self.config.futures_share
-        diff = ideal_spot_amnt - spot_balance_in_usd
         logger.debug(f'Spot balance: {spot_balance_in_usd:.2f} $, futures balance: {futures_balance_in_usd:.2f} $')
+        # ideal
+        ideal_spot_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * (1-self.config.futures_share)
+        ideal_futures_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * self.config.futures_share
+        ideal_spot_amnt = ideal_spot_amnt_in_usd / price
+        diff = ideal_spot_amnt_in_usd - spot_balance_in_usd
+        # logger.debug(f'Ideal amnt: {ideal_spot_amnt_in_usd:.2f} $, ideal futures amnt: {ideal_futures_amnt_in_usd:.2f} $, diff: {diff:.2f} $')
+        logger.debug(f'Нужно на споте заиметь {ideal_spot_amnt:.4f} ({ideal_spot_amnt_in_usd:.2f} $). На фьючах такой же шорт, но с обеспечением в {ideal_futures_amnt_in_usd:.2f} $')
         if abs(diff) < 5:#self.config.min_diff_for_rebalance_spot_futures:
             logger.debug(f"Diff ({diff:.2f}) < {self.config.min_diff_for_rebalance_spot_futures}. No rebalance")
             return
@@ -423,13 +426,31 @@ class ArbBot:
 
         elif diff < 0:
             # nedd sell on spot
-            logger.info(f'Sell on spot. Transfer funds to futures. Close futures pos. Buy more on futures')
-            # cex.client.futures_account_transfer(
-            #     asset="USDT",
-            #     amount=1,
-            #     type=2   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
+            logger.debug(f'Сейчас на споте {spot_balance:.4f}. Нужно {ideal_spot_amnt:.4f}. Sell {spot_balance-ideal_spot_amnt} ({(spot_balance-ideal_spot_amnt)*price})on spot.')
+            ### НУЖНА ПРОВЕРКА СКОЛЬКО ЩАС НА СПОТЕ РЕАЛЬНО
+            # _, order = self.BinanceClient.deal_on_binance(symbol=self.config.symbol, quantity=abs(spot_balance-ideal_spot_amnt), asset_to_sell=self.config.paired_token_name)
+            # get_usd = float(order['cummulativeQuoteQty'])
+            # logger.debug(f'Transfer {get_usd} usdc? to futures')
+            # self.BinanceClient.client.futures_account_transfer(
+            #     asset=self.config.deposit_token_name,
+            #     amount=get_usd,
+            #     type=1   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
             # )
-        
+            # logger.debug(f'Добавить обеспечение на фьючи на {get_usd} $')
+            # self.BinanceClient.client.transfer_spot_to_isolated_margin(asset=self.config.deposit_token_name, symbol=self.BinanceClient.futures_symbol, amount=get_usd)
+            # current_futures = -float(position['positionAmt']) # без негатива
+            # need_futures = ideal_spot_amnt # будет ближе к 0 (нужно уменьшить шорт)
+            # deal_amnt = current_futures - need_futures # положительное число. сколько нужно купить на фьючах
+            # deal_amnt = round((deal_amnt*10**4 - 1) / 10**4, 4)
+            # logger.debug(f'Сейчас на фьючах {current_futures:.4f}. Нужно {need_futures:.4f}')
+            # self.BinanceClient.futures_create_order(
+            #     symbol=self.BinanceClient.futures_symbol,
+            #     side='BUY',
+            #     type="MARKET",
+            #     quantity=deal_amnt,
+            #     reduceOnly=True
+            # )
+            
 
         
     def check_trading_possibility(self, pool_price, binance_price):

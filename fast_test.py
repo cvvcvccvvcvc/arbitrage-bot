@@ -30,27 +30,21 @@ def run_bot():
     vol_service = VolatilityService(price_window=price_window)
     scheduler = Scheduler(config=config)
     cex = BinanceClient(config=config)
-    rpc = rpcClient(config=config)
-    trade_logger = TradeLogger(cex, rpc, config)
+    # rpc = rpcClient(config=config)
+    # trade_logger = TradeLogger(cex, rpc, config)
 
-    bot = ArbBot(
-        config=config,
-        rpcClient=rpc,
-        BinanceClient=cex,
-        price_stream=price_stream,
-        vol_service=vol_service,
-        TradeLogger=trade_logger,
-        scheduler=scheduler,
-        initial_reset=False
-    )
-    install_signal_handlers(bot)
-
-    bot.rebalance_spot_futures()
-
-    # cex.client.futures_account_transfer(
-    #     asset="USDT",
-    #     amount=1,
-    #     type=2   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
+    # bot = ArbBot(
+    #     config=config,
+    #     rpcClient=rpc,
+    #     BinanceClient=cex,
+    #     price_stream=price_stream,
+    #     vol_service=vol_service,
+    #     TradeLogger=trade_logger,
+    #     scheduler=scheduler,
+    #     initial_reset=False
     # )
-        
+    # install_signal_handlers(bot)
+
+    # bot.rebalance_spot_futures()
+    cex.client.transfer_spot_to_isolated_margin(asset='USDT', symbol=config.futures_symbol, amount=1)
 run_bot()
