@@ -398,7 +398,7 @@ class ArbBot:
         if diff > 0:
             # need buy on spot
             logger.info(f'Close futures pos. Transfer funds to spot. Buy more on spot')
-            qty = round(((abs(float(position["positionAmt"])) * 10**4 - 1) / 10**4), 4)
+            # qty = round(((abs(float(position["positionAmt"])) * 10**4 - 1) / 10**4), 4)
             # client.futures_create_order(
             #     symbol=self.BinanceClient.futures_symbol,
             #     side='BUY',
@@ -406,7 +406,7 @@ class ArbBot:
             #     quantity=qty,
             #     reduceOnly=True
             # )
-            ideal_futures_amnt = round(((ideal_futures_amnt * 10**4 - 1) / 10**4), 4)
+            # ideal_futures_amnt = round(((ideal_futures_amnt * 10**4 - 1) / 10**4), 4)
             # client.futures_create_order(
             #     symbol=self.BinanceClient.futures_symbol,
             #     side='SELL',

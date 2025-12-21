@@ -46,5 +46,11 @@ def run_bot():
     # install_signal_handlers(bot)
 
     # bot.rebalance_spot_futures()
-    cex.client.transfer_spot_to_isolated_margin(asset='USDT', symbol=config.futures_symbol, amount=1)
+    cex.client.futures_transfer(
+        asset='USDT',
+        amount=1,
+        type=1
+    )
+
+
 run_bot()
