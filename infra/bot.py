@@ -74,11 +74,11 @@ class ArbBot:
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
         self.price_stream.ensure_running()
 
-        if self.first_step:
-            longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
-            logger.info(f'BREAK: {longest_twap} sec')
-            self.scheduler.sleep_steped(longest_twap, self.stop_event)
-            self.first_step = False
+        # if self.first_step:
+        #     longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
+        #     logger.info(f'BREAK: {longest_twap} sec')
+        #     self.scheduler.sleep_steped(longest_twap, self.stop_event)
+        #     self.first_step = False
         
 
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
