@@ -8,11 +8,17 @@ import json
 from loguru import logger
 import warnings
 import asyncio
+import queue
+
 
 class PriceWindow:
     def __init__(self, maxlen=5000):
         self._data = collections.deque(maxlen=maxlen)
         self._lock = threading.Lock()
+        self.msg_queue = queue.Queue(maxsize=10000)
+        self._consumer_thread = None
+        self._running = False
+
 
     def add_tick(self, ts, price):
         with self._lock:
@@ -31,48 +37,64 @@ class BinancePriceStream:
         self.API_SECRET = os.getenv("BINANCE_API_SECRET")
         self.price_window = price_window
         self.twm = None
+        self._running = False
 
     def _aggtrade_callback(self, msg):
         try:
-            # нормализуем формат
-            data = msg.get('data', msg)
-            if 'p' not in data:
-                return
-            price = float(data['p'])
-            ts = float(data.get('T', _time.time() * 1000)) / 1000.0
-            self.price_window.add_tick(ts, price)
-        except Exception as e:
-            self.logger.warning(f"Error in aggtrade_callback: {e}")
+            self.msg_queue.put_nowait(msg)
+        except queue.Full:
+            # silently drop — это нормально
+            pass
+    
+    def _consume_messages(self):
+        while self._running:
+            try:
+                msg = self.msg_queue.get(timeout=1)
+            except queue.Empty:
+                continue
+
+            try:
+                data = msg.get('data', msg)
+                if 'p' not in data:
+                    continue
+
+                price = float(data['p'])
+                ts = float(data.get('T', _time.time() * 1000)) / 1000.0
+                self.price_window.add_tick(ts, price)
+            except Exception as e:
+                logger.warning(f"Consumer error: {e}")
+
 
     def start(self):
-        try:
-            self.twm = ThreadedWebsocketManager(
-                api_key=self.API_KEY,
-                api_secret=self.API_SECRET
-            )
-            self.twm.start()
-            self.twm.start_aggtrade_socket(
-                callback=self._aggtrade_callback,
-                symbol=self.symbol
-            )
-            logger.info("Started Binance aggtrade websocket")
-        except Exception as e:
-            logger.warning(f"WebSocket failed to start: {e}")
+        self._running = True
+
+        self.twm = ThreadedWebsocketManager(
+            api_key=self.API_KEY,
+            api_secret=self.API_SECRET
+        )
+        self.twm.start()
+
+        self.twm.start_aggtrade_socket(
+            callback=self._aggtrade_callback,
+            symbol=self.symbol
+        )
+
+        self._consumer_thread = threading.Thread(
+            target=self._consume_messages,
+            daemon=True
+        )
+        self._consumer_thread.start()
+
+        logger.info("Started Binance aggtrade websocket + consumer")
 
     def stop(self):
+        self._running = False
+
         try:
             if self.twm:
                 self.twm.stop()
         except Exception:
             pass
-        
-        # подавляем asyncio errors
-        warnings.filterwarnings("ignore", category=RuntimeWarning)
-        try:
-            asyncio.get_event_loop().close()
-        except Exception:
-            pass
-
 
     def ensure_running(self):
         if self.twm is None:

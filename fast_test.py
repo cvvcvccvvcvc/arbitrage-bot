@@ -46,11 +46,6 @@ def run_bot():
     # install_signal_handlers(bot)
 
     # bot.rebalance_spot_futures()
-    cex.client.futures_transfer(
-        asset='USDT',
-        amount=1,
-        type=1
-    )
 
 
 run_bot()
