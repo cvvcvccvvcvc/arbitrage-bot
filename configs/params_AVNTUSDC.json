@@ -31,7 +31,7 @@
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
 
-  "max_deposit_amnt": 624,
+  "max_deposit_amnt": 862,
 
   "symbol": "AVNTUSDC",
   "main_pair": "AVNTUSDC",
