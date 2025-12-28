@@ -44,7 +44,7 @@ def run_bot():
         initial_reset=False
     )
     install_signal_handlers(bot)
-    bot.run_forever()
+    rpc.approve_deposit_token()
 
 
 run_bot()

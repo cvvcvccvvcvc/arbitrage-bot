@@ -74,11 +74,11 @@ class ArbBot:
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
         self.price_stream.ensure_running()
 
-        # if self.first_step:
-        #     longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
-        #     logger.info(f'BREAK: {longest_twap} sec')
-        #     self.scheduler.sleep_steped(longest_twap, self.stop_event)
-        #     self.first_step = False
+        if self.first_step:
+            longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
+            logger.info(f'BREAK: {longest_twap} sec')
+            self.scheduler.sleep_steped(longest_twap, self.stop_event)
+            self.first_step = False
         
 
         # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
@@ -109,7 +109,12 @@ class ArbBot:
         # 3) RESET STATE IF NEEDED
         if self.balance_state is None or self.balance_state == 'changed':
             self.balance_state = self.reset_state()
-        
+
+        # dep_amnt = self.rpcClient.get_balance('deposit')
+        # if dep_amnt < 100:
+        #     self.rebalance()
+        #     return False, 0
+
         # 4) TIME SINCE TRADE SAFE_MODE ON
         time_since_trade = time.time() - self.last_trade_time
         if time_since_trade > self.config.time_since_trade_safe_mode and not self.safe_mode:
@@ -128,9 +133,7 @@ class ArbBot:
                     return True, 0
             except Exception as e:
                 logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
-                return False, 0
-
-            return True, 0 # # stop, discrepancy
+                return True, 0
         
         # 5) FETCH PRICE AND CHECK TRADING POSSIBILITY
         binance_price = self.BinanceClient.get_price()
