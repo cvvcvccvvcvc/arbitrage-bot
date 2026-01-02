@@ -453,8 +453,6 @@ class ArbBot:
             #     quantity=deal_amnt,
             #     reduceOnly=True
             # )
-            
-
         
     def check_trading_possibility(self, pool_price, binance_price):
         binance_fee = self.BinanceClient.taker_fee
@@ -485,19 +483,21 @@ class ArbBot:
             logger.info(f"Это меньше 1.5$. Покупаю и вывожу")
             usdt_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDT')
             usdC_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDC')
+
+            # НУЖНА ПРОВЕРКА ЕСТЬ ЛИ ГАЗ ТОКЕН НА БИНАНСЕ (ВЫВОДИМ ПРОСТО)
             logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
-            if usdt_balance > 6:
+            if usdt_balance > 7:
                 logger.info(f'USDT > 6. Можем закупать')
                 # buy за usdt
-                gas_to_buy = 5.5 / gas_token_price
+                gas_to_buy = 6.5 / gas_token_price
                 order = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=gas_to_buy, asset_to_sell='USDT')
-                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {5.5} USDT')
-            elif usdC_balance > 6:
+                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {6.5} USDT')
+            elif usdC_balance > 7:
                 logger.info(f'USDC > 6. Можем закупать')
                 # buy за usdc
-                gas_to_buy = 5.5 / gas_token_price
+                gas_to_buy = 6.5 / gas_token_price
                 order = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=gas_to_buy, asset_to_sell='USDC')
-                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {5.5} USDC')
+                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {6.5} USDC')
             else:
                 logger.info(f'Недостаточно USD на Бинансе')
                 return 

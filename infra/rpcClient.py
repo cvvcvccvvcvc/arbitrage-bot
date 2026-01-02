@@ -7,7 +7,7 @@ from loguru import logger
 import time
 
 class rpcClient:
-    def __init__(self, config): # not tested
+    def __init__(self, config):
         self.MY_ADDRESS = Web3.to_checksum_address(config.MY_ADDRESS)
 
         load_dotenv()

@@ -7,20 +7,25 @@ from loguru import logger
 import math
 
 class BinanceClient:
-    def __init__(self, config, timeout=30):
-        self.MY_ADDRESS = config.MY_ADDRESS
-        self.config = config
-
+    def __init__(self, config_theusdt, config_theusdc, timeout=30):
         load_dotenv()
         API_KEY = os.getenv("BINANCE_API_KEY")
         API_SECRET = os.getenv("BINANCE_API_SECRET")
+
+        config = config_theusdt
+        self.config = config
+        self.MY_ADDRESS = config.MY_ADDRESS
         
         self.deposit_token_name = config.deposit_token_name
         self.paired_token_name = config.paired_token_name
         self.network = config.network
         self.symbol = config.symbol
-        self.client = Client(API_KEY, API_SECRET, requests_params={'timeout': timeout})
         self.futures_symbol = config.futures_symbol
+        self.client = Client(API_KEY, API_SECRET, requests_params={'timeout': timeout})
+
+        self.deposit_token_name1 = config_theusdc.deposit_token_name
+        self.paired_token_name1 = config_theusdc.paired_token_name
+        self.symbol1 = config_theusdc.symbol
 
         if config.additional_pair: 
             # если нет прямой пары на бинанса напр THEUSDC, можно указать доп пару напр USDCUSDT.
@@ -40,7 +45,7 @@ class BinanceClient:
         self.paired_futures_last = self.get_balance('paired', spot_or_futures='futures')
         self.deposit_spot_last = self.get_balance('deposit', spot_or_futures='spot')
         
-    def get_price(self, specific_symbol=None): # tested
+    def get_price(self, theusdt_theusdc, specific_symbol=None): # tested
         if specific_symbol:
             ticker = self.client.get_symbol_ticker(symbol=specific_symbol)
             return float(ticker['price'])
@@ -51,7 +56,8 @@ class BinanceClient:
                 THEUSDC_price = THEUSDT_price / USDCUSDT_price # NOT SURE!
                 return THEUSDC_price
             else:
-                ticker = self.client.get_symbol_ticker(symbol=self.symbol)
+                symbol = self.symbol if theusdt_theusdc == 'THEUSDT' else self.symbol1
+                ticker = self.client.get_symbol_ticker(symbol=symbol)
                 return float(ticker['price'])
     
     def get_balance(self, deposit_or_paired, spot_or_futures='spot', specific_symbol=None): # tested
