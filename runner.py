@@ -2,7 +2,7 @@ import signal
 from loguru import logger
 from config import load_bot_config
 from infra.bot import ArbBot
-from infra.BinanceClientTHEUSDC import BinanceClient
+from infra.BinanceClient import BinanceClient
 from infra.rpcClient import rpcClient
 from core.price_stream import PriceWindow, BinancePriceStream
 from core.volatility import VolatilityService
