@@ -486,11 +486,10 @@ class ArbBot:
             logger.info(f"Это меньше 1.5$. Покупаю и вывожу")
             usdt_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDT')
             usdC_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDC')
-
             # НУЖНА ПРОВЕРКА ЕСТЬ ЛИ ГАЗ ТОКЕН НА БИНАНСЕ (ВЫВОДИМ ПРОСТОg)
             if gas_balance_binance > amnt_usdt_ / gas_token_price * 0.901:
                 logger.info(f'На бинансе достаточно газ токена. вывожу просто')
-                pass
+                gas_to_buy = gas_balance_binance
             elif usdt_balance > amnt_usdt_:
                 logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
                 logger.info(f'USDT > {amnt_usdt_}. Можем закупать')
