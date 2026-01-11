@@ -480,7 +480,7 @@ class ArbBot:
         amnt_usdt_ = 9
 
         logger.info(f"Баланс газ токена ({gas_token}) в USDT {gas_balance_in_usdt:.2f}")
-        gas_balance_binance = self.BinanceClient.get_balance(specific_symbol=f'{gas_token}')
+        gas_balance_binance = self.BinanceClient.get_balance(deposit_or_paired='', specific_symbol=f'{gas_token}')
 
         if gas_balance_in_usdt < 1.5 and gas_token != 'S' or gas_balance_in_usdt < 0.2 and gas_token == 'S':
             logger.info(f"Это меньше 1.5$. Покупаю и вывожу")
