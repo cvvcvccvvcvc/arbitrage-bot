@@ -477,17 +477,22 @@ class ArbBot:
             gas_token = 'ETH'
         gas_token_price = self.BinanceClient.get_price(specific_symbol=f'{gas_token}USDT')
         gas_balance_in_usdt = gas_balance * gas_token_price
+        amnt_usdt_ = 9
 
         logger.info(f"Баланс газ токена ({gas_token}) в USDT {gas_balance_in_usdt:.2f}")
+        gas_balance_binance = self.BinanceClient.get_balance(specific_symbol=f'{gas_token}')
+
         if gas_balance_in_usdt < 1.5 and gas_token != 'S' or gas_balance_in_usdt < 0.2 and gas_token == 'S':
             logger.info(f"Это меньше 1.5$. Покупаю и вывожу")
             usdt_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDT')
             usdC_balance = self.BinanceClient.get_balance(deposit_or_paired=None, specific_symbol='USDC')
 
             # НУЖНА ПРОВЕРКА ЕСТЬ ЛИ ГАЗ ТОКЕН НА БИНАНСЕ (ВЫВОДИМ ПРОСТОg)
-            logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
-            amnt_usdt_ = 9
-            if usdt_balance > amnt_usdt_:
+            if gas_balance_binance > amnt_usdt_ / gas_token_price * 0.901:
+                logger.info(f'На бинансе достаточно газ токена. вывожу просто')
+                pass
+            elif usdt_balance > amnt_usdt_:
+                logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
                 logger.info(f'USDT > {amnt_usdt_}. Можем закупать')
                 # buy за usdt
                 gas_to_buy = amnt_usdt_ / gas_token_price
@@ -504,7 +509,7 @@ class ArbBot:
                 return 
             # withdraw gas token
             logger.info(f"Withdrawing {gas_to_buy:.5f} {gas_token} to wallet")
-            gas_to_withdraw = round(gas_to_buy*0.95, 4)
+            gas_to_withdraw = round(gas_to_buy*0.9, 4)
             wd = self.BinanceClient.client.withdraw(
                 coin=gas_token,
                 network=self.config.network,
