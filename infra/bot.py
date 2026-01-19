@@ -563,7 +563,7 @@ class ArbBot:
                 return 
             # withdraw gas token
             logger.info(f"Withdrawing {gas_to_buy:.5f} {gas_token} to wallet")
-            gas_to_withdraw = round(gas_to_buy*0.9, 4)
+            gas_to_withdraw = round(gas_to_buy*0.8, 4)
             wd = self.BinanceClient.client.withdraw(
                 coin=gas_token,
                 network=self.config.network,
