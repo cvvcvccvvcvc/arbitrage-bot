@@ -3,6 +3,15 @@ import time
 from loguru import logger
 import random
 
+from core.types import TradeDecision, TradeInfo, DiscrepancyResult, VolatilityCheck
+from core.calculators import (
+    calculate_discrepancy,
+    evaluate_volatility_conditions,
+    decide_trade_action,
+    calculate_expected_pnl,
+    plan_orders,
+)
+
 class ArbBot:
 
     
@@ -40,11 +49,18 @@ class ArbBot:
             self.reset_state()
 
     def step(self):
-        
+        """
+        Execute one trading iteration: check conditions, then trade or skip.
+
+        Runtime assertions verify invariants that should never be violated.
+        """
         stop, discrepancy = self.pre_trade_things()
         if stop:
             return
-        
+
+        # Runtime assertion: discrepancy must be positive if we're trading
+        assert discrepancy > 0, f"Invariant violation: discrepancy must be positive, got {discrepancy}"
+
         # 6) trade block
         try:
             if self.safe_mode:
@@ -60,10 +76,20 @@ class ArbBot:
                     deposit_token_amount = self.config.deposit_token_amount
                     deposit_token_amount_with_decimal = deposit_token_amount * 10**self.rpcClient.deposit_token_decimals
 
+                # Runtime assertion: must have enough balance to trade
+                assert deposit_token_amount_with_decimal > 0, "Invariant violation: deposit amount must be positive"
+
                 trade_info, sell_order = self.real_trade(deposit_token_amount_with_decimal)
+
+                # Runtime assertions: trade results must be valid
+                assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
+
                 self.balance_state = 'changed'
                 self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
             self.last_trade_time = time.time()
+        except AssertionError:
+            # Re-raise assertion errors - these are bugs we want to catch
+            raise
         except Exception as e:
             logger.info(f'Error in trade block {e}')
             self.balance_state = 'changed'
@@ -81,23 +107,27 @@ class ArbBot:
             self.first_step = False
         
 
-        # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ
+        # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ (using pure calculator)
         current_vol, twap = self.vol_service.compute(
             self.config.vol_window_seconds,
             self.config.twap_period)
         current_price = self.BinanceClient.get_price()
-        
-        # vol >= threshold OR == 0 (means no data)
-        vol_decision = current_vol >= self.config.vol_threshold or current_vol == 0 # # if +inf -> always ok
-        # twap >> current_price (means downtrend)
-        twap_decision = (current_price - twap) / current_price < self.config.twap_drawdown_limit # if -inf -> always ok
-        if vol_decision or twap_decision:
+
+        vol_check = evaluate_volatility_conditions(
+            volatility=current_vol,
+            vol_threshold=self.config.vol_threshold,
+            current_price=current_price,
+            twap=twap,
+            twap_drawdown_limit=self.config.twap_drawdown_limit
+        )
+
+        if vol_check.should_skip:
             logger.info(
-                f"High volatility ({current_vol:.2f} >= {self.config.vol_threshold}) "
-                f"OR twap {twap:.4f} >> price {current_price:.4f} "
-                f"SKIP trade"
+                f"Market conditions unfavorable: {vol_check.reason} | "
+                f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
+                f"twap={twap:.4f} price={current_price:.4f} | SKIP trade"
             )
-            return True, 0 # # stop, discrepancy
+            return True, 0  # stop, discrepancy
 
         # CHECK DEPOSIT RATIO (PNL -CORRELATED)
         deposit_ratio = self.get_current_deposit_ratio()
@@ -138,6 +168,11 @@ class ArbBot:
         # 5) FETCH PRICE AND CHECK TRADING POSSIBILITY
         binance_price = self.BinanceClient.get_price()
         pool_price = self.rpcClient.get_price()
+
+        # Runtime assertions: prices must be positive and sane
+        assert pool_price > 0, f"Invariant violation: pool_price must be positive, got {pool_price}"
+        assert binance_price > 0, f"Invariant violation: binance_price must be positive, got {binance_price}"
+
         discrepancy = self.check_trading_possibility(pool_price, binance_price)
         logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} % | safe {self.safe_mode}')
         # if disc = 0 so long -> long wait
@@ -170,13 +205,21 @@ class ArbBot:
             )
         self.price_stream.stop()
 
-    def real_trade(self, deposit_token_amount):
-        # with decimals!
+    def real_trade(self, deposit_token_amount) -> tuple[TradeInfo, dict]:
+        """
+        Execute full arbitrage trade: deposit → withdraw → sell on Binance.
+
+        Args:
+            deposit_token_amount: Amount to deposit (with decimals)
+
+        Returns:
+            Tuple of (TradeInfo, sell_order dict)
+        """
         # deposit -> withdraw
-        trade_info = self.rpcClient.trade(deposit_token_amount, with_decimal=True)
-        
+        trade_info: TradeInfo = self.rpcClient.trade(deposit_token_amount, with_decimal=True)
+
         # sell binance
-        paired_amnt_returned = round(trade_info[1] / 10**self.rpcClient.paired_token_decimals , 4)
+        paired_amnt_returned = round(trade_info.paired_returned / 10**self.rpcClient.paired_token_decimals, 4)
         paired_amnt_remains_to_trade = paired_amnt_returned
         paired_amnt_binance = self.BinanceClient.get_balance('paired')
         logger.debug(f'Вернулось {paired_amnt_returned} {self.BinanceClient.paired_token_name}. На бинансе {paired_amnt_binance} {self.BinanceClient.paired_token_name}')
@@ -254,49 +297,63 @@ class ArbBot:
                 
         return trade_info, sell_order
 
-    def test_trade(self, test_deposit_token_amount, expected_discrepancy):
-        # real discrepancy calc
-        trade_info = self.rpcClient.trade(test_deposit_token_amount)
-        realized_buy_price = trade_info[2]
+    def test_trade(self, test_deposit_token_amount, expected_discrepancy) -> tuple:
+        """
+        Execute a small test trade and decide whether to exit safe mode.
+
+        Uses pure calculators for decision logic, keeping side effects isolated.
+        """
+        # Side effect: execute actual trade
+        trade_info: TradeInfo = self.rpcClient.trade(test_deposit_token_amount)
+
+        # Fetch current price (side effect)
         binance_price = self.BinanceClient.get_price()
-        real_dicrepancy = (binance_price * (1 - self.BinanceClient.taker_fee) / realized_buy_price - 1) * 100
-        logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_dicrepancy:.4f}%')
-        
-        # expected pnl calc
-        get_deposit_wallet = float(trade_info[0]) / 10**self.rpcClient.deposit_token_decimals
-        get_paired_wallet = float(trade_info[1]) / 10**self.rpcClient.paired_token_decimals
-        realized_buy_price = float(trade_info[2])
+
+        # Calculate realized discrepancy (pure)
+        real_discrepancy = (binance_price * (1 - self.BinanceClient.taker_fee) / trade_info.realized_price - 1) * 100
+        logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_discrepancy:.4f}%')
+
+        # Convert to human-readable amounts
+        get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
+        get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
+
+        # Calculate expected PnL for a full trade (pure logic)
         sell_paired_binance = get_paired_wallet
-        get_deposit_binance = sell_paired_binance * binance_price # assume sell cur price
+        get_deposit_binance = sell_paired_binance * binance_price
         deposit_left = get_deposit_wallet + get_deposit_binance
         paired_left = get_paired_wallet - sell_paired_binance
         total_value_left = deposit_left + paired_left * binance_price
         pnl = total_value_left - test_deposit_token_amount
         pnl_pct = pnl / test_deposit_token_amount
+
+        # Scale to real trade size
         if self.config.deposit_token_amount == 'full':
             deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
         else:
             deposit_token_amount = self.config.deposit_token_amount
         pnl_real_trade = pnl_pct * deposit_token_amount
         pnl_real_trade_with_gas = pnl_real_trade - self.TradeLogger.last_gas_total_cost
-        
-        # Проверка на странные штуки
-        if real_dicrepancy > self.config.test_trade_big_discrepancy_thr:
-            logger.warning(f'Расхождение {real_dicrepancy:.2f} подозрительное')
-            safe_mode, no_wait, short_wait, long_wait = True, False, False, True # ЖДЕМ ДОЛГО
 
-        # Принятие решения о выходе из сейф мода
-        if pnl_real_trade_with_gas >= self.config.min_expected_pnl:
-            logger.debug(f"Потенциальный P&L {pnl_real_trade_with_gas:.2f} > желаемого {self.config.min_expected_pnl:.2f}")
-            safe_mode, no_wait, short_wait, long_wait = False, True, False, False # НЕ ЖДЕМ!
-        elif 0 < pnl_real_trade_with_gas < self.config.min_expected_pnl:
-            logger.debug(f'Потенциальный P&L 0 < {pnl_real_trade_with_gas:.2f} < {self.config.min_expected_pnl:.2f}')
-            safe_mode, no_wait, short_wait, long_wait = True, False, False, True # ЖДЕМ ДОЛГО!
+        # Use pure decision function
+        decision = decide_trade_action(
+            pnl_with_gas=pnl_real_trade_with_gas,
+            min_expected_pnl=self.config.min_expected_pnl,
+            realized_discrepancy=real_discrepancy,
+            suspicious_threshold=self.config.test_trade_big_discrepancy_thr
+        )
+
+        # Log the decision
+        if decision.safe_mode:
+            if real_discrepancy > self.config.test_trade_big_discrepancy_thr:
+                logger.warning(f'Расхождение {real_discrepancy:.2f} подозрительное')
+            elif pnl_real_trade_with_gas < 0:
+                logger.debug(f'Потенциальный P&L {pnl_real_trade_with_gas:.2f} < 0')
+            else:
+                logger.debug(f'Потенциальный P&L 0 < {pnl_real_trade_with_gas:.2f} < {self.config.min_expected_pnl:.2f}')
         else:
-            logger.debug(f'Потенциальный P&L {pnl_real_trade_with_gas:.2f} < 0')
-            safe_mode, no_wait, short_wait, long_wait = True, False, False, True # ЖДЕМ ДОЛГО!
+            logger.debug(f"Потенциальный P&L {pnl_real_trade_with_gas:.2f} > желаемого {self.config.min_expected_pnl:.2f}")
 
-        return safe_mode, no_wait, short_wait, long_wait # safe_mode, no_wait, short_wait, long_wait
+        return decision.safe_mode, decision.no_wait, decision.short_wait, decision.long_wait
 
     def rebalance(self, only_deposit=False):
         if only_deposit:    
@@ -378,93 +435,91 @@ class ArbBot:
                 return False
             
     def rebalance_spot_futures(self): # not general
-        # check spot and futures balance
-        position = self.BinanceClient.client.futures_position_information(symbol=self.BinanceClient.futures_symbol)[0]
-        # spot
-        price = self.BinanceClient.get_price() # not general - deposit-usd
-        spot_balance = -float(position['positionAmt'])
-        spot_balance_in_usd = spot_balance * price
-        # futures
-        futures_balance_in_usd = float(position["isolatedWallet"]) + float(position["unRealizedProfit"])
-        logger.debug(f'Spot balance: {spot_balance_in_usd:.2f} $, futures balance: {futures_balance_in_usd:.2f} $')
-        # ideal
-        ideal_spot_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * (1-self.config.futures_share)
-        ideal_futures_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * self.config.futures_share
-        ideal_spot_amnt = ideal_spot_amnt_in_usd / price
-        diff = ideal_spot_amnt_in_usd - spot_balance_in_usd
-        # logger.debug(f'Ideal amnt: {ideal_spot_amnt_in_usd:.2f} $, ideal futures amnt: {ideal_futures_amnt_in_usd:.2f} $, diff: {diff:.2f} $')
-        logger.debug(f'Нужно на споте заиметь {ideal_spot_amnt:.4f} ({ideal_spot_amnt_in_usd:.2f} $). На фьючах такой же шорт, но с обеспечением в {ideal_futures_amnt_in_usd:.2f} $')
-        if abs(diff) < 5:#self.config.min_diff_for_rebalance_spot_futures:
-            logger.debug(f"Diff ({diff:.2f}) < {self.config.min_diff_for_rebalance_spot_futures}. No rebalance")
-            return
+        # # check spot and futures balance
+        # position = self.BinanceClient.client.futures_position_information(symbol=self.BinanceClient.futures_symbol)[0]
+        # # spot
+        # price = self.BinanceClient.get_price() # not general - deposit-usd
+        # spot_balance = -float(position['positionAmt'])
+        # spot_balance_in_usd = spot_balance * price
+        # # futures
+        # futures_balance_in_usd = float(position["isolatedWallet"]) + float(position["unRealizedProfit"])
+        # logger.debug(f'Spot balance: {spot_balance_in_usd:.2f} $, futures balance: {futures_balance_in_usd:.2f} $')
+        # # ideal
+        # ideal_spot_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * (1-self.config.futures_share)
+        # ideal_futures_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * self.config.futures_share
+        # ideal_spot_amnt = ideal_spot_amnt_in_usd / price
+        # diff = ideal_spot_amnt_in_usd - spot_balance_in_usd
+        # # logger.debug(f'Ideal amnt: {ideal_spot_amnt_in_usd:.2f} $, ideal futures amnt: {ideal_futures_amnt_in_usd:.2f} $, diff: {diff:.2f} $')
+        # logger.debug(f'Нужно на споте заиметь {ideal_spot_amnt:.4f} ({ideal_spot_amnt_in_usd:.2f} $). На фьючах такой же шорт, но с обеспечением в {ideal_futures_amnt_in_usd:.2f} $')
+        # if abs(diff) < 5:#self.config.min_diff_for_rebalance_spot_futures:
+        #     logger.debug(f"Diff ({diff:.2f}) < {self.config.min_diff_for_rebalance_spot_futures}. No rebalance")
+        #     return
         
-        if diff > 0:
-            # need buy on spot
-            logger.info(f'Close futures pos. Transfer funds to spot. Buy more on spot')
-            # qty = round(((abs(float(position["positionAmt"])) * 10**4 - 1) / 10**4), 4)
-            # client.futures_create_order(
-            #     symbol=self.BinanceClient.futures_symbol,
-            #     side='BUY',
-            #     type="MARKET",
-            #     quantity=qty,
-            #     reduceOnly=True
-            # )
-            # ideal_futures_amnt = round(((ideal_futures_amnt * 10**4 - 1) / 10**4), 4)
-            # client.futures_create_order(
-            #     symbol=self.BinanceClient.futures_symbol,
-            #     side='SELL',
-            #     type="MARKET",
-            #     quantity=round(ideal_futures_amnt, 4),
-            #     reduceOnly=True
-            # )
+        # if diff > 0:
+        #     # need buy on spot
+        #     logger.info(f'Close futures pos. Transfer funds to spot. Buy more on spot')
+        #     # qty = round(((abs(float(position["positionAmt"])) * 10**4 - 1) / 10**4), 4)
+        #     # client.futures_create_order(
+        #     #     symbol=self.BinanceClient.futures_symbol,
+        #     #     side='BUY',
+        #     #     type="MARKET",
+        #     #     quantity=qty,
+        #     #     reduceOnly=True
+        #     # )
+        #     # ideal_futures_amnt = round(((ideal_futures_amnt * 10**4 - 1) / 10**4), 4)
+        #     # client.futures_create_order(
+        #     #     symbol=self.BinanceClient.futures_symbol,
+        #     #     side='SELL',
+        #     #     type="MARKET",
+        #     #     quantity=round(ideal_futures_amnt, 4),
+        #     #     reduceOnly=True
+        #     # )
 
-            # acc = self.BinanceClient.client.futures_account()
-            # available_to_transfer = float(acc["availableBalance"])
+        #     # acc = self.BinanceClient.client.futures_account()
+        #     # available_to_transfer = float(acc["availableBalance"])
 
-            # transfer
+        #     # transfer
 
-            # buy more on spot
+        #     # buy more on spot
 
 
 
-        elif diff < 0:
-            # nedd sell on spot
-            logger.debug(f'Сейчас на споте {spot_balance:.4f}. Нужно {ideal_spot_amnt:.4f}. Sell {spot_balance-ideal_spot_amnt} ({(spot_balance-ideal_spot_amnt)*price})on spot.')
-            ### НУЖНА ПРОВЕРКА СКОЛЬКО ЩАС НА СПОТЕ РЕАЛЬНО
-            # _, order = self.BinanceClient.deal_on_binance(symbol=self.config.symbol, quantity=abs(spot_balance-ideal_spot_amnt), asset_to_sell=self.config.paired_token_name)
-            # get_usd = float(order['cummulativeQuoteQty'])
-            # logger.debug(f'Transfer {get_usd} usdc? to futures')
-            # self.BinanceClient.client.futures_account_transfer(
-            #     asset=self.config.deposit_token_name,
-            #     amount=get_usd,
-            #     type=1   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
-            # )
-            # logger.debug(f'Добавить обеспечение на фьючи на {get_usd} $')
-            # self.BinanceClient.client.transfer_spot_to_isolated_margin(asset=self.config.deposit_token_name, symbol=self.BinanceClient.futures_symbol, amount=get_usd)
-            # current_futures = -float(position['positionAmt']) # без негатива
-            # need_futures = ideal_spot_amnt # будет ближе к 0 (нужно уменьшить шорт)
-            # deal_amnt = current_futures - need_futures # положительное число. сколько нужно купить на фьючах
-            # deal_amnt = round((deal_amnt*10**4 - 1) / 10**4, 4)
-            # logger.debug(f'Сейчас на фьючах {current_futures:.4f}. Нужно {need_futures:.4f}')
-            # self.BinanceClient.futures_create_order(
-            #     symbol=self.BinanceClient.futures_symbol,
-            #     side='BUY',
-            #     type="MARKET",
-            #     quantity=deal_amnt,
-            #     reduceOnly=True
-            # )
+        # elif diff < 0:
+        #     # nedd sell on spot
+        #     logger.debug(f'Сейчас на споте {spot_balance:.4f}. Нужно {ideal_spot_amnt:.4f}. Sell {spot_balance-ideal_spot_amnt} ({(spot_balance-ideal_spot_amnt)*price})on spot.')
+        #     ### НУЖНА ПРОВЕРКА СКОЛЬКО ЩАС НА СПОТЕ РЕАЛЬНО
+        #     # _, order = self.BinanceClient.deal_on_binance(symbol=self.config.symbol, quantity=abs(spot_balance-ideal_spot_amnt), asset_to_sell=self.config.paired_token_name)
+        #     # get_usd = float(order['cummulativeQuoteQty'])
+        #     # logger.debug(f'Transfer {get_usd} usdc? to futures')
+        #     # self.BinanceClient.client.futures_account_transfer(
+        #     #     asset=self.config.deposit_token_name,
+        #     #     amount=get_usd,
+        #     #     type=1   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
+        #     # )
+        #     # logger.debug(f'Добавить обеспечение на фьючи на {get_usd} $')
+        #     # self.BinanceClient.client.transfer_spot_to_isolated_margin(asset=self.config.deposit_token_name, symbol=self.BinanceClient.futures_symbol, amount=get_usd)
+        #     # current_futures = -float(position['positionAmt']) # без негатива
+        #     # need_futures = ideal_spot_amnt # будет ближе к 0 (нужно уменьшить шорт)
+        #     # deal_amnt = current_futures - need_futures # положительное число. сколько нужно купить на фьючах
+        #     # deal_amnt = round((deal_amnt*10**4 - 1) / 10**4, 4)
+        #     # logger.debug(f'Сейчас на фьючах {current_futures:.4f}. Нужно {need_futures:.4f}')
+        #     # self.BinanceClient.futures_create_order(
+        #     #     symbol=self.BinanceClient.futures_symbol,
+        #     #     side='BUY',
+        #     #     type="MARKET",
+        #     #     quantity=deal_amnt,
+        #     #     reduceOnly=True
+        #     # )
+        pass
         
-    def check_trading_possibility(self, pool_price, binance_price):
-        binance_fee = self.BinanceClient.taker_fee
-
-        up_ntr = binance_price * (1 + binance_fee)
-        dn_ntr = binance_price * (1 - binance_fee)
-        tradeable = dn_ntr > pool_price
-        if tradeable:
-            discrepancy = abs(dn_ntr / pool_price - 1) * 100
-        else:
-            discrepancy = 0
-        return discrepancy
+    def check_trading_possibility(self, pool_price, binance_price) -> float:
+        """Calculate discrepancy using pure calculator function."""
+        result = calculate_discrepancy(
+            pool_price=pool_price,
+            binance_price=binance_price,
+            taker_fee=self.BinanceClient.taker_fee
+        )
+        return result.discrepancy_pct
     
     def get_more_gas_if_needed(self): # not tested
         gas_balance = self.rpcClient.w3.eth.get_balance(self.rpcClient.MY_ADDRESS) / 10**18

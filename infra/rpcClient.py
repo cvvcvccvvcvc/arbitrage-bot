@@ -6,6 +6,8 @@ import json
 from loguru import logger
 import time
 
+from core.types import TradeInfo
+
 class rpcClient:
     def __init__(self, config):
         self.MY_ADDRESS = Web3.to_checksum_address(config.MY_ADDRESS)
@@ -178,7 +180,14 @@ class rpcClient:
         paired_returned_in_deposit = paired_amnt_returned_with_decimals/10**self.paired_token_decimals * price
         paired_returned_pct = paired_returned_in_deposit / (deposit_amnt_returned_with_decimals/10**self.deposit_token_decimals + paired_returned_in_deposit) * 100
         logger.debug(f'realized_price {realized_price:.4f} (true:{price:.4f}) в {self.paired_token_name} вернулось {paired_returned_pct:.2f} %')
-        return (deposit_amnt_returned_with_decimals, paired_amnt_returned_with_decimals, realized_price, deposit_receipt, withdraw_receipt)
+
+        return TradeInfo(
+            deposit_returned=deposit_amnt_returned_with_decimals,
+            paired_returned=paired_amnt_returned_with_decimals,
+            realized_price=realized_price,
+            deposit_receipt=dict(deposit_receipt),
+            withdraw_receipt=dict(withdraw_receipt)
+        )
     
     def get_price(self): # NOT GENERAL
         sqrtPrice = self.pool_contract.functions.globalState().call()[0] 
@@ -288,7 +297,7 @@ class rpcClient:
                         "from": self.MY_ADDRESS,
                         "to": self.DEPOSIT_ADDRESS,
                         "value": hex(int(s_balance_to_send * 10 ** self.paired_token_decimals)),
-                        "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS),
+                        "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending"),
                         "chainId": self.CHAIN_ID,
                         "gasPrice": self.w3.eth.gas_price,
                     }

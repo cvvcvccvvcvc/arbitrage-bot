@@ -1,10 +1,11 @@
-
 import json
 import time
 import datetime
 import os
 import csv
 from loguru import logger
+
+from core.types import TradeInfo
 
 class TradeLogger:
     
@@ -17,23 +18,32 @@ class TradeLogger:
         self.log_dir_path = config.log_dir_path
         self.last_gas_total_cost = 0
     
-    def prepare_data(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct): # NOT GENERAL (GAS DECIMALS)
+    def prepare_data(self, deposit_amount, sell_order, trade_info: TradeInfo, expected_discrepancy_pct): # NOT GENERAL (GAS DECIMALS)
+        """
+        Prepare trade data for logging. Now accepts TradeInfo dataclass.
+
+        Args:
+            deposit_amount: Amount deposited (no decimals)
+            sell_order: Binance sell order response
+            trade_info: TradeInfo from rpcClient.trade()
+            expected_discrepancy_pct: Expected discrepancy before trade
+        """
         # deposit_amount - no decimals
         sell_paired_binance = float(sell_order['origQty'])
         get_deposit_binance = float(sell_order['cummulativeQuoteQty'])
-        get_deposit_wallet = float(trade_info[0]) / 10**self.rpcClient.deposit_token_decimals
-        get_paired_wallet = float(trade_info[1]) / 10**self.rpcClient.paired_token_decimals
-        realized_buy_price = float(trade_info[2])
+        get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
+        get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
+        realized_buy_price = float(trade_info.realized_price)
         realized_sell_price = get_deposit_binance / sell_paired_binance
 
         deposit_left = get_deposit_wallet + get_deposit_binance
         paired_left = get_paired_wallet - sell_paired_binance
         total_value_left = deposit_left + paired_left * realized_sell_price
 
-        gas_deposit_used = trade_info[3]["gasUsed"]
-        gas_deposit_price = trade_info[3].get("effectiveGasPrice", trade_info[3].get("gasPrice"))
-        gas_withdraw_used = trade_info[4]["gasUsed"]
-        gas_withdraw_price = trade_info[4].get("effectiveGasPrice", trade_info[4].get("gasPrice"))
+        gas_deposit_used = trade_info.deposit_receipt["gasUsed"]
+        gas_deposit_price = trade_info.deposit_receipt.get("effectiveGasPrice", trade_info.deposit_receipt.get("gasPrice"))
+        gas_withdraw_used = trade_info.withdraw_receipt["gasUsed"]
+        gas_withdraw_price = trade_info.withdraw_receipt.get("effectiveGasPrice", trade_info.withdraw_receipt.get("gasPrice"))
 
         if self.network == 'BSC':
             gas_token_price = self.binanceClient.get_price(specific_symbol='BNBUSDT')
