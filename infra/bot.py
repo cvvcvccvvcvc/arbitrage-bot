@@ -393,21 +393,22 @@ class ArbBot:
                 return False
 
         # sell spot if [wallet + binance > futures]
-        wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
-        # check another wallet:
-        if 'THE' in self.BinanceClient.symbol:
-            wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** self.rpcClient.paired_token_decimals
-            wallet_paired_balance += wallet_paired_balance_second
-        try:
-            self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)  
-        except Exception as e:
-            logger.warning(f'Ошибка в sell_spot_if_needed {e}. Вероятно мало {self.rpcClient.paired_token_name} на бинансе. Вызываю ребаланс')
-            self.rebalance()
-            self.scheduler.sleep_steped(120, self.stop_event)
-            return 'changed'
+        if self.config.symbol not in ['THEUSDC']:
+            wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
+            # check another wallet:
+            if 'THE' in self.BinanceClient.symbol:
+                wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** self.rpcClient.paired_token_decimals
+                wallet_paired_balance += wallet_paired_balance_second
+            try:
+                self.BinanceClient.sell_spot_if_needed(wallet_paired_balance)  
+            except Exception as e:
+                logger.warning(f'Ошибка в sell_spot_if_needed {e}. Вероятно мало {self.rpcClient.paired_token_name} на бинансе. Вызываю ребаланс')
+                self.rebalance()
+                self.scheduler.sleep_steped(120, self.stop_event)
+                return 'changed'
 
         # rebalance capital in spot / futures
-        self.rebalance_spot_futures()
+        # self.rebalance_spot_futures()
 
         # CHECK BINANCE
         deposit_balance = self.BinanceClient.get_balance('deposit', spot_or_futures='spot')
