@@ -15,8 +15,8 @@ class Scheduler:
 
     def regular_delay(self, no_wait, long_wait, short_wait, stop_event):
         if no_wait:
-            logger.info(f'BREAK: 0 sec')
-            pass
+            logger.info(f'BREAK: 2 sec (min)')
+            self.sleep_steped(2, stop_event)
         elif long_wait:
             logger.info(f'BREAK: {self.config.long_interval} sec')
             self.sleep_steped(self.config.long_interval, stop_event)

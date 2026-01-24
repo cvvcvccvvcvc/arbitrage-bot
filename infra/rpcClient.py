@@ -230,6 +230,30 @@ class rpcClient:
 
         raise TimeoutError(f"TX not included in block: {tx_hash.hex()}")
 
+    def _send_with_nonce_retry(self, tx, max_retries=3, retry_delay=2):
+        """Send transaction with retry on 'nonce too low' error."""
+        for attempt in range(max_retries):
+            try:
+                signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
+                tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+                logger.info(f"TX sent: {tx_hash.hex()}")
+                return tx_hash
+            except Exception as e:
+                error_str = str(e).lower()
+                error_data = getattr(e, 'args', [{}])
+                is_nonce_error = (
+                    'nonce too low' in error_str or
+                    (isinstance(error_data[0], dict) and error_data[0].get('code') == -32000 and 'nonce' in error_data[0].get('message', '').lower())
+                )
+                if is_nonce_error and attempt < max_retries - 1:
+                    logger.warning(f"Nonce too low error, retrying in {retry_delay}s... (attempt {attempt + 1}/{max_retries})")
+                    time.sleep(retry_delay)
+                    new_nonce = self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending")
+                    logger.info(f"Refreshed nonce: {tx['nonce']} -> {new_nonce}")
+                    tx["nonce"] = new_nonce
+                else:
+                    raise
+
     def _build_sign_send(self, func_tx):
         tx_dict = {
             "from": self.MY_ADDRESS,
@@ -248,10 +272,7 @@ class rpcClient:
 
         tx["gas"] = int(gas_est * 1.05)
 
-        signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
-
-        tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-        logger.info(f"TX sent: {tx_hash.hex()}")
+        tx_hash = self._send_with_nonce_retry(tx)
 
         receipt = self.wait_for_inclusion(tx_hash)
 
@@ -292,11 +313,11 @@ class rpcClient:
                 s_balance_in_usd = s_balance_new / 10**self.paired_token_decimals * s_price
                 s_balance_to_send = (s_balance_in_usd - 3) / s_price  # keep 1.5$ in S
                 if s_balance_to_send > 1:
-                    time.sleep(1)
+                    time.sleep(2)
                     tx = {
                         "from": self.MY_ADDRESS,
                         "to": self.DEPOSIT_ADDRESS,
-                        "value": hex(int(s_balance_to_send * 10 ** self.paired_token_decimals)),
+                        "value": int(s_balance_to_send * 10 ** self.paired_token_decimals),
                         "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending"),
                         "chainId": self.CHAIN_ID,
                         "gasPrice": self.w3.eth.gas_price,
@@ -305,9 +326,8 @@ class rpcClient:
                     gas_est = self.w3.eth.estimate_gas(tx)
                     tx["gas"] = int(gas_est * 1.02)
 
-                    signed = self.w3.eth.account.sign_transaction(tx, self.PRIVATE_KEY)
-                    tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-                    receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=600)
+                    tx_hash = self._send_with_nonce_retry(tx)
+                    receipt = self.wait_for_inclusion(tx_hash)
 
                     logger.info(f"Sent {s_balance_to_send:.6f} S to Binance")
                     return
