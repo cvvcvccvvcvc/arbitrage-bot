@@ -43,11 +43,12 @@ def run_bot():
         scheduler=scheduler,
         initial_reset=False
     )
+    # rpc.MY_ADDRESS
     install_signal_handlers(bot)
-
-    gas_balance = rpc.w3.eth.get_balance(rpc.MY_ADDRESS) / 10**18
-    gas_token = 'BNB'
-    gas_token_price = cex.get_price(specific_symbol=f'{gas_token}USDT')
-    gas_balance_in_usdt = gas_balance * gas_token_price
-    print(gas_balance, gas_token_price, gas_balance_in_usdt)
+    rpc.approve_deposit_token()
+    # gas_balance = rpc.w3.eth.get_balance(rpc.MY_ADDRESS) / 10**18
+    # gas_token = 'BNB'
+    # gas_token_price = cex.get_price(specific_symbol=f'{gas_token}USDT')
+    # gas_balance_in_usdt = gas_balance * gas_token_price
+    # print(gas_balance, gas_token_price, gas_balance_in_usdt)
 run_bot()

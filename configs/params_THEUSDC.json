@@ -16,7 +16,7 @@
 
   "discrepancy_global_threshold": 0.4,
   "zero_discrep_counter_need": 3,
-  "min_paired_pct_binance": 0.26,
+  "min_paired_pct_binance": 0.1,
   "min_deposit_wallet_to_rebalance": 150,
 
   "test_trade_big_discrepancy_thr": 1.5,
@@ -50,7 +50,7 @@
   "gas_token_adress": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
   "CHAIN_ID": 56,
   "MY_ADDRESS": "0x6236438eba62bb4c297d5db6281b092af6eeae3e",
-  "SECOND_ADDRESS": "0x6236438eba62bb4c297d5db6281b092af6eeae3e",
+  "SECOND_ADDRESS": "0x70204ba44f7f36735a7c7156ba30c064633a7901",
   
   "DEPOSIT_ADDRESS": "0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e",
   "futures_symbol": "THEUSDT"
