@@ -1,38 +1,29 @@
 {
   "deposit_token_amount": "full",
   "test_deposit_token_amount": 0.01,
-
   "min_expected_pnl": 0.1,
-
   "short_interval": 50,
   "interval": 60,
   "long_interval": 600,
-
   "deposit_ratio_thershold": 0.95,
   "time_since_trade_safe_mode": 120,
   "vol_threshold": 5,
   "twap_period": 1200,
   "twap_drawdown_limit": -0.005,
-
   "discrepancy_global_threshold": 0.4,
   "zero_discrep_counter_need": 3,
   "min_paired_pct_binance": 0.1,
   "min_deposit_wallet_to_rebalance": 150,
-
   "test_trade_big_discrepancy_thr": 1.5,
   "test_trade_big_discrepancy_sleep": 600,
   "test_trade_good_discrepancy_thr": 0.15,
   "test_trade_small_discrepancy_sleep": 120,
   "test_trade_negative_discrepancy_sleep": 600,
-
   "min_diff_for_rebalance_spot_futures": 10,
   "futures_share": 0.5,
-
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
-
   "max_deposit_amnt": 1083,
-
   "symbol": "THEUSDT",
   "main_pair": "THEUSDT",
   "additional_pair": "",
@@ -51,7 +42,8 @@
   "CHAIN_ID": 56,
   "MY_ADDRESS": "0x6236438eba62bb4c297d5db6281b092af6eeae3e",
   "SECOND_ADDRESS": "0x70204ba44f7f36735a7c7156ba30c064633a7901",
-
   "DEPOSIT_ADDRESS": "0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e",
-  "futures_symbol": "THEUSDT"
+  "futures_symbol": "THEUSDT",
+  "deposit_token_decimals": 18,
+  "paired_token_decimals": 18
 }
