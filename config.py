@@ -52,6 +52,8 @@ class BotConfig:
     max_deposit_amnt:int
     min_diff_for_rebalance_spot_futures:int
     futures_share:float
+    deposit_token_decimals: int
+    paired_token_decimals: int
 
 
 def load_bot_config() -> BotConfig:
