@@ -11,6 +11,7 @@ from core.calculators import (
     calculate_expected_pnl,
     plan_orders,
 )
+from core.capital_policy import CapitalPolicyReader
 
 class ArbBot:
 
@@ -33,6 +34,11 @@ class ArbBot:
         self.vol_service = vol_service
         self.TradeLogger = TradeLogger
         self.scheduler = scheduler
+
+        self.capital_policy = CapitalPolicyReader(
+            symbol=config.symbol,
+            initial_max_deposit=config.max_deposit_amnt
+        )
 
         self.stop_event = threading.Event()
         self.safe_mode = True
@@ -96,9 +102,18 @@ class ArbBot:
             self.safe_mode = True
             self.no_wait = True
     
+    @property
+    def max_deposit_amnt(self) -> float:
+        """Current max deposit amount from capital policy."""
+        return self.capital_policy.max_deposit_amnt
+
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
         self.price_stream.ensure_running()
+
+        # Check for capital policy updates
+        if self.capital_policy.check_for_updates():
+            self.balance_state = 'changed'
 
         if self.first_step:
             longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
@@ -356,16 +371,20 @@ class ArbBot:
         return decision.safe_mode, decision.no_wait, decision.short_wait, decision.long_wait
 
     def rebalance(self, only_deposit=False):
-        if only_deposit:    
-            # всю тену на биржу заводим 
+        if only_deposit:
+            # всю тену на биржу заводим
             wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
             self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
         else:
-            # всю тену на биржу заводим 
+            # всю тену на биржу заводим
             wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
             self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
             # весь usdt выводим с биржи
-            self.BinanceClient.withdraw_token_from_binance(deposit_or_paired='deposit', wallet_balance=wallet_balance)
+            self.BinanceClient.withdraw_token_from_binance(
+                deposit_or_paired='deposit',
+                wallet_balance=wallet_balance,
+                max_deposit_amnt=self.max_deposit_amnt
+            )
         return True
         
     def reset_state(self):

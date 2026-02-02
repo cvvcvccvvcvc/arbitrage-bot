@@ -197,12 +197,13 @@ class BinanceClient:
         return qty_str, order
 
     
-    def withdraw_token_from_binance(self, deposit_or_paired, wallet_balance): # tested
+    def withdraw_token_from_binance(self, deposit_or_paired, wallet_balance, max_deposit_amnt=None): # tested
         if deposit_or_paired not in ['deposit', 'paired']:
             raise ValueError("deposit_or_paired должен быть 'deposit' или 'paired'")
-        
+
         balance_binance = (int(self.get_balance(deposit_or_paired) * 1000 - 1)) / 1000
-        need_withdraw = self.config.max_deposit_amnt - wallet_balance
+        effective_max_deposit = max_deposit_amnt if max_deposit_amnt is not None else self.config.max_deposit_amnt
+        need_withdraw = effective_max_deposit - wallet_balance
         token_amount = min(need_withdraw, balance_binance)
         token_amount = math.floor(token_amount * 1e4) / 1e4
         logger.debug(f'На бинансе {balance_binance:.3f}. На волете {wallet_balance:.3f}. Надо вывести {need_withdraw:.3f}. Выводим только {token_amount:.3f}')
