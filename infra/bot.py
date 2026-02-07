@@ -85,13 +85,13 @@ class ArbBot:
                 # Runtime assertion: must have enough balance to trade
                 assert deposit_token_amount_with_decimal > 0, "Invariant violation: deposit amount must be positive"
 
-                trade_info, sell_order = self.real_trade(deposit_token_amount_with_decimal)
+                trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
 
                 # Runtime assertions: trade results must be valid
                 assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
 
                 self.balance_state = 'changed'
-                self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=sell_order, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
+                self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
             self.last_trade_time = time.time()
         except AssertionError:
             # Re-raise assertion errors - these are bugs we want to catch
@@ -241,7 +241,8 @@ class ArbBot:
         if paired_amnt_remains_to_trade * (1 + self.BinanceClient.taker_fee) <= paired_amnt_binance:
             # Резервов на бинансе хватает
             logger.debug(f'Резервов хватает. продаю')
-            _, sell_order = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
+            # _, sell_order
+            deal_result = self.BinanceClient.market_sell(quantity=paired_amnt_remains_to_trade)
         else:
             # РЕЗЕРВОВ НЕ ХВАТАЕТ
             trade_fees = paired_amnt_binance * self.BinanceClient.taker_fee
@@ -252,7 +253,8 @@ class ArbBot:
             if trade_amnt0 * price > 6 and _paired_amnt_remains_to_trade * price > 6:
                 logger.debug(f'Обе сделки больше минимального объема. Сделаем')
                 try:
-                    _, sell_order0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
+                    # _, sell_order0
+                    deal_result0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
                     paired_amnt_remains_to_trade = paired_amnt_returned - trade_amnt0
                 except Exception as e:
                     logger.warning(f'Ошибка в первой сделке. Наверное, недостаточный баланс. Сделаем полную сделку во второй')
@@ -270,21 +272,24 @@ class ArbBot:
                 trade_amnt1 = round(paired_amnt_remains_to_trade, 4)
 
                 try:
-                    _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt1)
+                    # _, sell_order1
+                    deal_result1 = self.BinanceClient.market_sell(quantity=trade_amnt1)
                 except Exception as e:
                     logger.warning(f"Вторая продажа FAILED: {e}. Похоже, сделка слишком мала. Считаю её нулевой.")
                     trade_amnt1 = 0
-                    sell_order1 = {
-                        "origQty": "0",
-                        "cugmmulativeQuoteQty": "0"
+                    # sell_order1
+                    deal_result1 = {
+                        "sold": 0,
+                        "received": 0,
+                        'sold_asset': self.BinanceClient.paired_token_name,
+                        'received_asset': self.BinanceClient.deposit_token_name,
+                        'raw': None
                     }
 
                 # Объединение ордеров для логирования
-                sell_order = sell_order1
-                sell_order['origQty'] = float(sell_order['origQty'])
-                sell_order['origQty'] += float(sell_order0['origQty'])
-                sell_order['cummulativeQuoteQty'] = float(sell_order['cummulativeQuoteQty'])
-                sell_order['cummulativeQuoteQty'] += float(sell_order0['cummulativeQuoteQty'])
+                deal_result = deal_result0
+                deal_result['sold'] = deal_result0['sold'] + deal_result1['sold']
+                deal_result['received'] = deal_result0['received'] + deal_result1['received']
             else:
                 logger.debug(f'Одна из сделок меньше мин объема. Делаем ребаланс и продаем все')
                 # Ребаланс и ожидание
@@ -300,17 +305,17 @@ class ArbBot:
                 trade_amnt1 = round(paired_amnt_remains_to_trade, 4)
 
                 try:
-                    _, sell_order1 = self.BinanceClient.market_sell(quantity=trade_amnt1)
+                    # _, sell_order1
+                    deal_result = self.BinanceClient.market_sell(quantity=trade_amnt1)
                 except Exception as e:
                     logger.warning(f"Вторая продажа FAILED: {e}. Похоже, сделка слишком мала. Считаю её нулевой.")
                     trade_amnt1 = 0
-                    sell_order1 = {
-                        "origQty": "0",
-                        "cugmmulativeQuoteQty": "0"
+                    deal_result = {
+                        "sold": 0,
+                        "received": 0
                     }
-                sell_order = sell_order1
                 
-        return trade_info, sell_order
+        return trade_info, deal_result
 
     def test_trade(self, test_deposit_token_amount, expected_discrepancy) -> tuple:
         """
@@ -346,7 +351,11 @@ class ArbBot:
             deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
         else:
             deposit_token_amount = self.config.deposit_token_amount
-        pnl_real_trade = pnl_pct * deposit_token_amount
+
+        if self.BinanceClient.deposit_token_name not in ['USDT', 'USDC']:
+            deposit_token_price = self.BinanceClient.get_price(specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT')
+        pnl_real_trade = pnl_pct * deposit_token_amount * deposit_token_price
+        # logger.debug(f'dep {test_deposit_token_amount}, withdraw {total_value_left}, pnl {pnl}, pnl_pct {pnl_pct}')
         pnl_real_trade_with_gas = pnl_real_trade - self.TradeLogger.last_gas_total_cost
 
         # Use pure decision function
@@ -412,7 +421,7 @@ class ArbBot:
                 return False
 
         # sell spot if [wallet + binance > futures]
-        if self.config.symbol not in ['THEUSDC']:
+        if self.config.symbol not in ['THEUSDC', 'THEETH']:
             wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
             # check another wallet:
             if 'THE' in self.BinanceClient.symbol:
@@ -455,7 +464,7 @@ class ArbBot:
                 logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
                 return False
             
-    def rebalance_spot_futures(self): # not general
+    # def rebalance_spot_futures(self): # not general
         # # check spot and futures balance
         # position = self.BinanceClient.client.futures_position_information(symbol=self.BinanceClient.futures_symbol)[0]
         # # spot
@@ -509,7 +518,7 @@ class ArbBot:
         #     # nedd sell on spot
         #     logger.debug(f'Сейчас на споте {spot_balance:.4f}. Нужно {ideal_spot_amnt:.4f}. Sell {spot_balance-ideal_spot_amnt} ({(spot_balance-ideal_spot_amnt)*price})on spot.')
         #     ### НУЖНА ПРОВЕРКА СКОЛЬКО ЩАС НА СПОТЕ РЕАЛЬНО
-        #     # _, order = self.BinanceClient.deal_on_binance(symbol=self.config.symbol, quantity=abs(spot_balance-ideal_spot_amnt), asset_to_sell=self.config.paired_token_name)
+        #     # deal_result = self.BinanceClient.deal_on_binance(symbol=self.config.symbol, quantity=abs(spot_balance-ideal_spot_amnt), asset_to_sell=self.config.paired_token_name)
         #     # get_usd = float(order['cummulativeQuoteQty'])
         #     # logger.debug(f'Transfer {get_usd} usdc? to futures')
         #     # self.BinanceClient.client.futures_account_transfer(
@@ -571,13 +580,13 @@ class ArbBot:
                 logger.info(f'USDT > {amnt_usdt_}. Можем закупать')
                 # buy за usdt
                 gas_to_buy = amnt_usdt_ / gas_token_price
-                order = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=gas_to_buy, asset_to_sell='USDT')
+                deal_result = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=gas_to_buy, asset_to_sell='USDT')
                 logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {amnt_usdt_} USDT')
             elif usdC_balance > amnt_usdt_:
                 logger.info(f'USDC > {amnt_usdt_}. Можем закупать')
                 # buy за usdc
                 gas_to_buy = amnt_usdt_ / gas_token_price
-                order = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=gas_to_buy, asset_to_sell='USDC')
+                deal_result = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=gas_to_buy, asset_to_sell='USDC')
                 logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {amnt_usdt_} USDC')
             else:
                 logger.info(f'Недостаточно USD на Бинансе')

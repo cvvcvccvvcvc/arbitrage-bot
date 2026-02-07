@@ -29,8 +29,8 @@ class TradeLogger:
             expected_discrepancy_pct: Expected discrepancy before trade
         """
         # deposit_amount - no decimals
-        sell_paired_binance = float(sell_order['origQty'])
-        get_deposit_binance = float(sell_order['cummulativeQuoteQty'])
+        sell_paired_binance = float(sell_order['sold'])
+        get_deposit_binance = float(sell_order['received'])
         get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
         get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info.realized_price)
@@ -71,8 +71,8 @@ class TradeLogger:
         pnl_pct = (pnl / total_value_in_bot) * 100
         pnl_with_gas = pnl - gas_total_cost
         PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot) * 100
-
-        ts = sell_order.get("transactTime", int(time.time()))
+        
+        ts = sell_order['raw'].get("transactTime", int(time.time()))
         if ts > 1e12:
             ts /= 1000
         timestamp_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")

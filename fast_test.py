@@ -45,10 +45,27 @@ def run_bot():
     )
     # rpc.MY_ADDRESS
     install_signal_handlers(bot)
-    rpc.approve_deposit_token()
-    # gas_balance = rpc.w3.eth.get_balance(rpc.MY_ADDRESS) / 10**18
-    # gas_token = 'BNB'
-    # gas_token_price = cex.get_price(specific_symbol=f'{gas_token}USDT')
-    # gas_balance_in_usdt = gas_balance * gas_token_price
-    # print(gas_balance, gas_token_price, gas_balance_in_usdt)
+    # rpc.approve_deposit_token()
+    # bot.test_trade(bot.config.test_deposit_token_amount, 0)
+    
+    # deposit_token_amount_with_decimal = rpc.get_balance('deposit')
+    # bot.real_trade(deposit_token_amount=deposit_token_amount_with_decimal) # int(0.07 * 10**rpc.deposit_token_decimals))
+    # deposit_token_amount = deposit_token_amount_with_decimal / 10**rpc.deposit_token_decimals
+    # print(deposit_token_amount)
+    
+    # rpc.deposit_to_binance() 
+
+    # cex.withdraw_token_from_binance(
+    #                 deposit_or_paired='deposit',
+    #                 wallet_balance=deposit_token_amount,
+    #                 max_deposit_amnt=1000
+    #             )
+
+    # res = bot.rebalance()
+    # print(res)
+
+    # cex.market_sell(quantity=round(27.24621, 4))
+    # cex.deal_on_binance(symbol='ETHUSDT', quantity=6, asset_to_sell='USDT')
+    # print(cex.determine_side(symbol='ETHUSDT', asset_to_sell='USDT'))
+    # print(cex.get_price(), rpc.get_price())
 run_bot()

@@ -130,85 +130,129 @@ class BinanceClient:
 
         if self.additional_pair:
             main_pair_symbol = self.main_pair
-            qty_str, order = self.deal_on_binance(symbol=main_pair_symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
-            sell_paired_binance = float(order.get('origQty'))
-            get_additional_binance = float(order.get('cummulativeQuoteQty')) * (1 - self.taker_fee_main)
-            logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_additional_binance:.4f} {self.additional_token_name}")
+            quantity = quantity * (1 - self.taker_fee_main)
+            deal_result = self.deal_on_binance(symbol=main_pair_symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
+            sell_paired_binance = deal_result['sold']
+            get_additional_binance = deal_result['received']
+            logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {deal_result['sold_asset']} за {get_additional_binance:.4f} {deal_result['received_asset']}")
             
             additional_pair_symbol = self.additional_pair
-            qty_str, order = self.deal_on_binance(symbol=additional_pair_symbol, quantity=get_additional_binance, asset_to_sell=self.additional_token_name)
-            sell_additional_binance = float(order.get('origQty'))
-            get_deposit_binance = float(order.get('cummulativeQuoteQty'))  * (1 - self.taker_fee_additional)
-            logger.info(f"Продал на бинансе {sell_additional_binance:.4f} {self.additional_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
-            
-            sell_order = {}
-            sell_order['origQty'] = sell_paired_binance
-            sell_order['cummulativeQuoteQty'] = get_deposit_binance
-            # из-за LOT_SIZE часть токенов остается в paired и в additional.
-            # в кейсе THEUSDC можно просто сложить остаток additional и сказать что он равноценен deposit
-            remains_additional = get_additional_binance - float(order.get('origQty'))
-            sell_order['cummulativeQuoteQty'] += remains_additional
+            # logger.info
+            get_additional_binance = get_additional_binance * (1 - self.taker_fee_additional)
+            deal_result1 = self.deal_on_binance(symbol=additional_pair_symbol, quantity=get_additional_binance, asset_to_sell=self.additional_token_name)
+            sell_additional_binance = deal_result1['sold']
+            get_deposit_binance = deal_result1['received']
+            logger.info(f"Продал на бинансе {sell_additional_binance:.4f} {deal_result1['sold_asset']} за {get_deposit_binance:.4f} {deal_result1['received_asset']}")
 
-            return qty_str, sell_order
+            # normalized = {
+            #     "sold": sold,
+            #     "received": received,
+            #     "sold_asset": sold_asset,
+            #     "received_asset": received_asset,
+            #     "raw": order
+            # }
+
+            deal_result_ = {}
+            deal_result_['sold'] = sell_paired_binance
+            deal_result_['received'] = get_deposit_binance
+            deal_result_['sold_asset'] = self.paired_token_name
+            deal_result_['received_asset'] = deal_result1['received_asset']
+            deal_result_['raw'] = deal_result['raw']
+            deal_result_['raw1'] = deal_result1['raw']
+            return deal_result_
         else:
             symbol = self.symbol.upper()
-            qty_str, order = self.deal_on_binance(symbol=symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
-            sell_paired_binance = float(order.get('origQty'))
-            get_deposit_binance = float(order.get('cummulativeQuoteQty'))
-            logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {self.paired_token_name} за {get_deposit_binance:.4f} {self.deposit_token_name}")
-            return qty_str, order
+            deal_result = self.deal_on_binance(symbol=symbol, quantity=quantity, asset_to_sell=self.paired_token_name)
+            sell_paired_binance = deal_result['sold']
+            get_deposit_binance = deal_result['received']
+            logger.info(f"Продал на бинансе {sell_paired_binance:.4f} {deal_result['sold_asset']} за {get_deposit_binance:.4f} {deal_result['received_asset']}")
+            return deal_result
+        
+    def _round_quote(self, symbol, qty: Decimal) -> Decimal:
+        info = self.client.get_symbol_info(symbol)
+        precision = info["quoteAssetPrecision"]  # обычно 8
+
+        q = Decimal("1e-" + str(precision))
+        return qty.quantize(q, rounding=ROUND_DOWN)
+
     
     def deal_on_binance(self, symbol, quantity, asset_to_sell):
-        # Определяем сторону сделки
-        side = self.determine_side(symbol, asset_to_sell)
+        info = self.client.get_symbol_info(symbol)
+        base = info['baseAsset']
+        quote = info['quoteAsset']
 
-        # Получаем фильтры
-        filters = self._get_lot_filters(symbol)
-        min_notional = filters["minNotional"]
-        max_notional = filters["maxNotional"]
-        step = filters["stepSize"]
-
-        # Корректируем количество
-        qty = Decimal(str(quantity))
-        adj_qty = self._floor_to_step(qty, step)
-
-        # Цена
         price = Decimal(self.get_price(specific_symbol=symbol))
+        qty = Decimal(str(quantity))
+        qty = self._round_quote(symbol, qty)
 
-        notional = adj_qty * price
+        if asset_to_sell == base:
+            # SELL base
+            adj_qty = self._floor_to_step(qty, self._get_lot_filters(symbol)["stepSize"])
+            order = self.client.create_order(
+                symbol=symbol,
+                side="SELL",
+                type='MARKET',
+                quantity=format(adj_qty, 'f'),
+            )
 
-        # Проверки
-        if notional < min_notional:
-            logger.info(f"Notional too small: {notional} < {min_notional}")
-            return None
+            sold = float(order['origQty'])                 # base
+            received = float(order['cummulativeQuoteQty']) # quote
+            sold_asset = base
+            received_asset = quote
 
-        if notional > max_notional:
-            logger.info(f"Notional too big: {notional} > {max_notional}")
-            return None
+        else:
+            # BUY base за quote
+            order = self.client.create_order(
+                symbol=symbol,
+                side="BUY",
+                type='MARKET',
+                quoteOrderQty=format(qty, 'f'),
+            )
 
-        qty_str = format(adj_qty, 'f')
+            sold = float(order['cummulativeQuoteQty']) # quote
+            received = float(order['origQty'])        # base
+            sold_asset = quote
+            received_asset = base
 
-        order = self.client.create_order(
-            symbol=symbol,
-            side=side,
-            type='MARKET',
-            quantity=qty_str,
-        )
-        return qty_str, order
+        logger.info(f"Swap {sold:.6f} {sold_asset} → {received:.6f} {received_asset}")
+
+        normalized = {
+            "sold": sold,
+            "received": received,
+            "sold_asset": sold_asset,
+            "received_asset": received_asset,
+            "raw": order
+        }
+
+        return normalized
 
     
     def withdraw_token_from_binance(self, deposit_or_paired, wallet_balance, max_deposit_amnt=None): # tested
         if deposit_or_paired not in ['deposit', 'paired']:
             raise ValueError("deposit_or_paired должен быть 'deposit' или 'paired'")
-
-        balance_binance = (int(self.get_balance(deposit_or_paired) * 1000 - 1)) / 1000
+        precision = 6
+        balance_binance = (int(self.get_balance(deposit_or_paired) * 10**precision - 1)) / 10**precision
+        
         effective_max_deposit = max_deposit_amnt if max_deposit_amnt is not None else self.config.max_deposit_amnt
+
+        deposit_is_not_stable = deposit_or_paired == 'deposit' and self.deposit_token_name not in ['USDT', 'USDC'] 
+        if deposit_is_not_stable:
+            price = self.get_price(specific_symbol=f'{self.deposit_token_name}USDT')
+            effective_max_deposit = effective_max_deposit / price
+
         need_withdraw = effective_max_deposit - wallet_balance
         token_amount = min(need_withdraw, balance_binance)
-        token_amount = math.floor(token_amount * 1e4) / 1e4
+        token_amount = (int(token_amount * 10**precision - 1)) / 10**precision
+
         logger.debug(f'На бинансе {balance_binance:.3f}. На волете {wallet_balance:.3f}. Надо вывести {need_withdraw:.3f}. Выводим только {token_amount:.3f}')
         token_name = self.deposit_token_name if deposit_or_paired == 'deposit' else self.paired_token_name
-        if token_amount > 11: # NOT GENERAL
+
+        if deposit_is_not_stable:
+            token_amnt_in_stable = token_amount * price
+        else:
+            token_amnt_in_stable = token_amount
+
+        if token_amnt_in_stable > 11: # NOT GENERAL
             logger.info(f'Withdraw {token_amount:.2f} {token_name} from Binance')
             result = self.client.withdraw(
                 coin=token_name,

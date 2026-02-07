@@ -99,44 +99,11 @@ class rpcClient:
         return receipt
     
     def trade(self, deposit_token_amount, with_decimal=False):# S - PAIRED. 
-        # if self.deposit_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': # wS - special case
-        #     s_balance = self.w3.eth.get_balance(self.MY_ADDRESS)
-        #     wS_balance_was = self.get_balance('paired')
-    
-        #     s_price = self.get_price()
-        #     s_balance_in_usd = s_balance / 10**self.paired_token_decimals * s_price
-
-        #     if s_balance_in_usd <= 5:
-        #         logger.info(f"S balance is {s_balance_in_usd:.6f}$, too small to wrap (need > 5$)")
-        #         return
-            
-        #     # how much S to keep
-        #     s_to_keep_wei = int((2 / s_price) * 10**self.deposit_token_decimals)
-        #     s_to_wrap_wei = s_balance - s_to_keep_wei
-                    
-        #     logger.info(f"Wrapping {s_to_wrap_wei / 10**self.deposit_token_decimals:.6f} S to wS (keeping 2$ in S)")
-
-        #     # wrap S → wS
-        #     func = self.deposit_token_contract.functions.deposit(s_to_wrap_wei)
-        #     wrap_receipt = self._build_sign_send(func)
-
-
-        #     # wait until wS increases
-        #     wS_balance_new = self.get_balance('paired')
-        #     for i in range(60):
-        #         wS_balance_new = self.get_balance('deposit')
-        #         logger.info(
-        #             f"{i} iteration. wS balance {wS_balance_new / 10**self.deposit_token_decimals:.6f}. was {wS_balance_was / 10**self.deposit_token_decimals:.6f}")
-        #         if wS_balance_new > wS_balance_was:
-        #             break
-        #         time.sleep(5)
-        #     return
-
         # deposit_token_amount - NO DECIMAL
         if with_decimal:
             deposit_token_amount_with_decimals = deposit_token_amount
         else:
-            precision = 4
+            precision = 6
             deposit_token_amount_with_decimals = int(deposit_token_amount * 10**precision) * 10**(self.deposit_token_decimals-precision) # decimals should be dynamic
         deposit_receipt = self._deposit(deposit_token_amount_with_decimals)
         time.sleep(4)
