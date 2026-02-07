@@ -31,6 +31,8 @@ class PriceStreamConfig:
 class BinancePriceStream:
     def __init__(self, price_window: PriceWindow, config: PriceStreamConfig, queue_maxsize: int = 10_000):
         self.symbol = config.symbol.upper()
+        self.main_pair = config.main_pair.upper()
+        self.additional_pair = config.additional_pair.upper() if config.additional_pair else ""
 
         self.API_KEY = os.getenv("BINANCE_API_KEY")
         self.API_SECRET = os.getenv("BINANCE_API_SECRET")
@@ -39,6 +41,11 @@ class BinancePriceStream:
             logger.warning("BINANCE_API_KEY / BINANCE_API_SECRET are not set in env")
 
         self.price_window = price_window
+
+        # For cross-pair price calculation
+        self.latest_main_price = None
+        self.latest_additional_price = None
+        self._price_lock = threading.Lock()
 
         self.msg_queue = queue.Queue(maxsize=queue_maxsize)
 
@@ -51,20 +58,38 @@ class BinancePriceStream:
     def _aggtrade_callback(self, msg):
         # callback runs in TWM thread(s)
         try:
-            self.msg_queue.put_nowait(msg)
+            if self.additional_pair:
+                self.msg_queue.put_nowait(('main', msg))
+            else:
+                self.msg_queue.put_nowait(msg)
         except queue.Full:
             # drop silently — ok for high-frequency streams
+            pass
+
+    def _aggtrade_callback_additional(self, msg):
+        # callback for additional pair stream
+        try:
+            self.msg_queue.put_nowait(('additional', msg))
+        except queue.Full:
             pass
 
     # ---- consumer thread ----
     def _consume_messages(self):
         while not self._stop_event.is_set():
             try:
-                msg = self.msg_queue.get(timeout=1)
+                msg_item = self.msg_queue.get(timeout=1)
             except queue.Empty:
                 continue
 
             try:
+                # If additional_pair is set, msg_item is tuple (stream_type, msg)
+                # Otherwise it's just msg for backward compatibility
+                if self.additional_pair:
+                    stream_type, msg = msg_item
+                else:
+                    stream_type = 'main'
+                    msg = msg_item
+
                 # Sometimes python-binance wraps payload like {"stream": "...", "data": {...}}
                 data = msg.get("data", msg) if isinstance(msg, dict) else msg
                 if not isinstance(data, dict):
@@ -84,7 +109,21 @@ class BinancePriceStream:
                 else:
                     ts = float(T) / 1000.0
 
-                self.price_window.add_tick(ts, price)
+                # Handle cross-pair calculation
+                if self.additional_pair:
+                    with self._price_lock:
+                        if stream_type == 'main':
+                            self.latest_main_price = price
+                        else:  # additional
+                            self.latest_additional_price = price
+
+                        # Calculate cross price if both are available
+                        if self.latest_main_price is not None and self.latest_additional_price is not None:
+                            cross_price = self.latest_main_price / self.latest_additional_price
+                            self.price_window.add_tick(ts, cross_price)
+                else:
+                    # Direct pair, no calculation needed
+                    self.price_window.add_tick(ts, price)
 
             except Exception as e:
                 logger.warning(f"Consumer error: {e}")
@@ -105,9 +144,15 @@ class BinancePriceStream:
         self.twm = ThreadedWebsocketManager(api_key=self.API_KEY, api_secret=self.API_SECRET)
         self.twm.start()
 
-        self.twm.start_aggtrade_socket(callback=self._aggtrade_callback, symbol=self.symbol)
+        # Subscribe to main pair stream
+        self.twm.start_aggtrade_socket(callback=self._aggtrade_callback, symbol=self.main_pair)
+        logger.info(f"Started Binance aggTrade stream for {self.main_pair}")
 
-        logger.info(f"Started Binance aggTrade stream for {self.symbol}")
+        # Subscribe to additional pair stream if needed for cross-pair calculation
+        if self.additional_pair:
+            self.twm.start_aggtrade_socket(callback=self._aggtrade_callback_additional, symbol=self.additional_pair)
+            logger.info(f"Started additional Binance aggTrade stream for {self.additional_pair}")
+            logger.info(f"Cross-pair calculation: {self.symbol} = {self.main_pair} / {self.additional_pair}")
 
     def stop(self):
         if not self._running:
