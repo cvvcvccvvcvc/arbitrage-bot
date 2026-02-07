@@ -60,7 +60,7 @@ def run_bot():
     #                 wallet_balance=deposit_token_amount,
     #                 max_deposit_amnt=1000
     #             )
-
+    print(price_stream.price_window)
     # res = bot.rebalance()
     # print(res)
 

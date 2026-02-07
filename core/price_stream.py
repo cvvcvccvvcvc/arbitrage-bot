@@ -47,6 +47,7 @@ class BinancePriceStream:
         # For cross-pair price calculation
         self.latest_main_price = None
         self.latest_additional_price = None
+        self._price_lock = threading.Lock()
 
         self.msg_queue = queue.Queue(maxsize=queue_maxsize)
 
@@ -112,15 +113,16 @@ class BinancePriceStream:
 
                 # Handle cross-pair calculation
                 if self.additional_pair:
-                    if stream_type == 'main':
-                        self.latest_main_price = price
-                    else:  # additional
-                        self.latest_additional_price = price
+                    with self._price_lock:
+                        if stream_type == 'main':
+                            self.latest_main_price = price
+                        else:  # additional
+                            self.latest_additional_price = price
 
-                    # Calculate cross price if both are available
-                    if self.latest_main_price is not None and self.latest_additional_price is not None:
-                        cross_price = self.latest_main_price / self.latest_additional_price
-                        self.price_window.add_tick(ts, cross_price)
+                        # Calculate cross price if both are available
+                        if self.latest_main_price is not None and self.latest_additional_price is not None:
+                            cross_price = self.latest_main_price / self.latest_additional_price
+                            self.price_window.add_tick(ts, cross_price)
                 else:
                     # Direct pair, no calculation needed
                     self.price_window.add_tick(ts, price)
