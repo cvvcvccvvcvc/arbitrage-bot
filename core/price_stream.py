@@ -26,6 +26,8 @@ class PriceWindow:
 @dataclass
 class PriceStreamConfig:
     symbol: str
+    main_pair: str
+    additional_pair: str = ""
 
 
 class BinancePriceStream:
@@ -45,7 +47,6 @@ class BinancePriceStream:
         # For cross-pair price calculation
         self.latest_main_price = None
         self.latest_additional_price = None
-        self._price_lock = threading.Lock()
 
         self.msg_queue = queue.Queue(maxsize=queue_maxsize)
 
@@ -111,16 +112,15 @@ class BinancePriceStream:
 
                 # Handle cross-pair calculation
                 if self.additional_pair:
-                    with self._price_lock:
-                        if stream_type == 'main':
-                            self.latest_main_price = price
-                        else:  # additional
-                            self.latest_additional_price = price
+                    if stream_type == 'main':
+                        self.latest_main_price = price
+                    else:  # additional
+                        self.latest_additional_price = price
 
-                        # Calculate cross price if both are available
-                        if self.latest_main_price is not None and self.latest_additional_price is not None:
-                            cross_price = self.latest_main_price / self.latest_additional_price
-                            self.price_window.add_tick(ts, cross_price)
+                    # Calculate cross price if both are available
+                    if self.latest_main_price is not None and self.latest_additional_price is not None:
+                        cross_price = self.latest_main_price / self.latest_additional_price
+                        self.price_window.add_tick(ts, cross_price)
                 else:
                     # Direct pair, no calculation needed
                     self.price_window.add_tick(ts, price)
@@ -140,8 +140,14 @@ class BinancePriceStream:
         self._consumer_thread = threading.Thread(target=self._consume_messages, daemon=True)
         self._consumer_thread.start()
 
-        # Start websocket manager
-        self.twm = ThreadedWebsocketManager(api_key=self.API_KEY, api_secret=self.API_SECRET)
+        # Start websocket manager with larger queue for cross-pair streams
+        # Default queue size is 100, which overflows with 2 streams (cross-pair)
+        # Set to 5000 to handle high-frequency dual streams
+        self.twm = ThreadedWebsocketManager(
+            api_key=self.API_KEY,
+            api_secret=self.API_SECRET,
+            message_queue_size=5000
+        )
         self.twm.start()
 
         # Subscribe to main pair stream
