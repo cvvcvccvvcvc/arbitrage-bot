@@ -45,5 +45,6 @@
   "DEPOSIT_ADDRESS": "0x8e0f7837d405a880c47f7c1fbd1551e3f167e63e",
   "futures_symbol": "THEUSDT",
   "deposit_token_decimals": 18,
-  "paired_token_decimals": 18
+  "paired_token_decimals": 18,
+  "skip_vol_check": true
 }

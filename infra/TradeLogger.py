@@ -18,7 +18,7 @@ class TradeLogger:
         self.log_dir_path = config.log_dir_path
         self.last_gas_total_cost = 0
     
-    def prepare_data(self, deposit_amount, sell_order, trade_info: TradeInfo, expected_discrepancy_pct): # NOT GENERAL (GAS DECIMALS)
+    def prepare_data(self, deposit_amount, sell_order, trade_info: TradeInfo, expected_discrepancy_pct, volatility=0.0, twap=0.0): # NOT GENERAL (GAS DECIMALS)
         """
         Prepare trade data for logging. Now accepts TradeInfo dataclass.
 
@@ -81,7 +81,8 @@ class TradeLogger:
             timestamp_str, deposit_amount, get_deposit_wallet, get_paired_wallet, realized_buy_price,
             sell_paired_binance, get_deposit_binance, realized_sell_price, expected_discrepancy_pct,
             realized_discrepancy_pct, deposit_left, paired_left, total_value_left, gas_total_cost,
-            pnl, pnl_pct, pnl_with_gas, PnL_with_gas_pct        
+            pnl, pnl_pct, pnl_with_gas, PnL_with_gas_pct,
+            volatility, twap
         ]
 
         safe_mode = False
@@ -115,14 +116,15 @@ class TradeLogger:
                         "timestamp_str", 'deposit_amount', 'get_deposit_wallet', 'get_paired_wallet', 'realized_buy_price',
                         'sell_paired_binance', 'get_deposit_binance', 'realized_sell_price', 'expected_discrepancy_pct',
                         'realized_discrepancy_pct', 'deposit_left', 'paired_left', 'total_value_left', 'gas_total_cost',
-                        'pnl', 'pnl_pct', 'pnl_with_gas', 'PnL_with_gas_pct'
+                        'pnl', 'pnl_pct', 'pnl_with_gas', 'PnL_with_gas_pct',
+                        'volatility', 'twap'
                     ])
                 writer.writerow(trade_details)
         except IOError as e:
             logger.error(f"Ошибка при записи в файл {self.log_dir_path}: {e}")
     
-    def log_trade(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct):
-        trade_details, safe_mode, no_wait = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct)
+    def log_trade(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=0.0, twap=0.0):
+        trade_details, safe_mode, no_wait = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=volatility, twap=twap)
         
         self.write_row(trade_details)
         

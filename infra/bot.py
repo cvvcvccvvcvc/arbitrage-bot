@@ -51,6 +51,8 @@ class ArbBot:
         self.no_wait = False
         self.first_step = True
         self._last_reserve_adjustment_time = 0
+        self.last_vol = 0.0
+        self.last_twap = 0.0
 
         if initial_reset:
             logger.info(f'initial reset state')
@@ -107,7 +109,7 @@ class ArbBot:
                 assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
 
                 self.balance_state = 'changed'
-                self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy)
+                self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy, volatility=self.last_vol, twap=self.last_twap)
             self.last_trade_time = time.time()
         except AssertionError:
             # Re-raise assertion errors - these are bugs we want to catch
@@ -153,13 +155,23 @@ class ArbBot:
             twap_drawdown_limit=self.config.twap_drawdown_limit
         )
 
+        self.last_vol = current_vol
+        self.last_twap = twap if twap is not False else 0.0
+
         if vol_check.should_skip:
-            logger.info(
-                f"Market conditions unfavorable: {vol_check.reason} | "
-                f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
-                f"twap={twap:.4f} price={current_price:.4f} | SKIP trade"
-            )
-            return True, 0  # stop, discrepancy
+            if self.config.skip_vol_check:
+                logger.info(
+                    f"Market conditions unfavorable: {vol_check.reason} | "
+                    f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
+                    f"twap={twap} price={current_price:.4f} | BYPASSED (skip_vol_check=true)"
+                )
+            else:
+                logger.info(
+                    f"Market conditions unfavorable: {vol_check.reason} | "
+                    f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
+                    f"twap={twap:.4f} price={current_price:.4f} | SKIP trade"
+                )
+                return True, 0  # stop, discrepancy
 
         # CHECK DEPOSIT RATIO (PNL -CORRELATED)
         deposit_ratio = self.get_current_deposit_ratio()
