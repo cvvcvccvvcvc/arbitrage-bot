@@ -353,7 +353,9 @@ class rpcClient:
         if self.deposit_token_name not in ['USDT', 'USDC']:
             if deposit_token_price_usd is None:
                 raise ValueError(f"deposit_token_price_usd required for non-stablecoin deposit token {self.deposit_token_name}")
-            effective_max = effective_max / deposit_token_price_usd
+            wallet_balance = wallet_balance * deposit_token_price_usd
+        else:
+            deposit_token_price_usd = 1.0
 
         # Calculate excess
         excess = wallet_balance - effective_max
@@ -365,7 +367,7 @@ class rpcClient:
             if effective_max == 0:
                 amount_with_decimals = wallet_balance_with_decimals
             else:
-                amount_with_decimals = int(excess * 10**self.deposit_token_decimals)
+                amount_with_decimals = int(excess / deposit_token_price_usd * 10**self.deposit_token_decimals)
                 # Safety check: never exceed actual balance
                 amount_with_decimals = min(amount_with_decimals, wallet_balance_with_decimals)
 
