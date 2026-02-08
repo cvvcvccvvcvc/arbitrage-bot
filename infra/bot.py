@@ -363,6 +363,8 @@ class ArbBot:
 
         if self.BinanceClient.deposit_token_name not in ['USDT', 'USDC']:
             deposit_token_price = self.BinanceClient.get_price(specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT')
+        else:
+            deposit_token_price = 1.0  # Stablecoins are already in USD
         pnl_real_trade = pnl_pct * deposit_token_amount * deposit_token_price
         # logger.debug(f'dep {test_deposit_token_amount}, withdraw {total_value_left}, pnl {pnl}, pnl_pct {pnl_pct}')
         pnl_real_trade_with_gas = pnl_real_trade - self.TradeLogger.last_gas_total_cost
