@@ -47,6 +47,9 @@ class CapitalPolicyReader:
             f"policy_path={self.policy_path}"
         )
 
+        # Load initial value from policy file if available
+        self.check_for_updates()
+
     @property
     def max_deposit_amnt(self) -> float:
         """Current max deposit amount."""
