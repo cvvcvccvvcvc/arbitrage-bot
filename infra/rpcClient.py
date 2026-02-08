@@ -345,7 +345,14 @@ class rpcClient:
 
         if excess > threshold:
             # Send excess to Binance
-            amount_with_decimals = int(excess * 10**self.deposit_token_decimals)
+            # Use raw balance when sending full amount to avoid float precision issues
+            if effective_max == 0:
+                amount_with_decimals = wallet_balance_with_decimals
+            else:
+                amount_with_decimals = int(excess * 10**self.deposit_token_decimals)
+                # Safety check: never exceed actual balance
+                amount_with_decimals = min(amount_with_decimals, wallet_balance_with_decimals)
+
             transfer_func = self.deposit_token_contract.functions.transfer(
                 self.DEPOSIT_ADDRESS,
                 amount_with_decimals
