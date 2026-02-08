@@ -169,6 +169,13 @@ class ArbBot:
         if self.balance_state is None or self.balance_state == 'changed':
             self.balance_state = self.reset_state()
 
+        # 3.5) SKIP IF WALLET HAS INSUFFICIENT DEPOSIT TOKEN
+        wallet_deposit = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
+        if wallet_deposit < self.config.test_deposit_token_amount:
+            logger.info(f'Wallet deposit too low to trade: {wallet_deposit:.2f} {self.BinanceClient.deposit_token_name}')
+            self.long_wait = True
+            return True, 0
+
         # 4) TIME SINCE TRADE SAFE_MODE ON
         time_since_trade = time.time() - self.last_trade_time
         if time_since_trade > self.config.time_since_trade_safe_mode and not self.safe_mode:
