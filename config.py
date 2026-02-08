@@ -13,7 +13,6 @@ class BotConfig:
     interval: int
     long_interval: int
     deposit_ratio_thershold: float
-    time_since_trade_safe_mode: int
     vol_threshold: float
     twap_period: int
     twap_drawdown_limit: float
@@ -21,11 +20,6 @@ class BotConfig:
     zero_discrep_counter_need: int
     min_paired_pct_binance: float
     min_deposit_wallet_to_rebalance: float
-    test_trade_big_discrepancy_thr: float
-    test_trade_big_discrepancy_sleep: int
-    test_trade_good_discrepancy_thr: float
-    test_trade_small_discrepancy_sleep: int
-    test_trade_negative_discrepancy_sleep: int
     gas_amount_buy: float
     vol_window_seconds: int
     symbol: str

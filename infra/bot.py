@@ -3,15 +3,33 @@ import time
 from loguru import logger
 import random
 
-from core.types import TradeDecision, TradeInfo, DiscrepancyResult, VolatilityCheck
+from web3 import Web3
+from eth_abi import encode as abi_encode
+
+from core.types import TradeInfo, DiscrepancyResult, VolatilityCheck
 from core.calculators import (
     calculate_discrepancy,
     evaluate_volatility_conditions,
-    decide_trade_action,
     calculate_expected_pnl,
     plan_orders,
 )
 from core.capital_policy import CapitalPolicyReader
+
+
+def find_total_supply_slot(w3, vault_address, known_supply, max_slot=20):
+    """Brute-force find which slot totalSupply lives at."""
+    for slot in range(max_slot):
+        value = w3.eth.get_storage_at(vault_address, slot)
+        stored = int.from_bytes(value, 'big')
+        if stored == known_supply and stored > 0:
+            return slot
+    return None
+
+
+def compute_balance_storage_key(address, mapping_slot):
+    """Compute storage key for _balances[address] given the mapping slot."""
+    key = abi_encode(['address', 'uint256'], [address, mapping_slot])
+    return Web3.keccak(key)
 
 class ArbBot:
 
@@ -42,8 +60,6 @@ class ArbBot:
         )
 
         self.stop_event = threading.Event()
-        self.safe_mode = True
-        self.last_trade_time = time.time()
         self.balance_state = None
         self.zero_discrep_counter = 0
         self.long_wait = False
@@ -54,13 +70,16 @@ class ArbBot:
         self.last_vol = 0.0
         self.last_twap = 0.0
 
+        # Discover vault storage layout for eth_call simulation
+        self._discover_vault_slots()
+
         if initial_reset:
             logger.info(f'initial reset state')
             self.reset_state()
 
     def step(self):
         """
-        Execute one trading iteration: check conditions, then trade or skip.
+        Execute one trading iteration: check conditions, simulate, then trade or skip.
 
         Runtime assertions verify invariants that should never be violated.
         """
@@ -85,39 +104,48 @@ class ArbBot:
         # Runtime assertion: discrepancy must be positive if we're trading
         assert discrepancy > 0, f"Invariant violation: discrepancy must be positive, got {discrepancy}"
 
+        # Determine deposit amount
+        if self.config.deposit_token_amount == 'full':
+            deposit_token_amount_with_decimal = self.rpcClient.get_balance('deposit')
+            deposit_token_amount = deposit_token_amount_with_decimal / 10**self.rpcClient.deposit_token_decimals
+        else:
+            deposit_token_amount = self.config.deposit_token_amount
+            deposit_token_amount_with_decimal = deposit_token_amount * 10**self.rpcClient.deposit_token_decimals
+
+        # Runtime assertion: must have enough balance to trade
+        assert deposit_token_amount_with_decimal > 0, "Invariant violation: deposit amount must be positive"
+
+        # Simulate trade via eth_call (free, instant)
+        binance_price = self.BinanceClient.get_price()
+        try:
+            sim_pnl_usd = self.simulate_trade(deposit_token_amount, binance_price)
+        except Exception as e:
+            logger.warning(f'Simulation failed: {e}')
+            self.long_wait = True
+            return
+
+        if sim_pnl_usd < self.config.min_expected_pnl:
+            logger.info(f'Simulation P&L ${sim_pnl_usd:.3f} < min ${self.config.min_expected_pnl:.2f}. Skip.')
+            self.long_wait = True
+            return
+
         # 6) trade block
         try:
-            if self.safe_mode:
-                logger.info("---ТЕСТОВАЯ СДЕЛКА---")
-                self.safe_mode, self.no_wait, self.short_wait, self.long_wait = self.test_trade(self.config.test_deposit_token_amount, discrepancy)
-            else:
-                logger.info("---НАСТОЯЩАЯ СДЕЛКА---")
+            logger.info(f"---СДЕЛКА--- (sim P&L ${sim_pnl_usd:.3f})")
 
-                if self.config.deposit_token_amount == 'full':
-                    deposit_token_amount_with_decimal = self.rpcClient.get_balance('deposit')
-                    deposit_token_amount = deposit_token_amount_with_decimal / 10**self.rpcClient.deposit_token_decimals
-                else:
-                    deposit_token_amount = self.config.deposit_token_amount
-                    deposit_token_amount_with_decimal = deposit_token_amount * 10**self.rpcClient.deposit_token_decimals
+            trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
 
-                # Runtime assertion: must have enough balance to trade
-                assert deposit_token_amount_with_decimal > 0, "Invariant violation: deposit amount must be positive"
+            # Runtime assertions: trade results must be valid
+            assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
 
-                trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
-
-                # Runtime assertions: trade results must be valid
-                assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
-
-                self.balance_state = 'changed'
-                self.safe_mode, self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy, volatility=self.last_vol, twap=self.last_twap)
-            self.last_trade_time = time.time()
+            self.balance_state = 'changed'
+            self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy, volatility=self.last_vol, twap=self.last_twap)
         except AssertionError:
             # Re-raise assertion errors - these are bugs we want to catch
             raise
         except Exception as e:
             logger.info(f'Error in trade block {e}')
             self.balance_state = 'changed'
-            self.safe_mode = True
             self.no_wait = True
     
     @property
@@ -191,11 +219,6 @@ class ArbBot:
             self.long_wait = True
             return True, 0
 
-        # 4) TIME SINCE TRADE SAFE_MODE ON
-        time_since_trade = time.time() - self.last_trade_time
-        if time_since_trade > self.config.time_since_trade_safe_mode and not self.safe_mode:
-            self.safe_mode = True
-
         # 5) STOP DEALING
         if self.balance_state is False:
             logger.info(f'Была ошибка в ребалансе. Ставлю долгое ожидание, буду пробовать ребалансить')
@@ -220,7 +243,7 @@ class ArbBot:
         assert binance_price > 0, f"Invariant violation: binance_price must be positive, got {binance_price}"
 
         discrepancy = self.check_trading_possibility(pool_price, binance_price)
-        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} % | safe {self.safe_mode}')
+        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} %')
         # if disc = 0 so long -> long wait
         if discrepancy == 0:
             self.zero_discrep_counter += 1
@@ -348,69 +371,166 @@ class ArbBot:
                 
         return trade_info, deal_result
 
-    def test_trade(self, test_deposit_token_amount, expected_discrepancy) -> tuple:
-        """
-        Execute a small test trade and decide whether to exit safe mode.
+    def _discover_vault_slots(self):
+        """Discover vault storage layout for eth_call simulation at startup."""
+        try:
+            current_supply = self.rpcClient.vault_contract.functions.totalSupply().call()
+            supply_slot = find_total_supply_slot(
+                self.rpcClient.w3, self.rpcClient.vault_address, current_supply
+            )
+            if supply_slot is None:
+                logger.warning('Could not find totalSupply storage slot. Simulation disabled.')
+                self._supply_slot = None
+                self._balance_slot = None
+                return
 
-        Uses pure calculators for decision logic, keeping side effects isolated.
-        """
-        # Side effect: execute actual trade
-        trade_info: TradeInfo = self.rpcClient.trade(test_deposit_token_amount)
+            # Common OZ ERC20 layout: _balances is at (supply_slot - 2)
+            balance_slot = supply_slot - 2
 
-        # Fetch current price (side effect)
-        binance_price = self.BinanceClient.get_price()
-
-        # Calculate realized discrepancy (pure)
-        real_discrepancy = (binance_price * (1 - self.BinanceClient.taker_fee) / trade_info.realized_price - 1) * 100
-        logger.info(f'Ожидаемое расхождение {expected_discrepancy:.4f}%. реальное расхождение {real_discrepancy:.4f}%')
-
-        # Convert to human-readable amounts
-        get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
-        get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
-
-        # Calculate expected PnL for a full trade (pure logic)
-        sell_paired_binance = get_paired_wallet
-        get_deposit_binance = sell_paired_binance * binance_price
-        deposit_left = get_deposit_wallet + get_deposit_binance
-        paired_left = get_paired_wallet - sell_paired_binance
-        total_value_left = deposit_left + paired_left * binance_price
-        pnl = total_value_left - test_deposit_token_amount
-        pnl_pct = pnl / test_deposit_token_amount
-
-        # Scale to real trade size
-        if self.config.deposit_token_amount == 'full':
-            deposit_token_amount = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
-        else:
-            deposit_token_amount = self.config.deposit_token_amount
-
-        if self.BinanceClient.deposit_token_name not in ['USDT', 'USDC']:
-            deposit_token_price = self.BinanceClient.get_price(specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT')
-        else:
-            deposit_token_price = 1.0  # Stablecoins are already in USD
-        pnl_real_trade = pnl_pct * deposit_token_amount * deposit_token_price
-        # logger.debug(f'dep {test_deposit_token_amount}, withdraw {total_value_left}, pnl {pnl}, pnl_pct {pnl_pct}')
-        pnl_real_trade_with_gas = pnl_real_trade - self.TradeLogger.last_gas_total_cost
-
-        # Use pure decision function
-        decision = decide_trade_action(
-            pnl_with_gas=pnl_real_trade_with_gas,
-            min_expected_pnl=self.config.min_expected_pnl,
-            realized_discrepancy=real_discrepancy,
-            suspicious_threshold=self.config.test_trade_big_discrepancy_thr
-        )
-
-        # Log the decision
-        if decision.safe_mode:
-            if real_discrepancy > self.config.test_trade_big_discrepancy_thr:
-                logger.warning(f'Расхождение {real_discrepancy:.2f} подозрительное')
-            elif pnl_real_trade_with_gas < 0:
-                logger.debug(f'Потенциальный P&L {pnl_real_trade_with_gas:.2f} < 0')
+            # Verify by running a test simulation
+            test_amount = self.config.test_deposit_token_amount
+            amount_wei = int(test_amount * 10 ** self.rpcClient.deposit_token_decimals)
+            rpc = self.rpcClient
+            if rpc.t0_deposit:
+                shares = rpc.vault_contract.functions.deposit(
+                    amount_wei, 0, rpc.MY_ADDRESS
+                ).call({'from': rpc.MY_ADDRESS})
             else:
-                logger.debug(f'Потенциальный P&L 0 < {pnl_real_trade_with_gas:.2f} < {self.config.min_expected_pnl:.2f}')
-        else:
-            logger.debug(f"Потенциальный P&L {pnl_real_trade_with_gas:.2f} > желаемого {self.config.min_expected_pnl:.2f}")
+                shares = rpc.vault_contract.functions.deposit(
+                    0, amount_wei, rpc.MY_ADDRESS
+                ).call({'from': rpc.MY_ADDRESS})
 
-        return decision.safe_mode, decision.no_wait, decision.short_wait, decision.long_wait
+            new_supply = current_supply + shares
+            balance_key = compute_balance_storage_key(rpc.MY_ADDRESS, balance_slot)
+            balance_key_hex = '0x' + balance_key.hex()
+            shares_hex = '0x' + shares.to_bytes(32, 'big').hex()
+            supply_slot_hex = '0x' + supply_slot.to_bytes(32, 'big').hex()
+            supply_hex = '0x' + new_supply.to_bytes(32, 'big').hex()
+
+            state_override = {
+                rpc.vault_address: {
+                    'stateDiff': {
+                        balance_key_hex: shares_hex,
+                        supply_slot_hex: supply_hex,
+                    }
+                }
+            }
+            rpc.vault_contract.functions.withdraw(
+                shares, rpc.MY_ADDRESS
+            ).call({'from': rpc.MY_ADDRESS}, state_override=state_override)
+
+            self._supply_slot = supply_slot
+            self._balance_slot = balance_slot
+            logger.info(f'Vault slots discovered: supply={supply_slot}, balance={balance_slot}')
+        except Exception as e:
+            logger.warning(f'Vault slot discovery failed: {e}. Trying other balance slots...')
+            # Fallback: try all slots
+            try:
+                for try_slot in range(20):
+                    if try_slot == balance_slot:
+                        continue
+                    try:
+                        balance_key = compute_balance_storage_key(rpc.MY_ADDRESS, try_slot)
+                        balance_key_hex = '0x' + balance_key.hex()
+                        state_override = {
+                            rpc.vault_address: {
+                                'stateDiff': {
+                                    balance_key_hex: shares_hex,
+                                    supply_slot_hex: supply_hex,
+                                }
+                            }
+                        }
+                        rpc.vault_contract.functions.withdraw(
+                            shares, rpc.MY_ADDRESS
+                        ).call({'from': rpc.MY_ADDRESS}, state_override=state_override)
+                        self._supply_slot = supply_slot
+                        self._balance_slot = try_slot
+                        logger.info(f'Vault slots discovered (fallback): supply={supply_slot}, balance={try_slot}')
+                        return
+                    except Exception:
+                        continue
+                logger.warning('Could not find working storage layout. Simulation disabled.')
+                self._supply_slot = None
+                self._balance_slot = None
+            except Exception:
+                self._supply_slot = None
+                self._balance_slot = None
+
+    def simulate_trade(self, deposit_amount, binance_price) -> float:
+        """
+        Simulate deposit→withdraw via eth_call and compute predicted PnL in USD.
+
+        Returns:
+            sim_pnl_usd: Predicted P&L in USD after gas costs
+        """
+        if self._supply_slot is None or self._balance_slot is None:
+            raise RuntimeError('Vault storage slots not discovered. Cannot simulate.')
+
+        rpc = self.rpcClient
+        amount_wei = int(deposit_amount * 10 ** rpc.deposit_token_decimals)
+
+        # Step 1: simulate deposit → shares
+        if rpc.t0_deposit:
+            shares = rpc.vault_contract.functions.deposit(
+                amount_wei, 0, rpc.MY_ADDRESS
+            ).call({'from': rpc.MY_ADDRESS})
+        else:
+            shares = rpc.vault_contract.functions.deposit(
+                0, amount_wei, rpc.MY_ADDRESS
+            ).call({'from': rpc.MY_ADDRESS})
+
+        # Step 2: simulate withdraw with state overrides
+        current_supply = rpc.vault_contract.functions.totalSupply().call()
+        new_supply = current_supply + shares
+
+        balance_key = compute_balance_storage_key(rpc.MY_ADDRESS, self._balance_slot)
+        balance_key_hex = '0x' + balance_key.hex()
+        shares_hex = '0x' + shares.to_bytes(32, 'big').hex()
+        supply_slot_hex = '0x' + self._supply_slot.to_bytes(32, 'big').hex()
+        supply_hex = '0x' + new_supply.to_bytes(32, 'big').hex()
+
+        state_override = {
+            rpc.vault_address: {
+                'stateDiff': {
+                    balance_key_hex: shares_hex,
+                    supply_slot_hex: supply_hex,
+                }
+            }
+        }
+
+        amount0, amount1 = rpc.vault_contract.functions.withdraw(
+            shares, rpc.MY_ADDRESS
+        ).call({'from': rpc.MY_ADDRESS}, state_override=state_override)
+
+        if rpc.t0_deposit:
+            deposit_returned = amount0
+            paired_returned = amount1
+        else:
+            deposit_returned = amount1
+            paired_returned = amount0
+
+        deposit_returned_h = deposit_returned / 10 ** rpc.deposit_token_decimals
+        paired_returned_h = paired_returned / 10 ** rpc.paired_token_decimals
+
+        net_cost = deposit_amount - deposit_returned_h
+        realized_price = net_cost / paired_returned_h if paired_returned_h > 0 else float('inf')
+
+        # Compute PnL
+        sell_proceeds = paired_returned_h * binance_price * (1 - self.BinanceClient.taker_fee)
+        total_back = deposit_returned_h + sell_proceeds
+        pnl_pct = (total_back / deposit_amount - 1) if deposit_amount > 0 else 0
+
+        # Scale to USD
+        if self.BinanceClient.deposit_token_name not in ['USDT', 'USDC']:
+            deposit_price_usd = self.BinanceClient.get_price(specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT')
+        else:
+            deposit_price_usd = 1.0
+
+        pnl_usd = pnl_pct * deposit_amount * deposit_price_usd - self.TradeLogger.last_gas_total_cost
+
+        logger.info(f'Simulation: realized={realized_price:.6f} binance={binance_price:.6f} pnl=${pnl_usd:.3f}')
+
+        return pnl_usd
 
     def rebalance(self, only_deposit=False):
         if only_deposit:

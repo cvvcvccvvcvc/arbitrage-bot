@@ -9,15 +9,6 @@ from typing import Any
 
 
 @dataclass(frozen=True)
-class TradeDecision:
-    """Decision output from test_trade() and trade action evaluation."""
-    safe_mode: bool
-    no_wait: bool
-    short_wait: bool
-    long_wait: bool
-
-
-@dataclass(frozen=True)
 class TradeInfo:
     """
     Result of an on-chain trade (deposit + withdraw cycle).

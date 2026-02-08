@@ -37,14 +37,12 @@ except ImportError:
 from core.calculators import (
     calculate_discrepancy,
     evaluate_volatility_conditions,
-    decide_trade_action,
     calculate_expected_pnl,
     plan_orders,
 )
 from core.types import (
     DiscrepancyResult,
     VolatilityCheck,
-    TradeDecision,
     PnLResult,
     OrderPlan,
 )
@@ -174,66 +172,6 @@ class TestEvaluateVolatilityConditions:
         assert result.reason == "high_vol"
 
 
-class TestDecideTradeAction:
-    """Tests for trade action decision logic."""
-
-    def test_profitable_exits_safe_mode(self):
-        """PnL above threshold should exit safe mode."""
-        decision = decide_trade_action(
-            pnl_with_gas=2.0,
-            min_expected_pnl=1.0,
-            realized_discrepancy=1.5,
-            suspicious_threshold=5.0
-        )
-        assert decision.safe_mode is False
-        assert decision.no_wait is True
-        assert decision.long_wait is False
-
-    def test_marginally_profitable_stays_safe(self):
-        """PnL positive but below threshold stays safe."""
-        decision = decide_trade_action(
-            pnl_with_gas=0.5,
-            min_expected_pnl=1.0,
-            realized_discrepancy=1.5,
-            suspicious_threshold=5.0
-        )
-        assert decision.safe_mode is True
-        assert decision.no_wait is False
-        assert decision.long_wait is True
-
-    def test_negative_pnl_stays_safe(self):
-        """Negative PnL should stay in safe mode."""
-        decision = decide_trade_action(
-            pnl_with_gas=-0.5,
-            min_expected_pnl=1.0,
-            realized_discrepancy=1.5,
-            suspicious_threshold=5.0
-        )
-        assert decision.safe_mode is True
-        assert decision.long_wait is True
-
-    def test_suspicious_discrepancy_stays_safe(self):
-        """High discrepancy (suspicious) should stay safe even with good PnL."""
-        decision = decide_trade_action(
-            pnl_with_gas=5.0,  # Great PnL
-            min_expected_pnl=1.0,
-            realized_discrepancy=10.0,  # But suspicious
-            suspicious_threshold=5.0
-        )
-        assert decision.safe_mode is True
-        assert decision.long_wait is True
-
-    def test_zero_pnl_stays_safe(self):
-        """Zero PnL should stay in safe mode."""
-        decision = decide_trade_action(
-            pnl_with_gas=0.0,
-            min_expected_pnl=1.0,
-            realized_discrepancy=1.5,
-            suspicious_threshold=5.0
-        )
-        assert decision.safe_mode is True
-
-
 class TestPlanOrders:
     """Tests for order planning logic."""
 
@@ -349,7 +287,6 @@ def run_all_tests():
     test_classes = [
         TestCalculateDiscrepancy,
         TestEvaluateVolatilityConditions,
-        TestDecideTradeAction,
         TestPlanOrders,
         TestCalculateExpectedPnl,
     ]

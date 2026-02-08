@@ -85,18 +85,13 @@ class TradeLogger:
             volatility, twap
         ]
 
-        safe_mode = False
         no_wait = False
-        if pnl < 0:
-            safe_mode = True
-            logger.warning(f"Сделка с убытком! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
-        elif pnl_with_gas < 0:
-            safe_mode = True
-            logger.warning(f"Сделка с убытком! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
+        if pnl_with_gas < 0:
+            logger.warning(f"Сделка с убытком! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}")
         else:
             logger.success(f"Прибыльная сделка! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}")
             no_wait = True
-        return trade_details, safe_mode, no_wait
+        return trade_details, no_wait
     
     def write_row(self, trade_details): # not tested
         log_dir = os.path.dirname(self.log_dir_path)
@@ -124,8 +119,8 @@ class TradeLogger:
             logger.error(f"Ошибка при записи в файл {self.log_dir_path}: {e}")
     
     def log_trade(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=0.0, twap=0.0):
-        trade_details, safe_mode, no_wait = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=volatility, twap=twap)
-        
+        trade_details, no_wait = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=volatility, twap=twap)
+
         self.write_row(trade_details)
-        
-        return safe_mode, no_wait
+
+        return no_wait
