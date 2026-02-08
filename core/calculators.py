@@ -74,17 +74,17 @@ def evaluate_volatility_conditions(
             twap=twap,
             reason="high_vol"
         )
-
-    # Downtrend condition: (price - twap) / price < limit means price dropped below TWAP
-    if twap > 0 and current_price > 0:
-        drawdown_ratio = (current_price - twap) / current_price
-        if drawdown_ratio < twap_drawdown_limit:
-            return VolatilityCheck(
-                should_skip=True,
-                volatility=volatility,
-                twap=twap,
-                reason="downtrend"
-            )
+    if twap:
+        # Downtrend condition: (price - twap) / price < limit means price dropped below TWAP
+        if twap > 0 and current_price > 0:
+            drawdown_ratio = (current_price - twap) / current_price
+            if drawdown_ratio < twap_drawdown_limit:
+                return VolatilityCheck(
+                    should_skip=True,
+                    volatility=volatility,
+                    twap=twap,
+                    reason="downtrend"
+                )
 
     return VolatilityCheck(
         should_skip=False,
