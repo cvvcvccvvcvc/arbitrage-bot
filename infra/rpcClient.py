@@ -207,12 +207,26 @@ class rpcClient:
                 return tx_hash
             except Exception as e:
                 error_str = str(e).lower()
+
+                # TX was broadcast but RPC returned error — treat as success
+                if 'already known' in error_str or 'already exists' in error_str:
+                    logger.warning(f"TX already known despite error, returning hash: {signed.hash.hex()}")
+                    return signed.hash
+
                 error_data = getattr(e, 'args', [{}])
                 is_nonce_error = (
                     'nonce too low' in error_str or
                     (isinstance(error_data[0], dict) and error_data[0].get('code') == -32000 and 'nonce' in error_data[0].get('message', '').lower())
                 )
                 if is_nonce_error and attempt < max_retries - 1:
+                    # Check if the TX was actually broadcast despite the error
+                    try:
+                        self.w3.eth.get_transaction(signed.hash)
+                        logger.warning(f"TX found in mempool despite error, returning hash: {signed.hash.hex()}")
+                        return signed.hash
+                    except Exception:
+                        pass  # TX truly wasn't sent, safe to retry
+
                     logger.warning(f"Nonce too low error, retrying in {retry_delay}s... (attempt {attempt + 1}/{max_retries})")
                     time.sleep(retry_delay)
                     new_nonce = self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending")
