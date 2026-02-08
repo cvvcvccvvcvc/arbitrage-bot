@@ -67,7 +67,9 @@ class ArbBot:
         if now - self._last_reserve_adjustment_time >= 3600:  # 1 hour
             self._last_reserve_adjustment_time = now
             try:
-                self.rpcClient.send_excess_deposit_to_binance(self.max_deposit_amnt)
+                # Get deposit token USD price for non-stablecoins (e.g., ETH/USDT)
+                deposit_price_usd = self.BinanceClient.get_price(specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT')
+                self.rpcClient.send_excess_deposit_to_binance(self.max_deposit_amnt, deposit_price_usd)
             except Exception as e:
                 logger.warning(f'Error in periodic reserve adjustment: {e}')
 

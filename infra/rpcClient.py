@@ -319,12 +319,13 @@ class rpcClient:
         else:
             logger.info(f'Нет токенов. Нечего заводить')
 
-    def send_excess_deposit_to_binance(self, max_deposit_amnt):
+    def send_excess_deposit_to_binance(self, max_deposit_amnt, deposit_token_price_usd=None):
         """
         Send excess deposit tokens to Binance if wallet exceeds capital policy.
 
         Args:
-            max_deposit_amnt: Maximum deposit token amount per capital policy
+            max_deposit_amnt: Maximum deposit token amount per capital policy (in USD)
+            deposit_token_price_usd: Price of deposit token in USD (required for non-stablecoin deposits)
 
         Returns:
             bool: True if tokens were sent, False otherwise
@@ -333,11 +334,12 @@ class rpcClient:
         wallet_balance_with_decimals = self.get_balance('deposit')
         wallet_balance = wallet_balance_with_decimals / 10**self.deposit_token_decimals
 
-        # Convert max_deposit if non-stable deposit token (e.g., THE, wS)
+        # Convert max_deposit if non-stable deposit token (e.g., ETH, wS)
         effective_max = max_deposit_amnt
         if self.deposit_token_name not in ['USDT', 'USDC']:
-            price = self.get_price()
-            effective_max = effective_max / price
+            if deposit_token_price_usd is None:
+                raise ValueError(f"deposit_token_price_usd required for non-stablecoin deposit token {self.deposit_token_name}")
+            effective_max = effective_max / deposit_token_price_usd
 
         # Calculate excess
         excess = wallet_balance - effective_max
