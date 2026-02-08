@@ -89,16 +89,16 @@ class CapitalPolicyReader:
             if current_mtime <= self._last_mtime:
                 return False
 
-            self._last_mtime = current_mtime
-
             # Read and parse policy file
             with open(self.policy_path, 'r') as f:
                 policy = json.load(f)
 
             # Check if our symbol is in the policy
             if self.symbol not in policy:
-                logger.debug(f"Symbol {self.symbol} not in policy file")
+                # logger.debug(f"Symbol {self.symbol} not in policy file")
                 return False
+            
+            self._last_mtime = current_mtime
 
             new_target = float(policy[self.symbol])
             return self._apply_update(new_target)
