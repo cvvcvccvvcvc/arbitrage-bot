@@ -237,7 +237,7 @@ class rpcClient:
         except Exception:
             gas_est = 300_000
 
-        tx["gas"] = int(gas_est * 1.05)
+        tx["gas"] = int(gas_est * 1.5)
 
         tx_hash = self._send_with_nonce_retry(tx)
 
@@ -291,7 +291,7 @@ class rpcClient:
                     }
 
                     gas_est = self.w3.eth.estimate_gas(tx)
-                    tx["gas"] = int(gas_est * 1.02)
+                    tx["gas"] = int(gas_est * 1.5)
 
                     tx_hash = self._send_with_nonce_retry(tx)
                     receipt = self.wait_for_inclusion(tx_hash)
