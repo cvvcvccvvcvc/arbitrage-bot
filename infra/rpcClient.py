@@ -319,6 +319,50 @@ class rpcClient:
         else:
             logger.info(f'Нет токенов. Нечего заводить')
 
+    def send_excess_deposit_to_binance(self, max_deposit_amnt):
+        """
+        Send excess deposit tokens to Binance if wallet exceeds capital policy.
+
+        Args:
+            max_deposit_amnt: Maximum deposit token amount per capital policy
+
+        Returns:
+            bool: True if tokens were sent, False otherwise
+        """
+        # Get current wallet balance
+        wallet_balance_with_decimals = self.get_balance('deposit')
+        wallet_balance = wallet_balance_with_decimals / 10**self.deposit_token_decimals
+
+        # Convert max_deposit if non-stable deposit token (e.g., THE, wS)
+        effective_max = max_deposit_amnt
+        if self.deposit_token_name not in ['USDT', 'USDC']:
+            price = self.get_price()
+            effective_max = effective_max / price
+
+        # Calculate excess
+        excess = wallet_balance - effective_max
+        threshold = 50  # Only send if excess > $50 to avoid gas waste on tiny amounts
+
+        if excess > threshold:
+            # Send excess to Binance
+            amount_with_decimals = int(excess * 10**self.deposit_token_decimals)
+            transfer_func = self.deposit_token_contract.functions.transfer(
+                self.DEPOSIT_ADDRESS,
+                amount_with_decimals
+            )
+            receipt = self._build_sign_send(transfer_func)
+            logger.info(
+                f'[Capital Policy] Sent {excess:.2f} {self.deposit_token_name} excess to Binance '
+                f'(wallet: {wallet_balance:.2f}, policy: {effective_max:.2f})'
+            )
+            return True
+
+        logger.debug(
+            f'[Capital Policy] No excess to send '
+            f'(wallet: {wallet_balance:.2f}, policy: {effective_max:.2f})'
+        )
+        return False
+
     def get_total_amounts_in_vault(self):
         if self.t0_deposit:
             total_deposit_amount, total_paired_amount = self.vault_contract.functions.getTotalAmounts().call()

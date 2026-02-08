@@ -34,6 +34,7 @@ class ArbBot:
         self.vol_service = vol_service
         self.TradeLogger = TradeLogger
         self.scheduler = scheduler
+        self.additional_pair = config.additional_pair
 
         self.capital_policy = CapitalPolicyReader(
             symbol=config.symbol,
@@ -49,6 +50,7 @@ class ArbBot:
         self.short_wait = False
         self.no_wait = False
         self.first_step = True
+        self._last_reserve_adjustment_time = 0
 
         if initial_reset:
             logger.info(f'initial reset state')
@@ -60,6 +62,15 @@ class ArbBot:
 
         Runtime assertions verify invariants that should never be violated.
         """
+        # Periodic reserve adjustment (hourly)
+        now = time.time()
+        if now - self._last_reserve_adjustment_time >= 3600:  # 1 hour
+            self._last_reserve_adjustment_time = now
+            try:
+                self.rpcClient.send_excess_deposit_to_binance(self.max_deposit_amnt)
+            except Exception as e:
+                logger.warning(f'Error in periodic reserve adjustment: {e}')
+
         stop, discrepancy = self.pre_trade_things()
         if stop:
             return
