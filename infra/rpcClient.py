@@ -248,8 +248,14 @@ class rpcClient:
 
         try:
             gas_est = self.w3.eth.estimate_gas(tx)
-        except Exception:
-            gas_est = 300_000
+        except Exception as e:
+            error_str = str(e).lower()
+            # If the contract itself reverts, don't send the TX — it will fail on-chain
+            if 'execution reverted' in error_str or 'revert' in error_str:
+                raise
+            # Non-revert failures (RPC timeout, etc.) — use fallback gas
+            logger.warning(f"Gas estimation failed (non-revert), using fallback: {e}")
+            gas_est = 600_000
 
         tx["gas"] = int(gas_est * 1.5)
 
