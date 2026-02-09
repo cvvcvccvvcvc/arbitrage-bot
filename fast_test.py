@@ -60,7 +60,7 @@ def run_bot():
     #                 wallet_balance=deposit_token_amount,
     #                 max_deposit_amnt=1000
     #             )
-    print(price_stream.price_window)
+    # print(price_stream.price_window)
     # res = bot.rebalance()
     # print(res)
 
@@ -68,4 +68,6 @@ def run_bot():
     # cex.deal_on_binance(symbol='ETHUSDT', quantity=6, asset_to_sell='USDT')
     # print(cex.determine_side(symbol='ETHUSDT', asset_to_sell='USDT'))
     # print(cex.get_price(), rpc.get_price())
+
+    bot.get_more_gas_if_needed()
 run_bot()
