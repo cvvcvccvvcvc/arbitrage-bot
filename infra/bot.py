@@ -611,22 +611,24 @@ class ArbBot:
             elif usdt_balance > amnt_usdt_:
                 logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
                 logger.info(f'USDT > {amnt_usdt_}. Можем закупать')
-                # buy за usdt
-                gas_to_buy = amnt_usdt_ / gas_token_price
-                deal_result = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=gas_to_buy, asset_to_sell='USDT')
+                # buy за usdt (quantity = USDT amount, since asset_to_sell=USDT → BUY with quoteOrderQty)
+                deal_result = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDT', quantity=amnt_usdt_, asset_to_sell='USDT')
+                gas_to_buy = deal_result['received']
                 logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {amnt_usdt_} USDT')
             elif usdC_balance > amnt_usdt_:
                 logger.info(f'USDC > {amnt_usdt_}. Можем закупать')
-                # buy за usdc
-                gas_to_buy = amnt_usdt_ / gas_token_price
-                deal_result = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=gas_to_buy, asset_to_sell='USDC')
+                # buy за usdc (quantity = USDC amount, since asset_to_sell=USDC → BUY with quoteOrderQty)
+                deal_result = self.BinanceClient.deal_on_binance(symbol=f'{gas_token}USDC', quantity=amnt_usdt_, asset_to_sell='USDC')
+                gas_to_buy = deal_result['received']
                 logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {amnt_usdt_} USDC')
             else:
                 logger.info(f'Недостаточно USD на Бинансе')
                 return 
-            # withdraw gas token
-            logger.info(f"Withdrawing {gas_to_buy:.5f} {gas_token} to wallet")
-            gas_to_withdraw = round(gas_to_buy*0.8, 4)
+            # withdraw gas token — read actual balance to account for trading fees + withdrawal fee
+            actual_gas_balance = self.BinanceClient.get_balance(deposit_or_paired='', specific_symbol=f'{gas_token}')
+            gas_to_withdraw = round(actual_gas_balance * 0.7, 4)
+            logger.info(f"Withdrawing {gas_to_withdraw:.5f} {gas_token} to wallet (balance: {actual_gas_balance:.5f})")
+
             wd = self.BinanceClient.client.withdraw(
                 coin=gas_token,
                 network=self.config.network,
