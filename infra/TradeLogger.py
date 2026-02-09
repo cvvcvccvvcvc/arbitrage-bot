@@ -67,11 +67,20 @@ class TradeLogger:
         total_paired_in_deposit_wallet = self.rpcClient.paired_last * realized_buy_price
         total_value_in_bot = (total_paired_in_deposit_binance + deposit_amount + deposit_spot_last + total_paired_in_deposit_wallet)
 
-        pnl = total_value_left - deposit_amount
-        pnl_pct = (pnl / total_value_in_bot) * 100
-        pnl_with_gas = pnl - gas_total_cost
-        PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot) * 100
-        
+        # Convert PnL to USD for consistent comparison with gas costs
+        deposit_token_name = self.binanceClient.deposit_token_name
+        if deposit_token_name not in ['USDT', 'USDC']:
+            deposit_token_price_usd = self.binanceClient.get_price(specific_symbol=f'{deposit_token_name}USDT')
+        else:
+            deposit_token_price_usd = 1.0
+
+        pnl = total_value_left - deposit_amount  # in deposit token units
+        pnl_usd = pnl * deposit_token_price_usd
+        total_value_in_bot_usd = total_value_in_bot * deposit_token_price_usd
+        pnl_pct = (pnl_usd / total_value_in_bot_usd) * 100
+        pnl_with_gas = pnl_usd - gas_total_cost  # both in USD now
+        PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100
+
         ts = sell_order['raw'].get("transactTime", int(time.time()))
         if ts > 1e12:
             ts /= 1000
@@ -81,15 +90,15 @@ class TradeLogger:
             timestamp_str, deposit_amount, get_deposit_wallet, get_paired_wallet, realized_buy_price,
             sell_paired_binance, get_deposit_binance, realized_sell_price, expected_discrepancy_pct,
             realized_discrepancy_pct, deposit_left, paired_left, total_value_left, gas_total_cost,
-            pnl, pnl_pct, pnl_with_gas, PnL_with_gas_pct,
+            pnl_usd, pnl_pct, pnl_with_gas, PnL_with_gas_pct,
             volatility, twap
         ]
 
         no_wait = False
         if pnl_with_gas < 0:
-            logger.warning(f"Сделка с убытком! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}")
+            logger.warning(f"Сделка с убытком! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}")
         else:
-            logger.success(f"Прибыльная сделка! P&L {pnl:.3f} (с газом {pnl_with_gas:.3f}), реализованное расхождение {realized_discrepancy_pct:.2f}")
+            logger.success(f"Прибыльная сделка! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}")
             no_wait = True
         return trade_details, no_wait
     
