@@ -243,7 +243,7 @@ class ArbBot:
         assert binance_price > 0, f"Invariant violation: binance_price must be positive, got {binance_price}"
 
         discrepancy = self.check_trading_possibility(pool_price, binance_price)
-        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} %')
+        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} % | bin={binance_price:.6g} pool={pool_price:.6g}')
         # if disc = 0 so long -> long wait
         if discrepancy == 0:
             self.zero_discrep_counter += 1
