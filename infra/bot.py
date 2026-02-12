@@ -2,6 +2,7 @@ import threading
 import time
 from loguru import logger
 import random
+from decimal import Decimal, ROUND_DOWN
 
 from web3 import Web3
 from eth_abi import encode as abi_encode
@@ -101,16 +102,35 @@ class ArbBot:
         if stop:
             return
 
-        # Runtime assertion: discrepancy must be positive if we're trading
-        assert discrepancy > 0, f"Invariant violation: discrepancy must be positive, got {discrepancy}"
+        if discrepancy <= 0:
+            logger.info(f"Zero/negative discrepancy after pre-trade checks ({discrepancy:.6f}). Skip this step.")
+            self.long_wait = True
+            return
 
         # Determine deposit amount
+        wallet_deposit_with_decimals = int(self.rpcClient.get_balance('deposit'))
         if self.config.deposit_token_amount == 'full':
-            deposit_token_amount_with_decimal = self.rpcClient.get_balance('deposit')
-            deposit_token_amount = deposit_token_amount_with_decimal / 10**self.rpcClient.deposit_token_decimals
+            # Use exact integer base units to avoid float->int overshoot in simulation.
+            deposit_token_amount_with_decimal = wallet_deposit_with_decimals
         else:
-            deposit_token_amount = self.config.deposit_token_amount
-            deposit_token_amount_with_decimal = deposit_token_amount * 10**self.rpcClient.deposit_token_decimals
+            deposit_token_amount_with_decimal = self._to_base_units(
+                self.config.deposit_token_amount,
+                self.rpcClient.deposit_token_decimals
+            )
+            if wallet_deposit_with_decimals < deposit_token_amount_with_decimal:
+                wallet_h = self._from_base_units(wallet_deposit_with_decimals, self.rpcClient.deposit_token_decimals)
+                need_h = self._from_base_units(deposit_token_amount_with_decimal, self.rpcClient.deposit_token_decimals)
+                logger.info(
+                    f'Wallet deposit too low for configured trade amount: '
+                    f'{wallet_h:.6f} < {need_h:.6f} {self.BinanceClient.deposit_token_name}'
+                )
+                self.long_wait = True
+                return
+
+        deposit_token_amount = self._from_base_units(
+            deposit_token_amount_with_decimal,
+            self.rpcClient.deposit_token_decimals
+        )
 
         # Runtime assertion: must have enough balance to trade
         assert deposit_token_amount_with_decimal > 0, "Invariant violation: deposit amount must be positive"
@@ -118,7 +138,7 @@ class ArbBot:
         # Simulate trade via eth_call (free, instant)
         binance_price = self.BinanceClient.get_price()
         try:
-            sim_pnl_usd = self.simulate_trade(deposit_token_amount, binance_price)
+            sim_pnl_usd = self.simulate_trade(deposit_token_amount_with_decimal, binance_price)
         except Exception as e:
             logger.warning(f'Simulation failed: {e}')
             self.long_wait = True
@@ -152,6 +172,17 @@ class ArbBot:
     def max_deposit_amnt(self) -> float:
         """Current max deposit amount from capital policy."""
         return self.capital_policy.max_deposit_amnt
+
+    @staticmethod
+    def _to_base_units(amount, decimals: int) -> int:
+        """Convert token amount to integer base units without float rounding errors."""
+        scaled = Decimal(str(amount)) * (Decimal(10) ** decimals)
+        return int(scaled.to_integral_value(rounding=ROUND_DOWN))
+
+    @staticmethod
+    def _from_base_units(amount_with_decimals: int, decimals: int) -> float:
+        """Convert integer base units to human-readable amount."""
+        return float(Decimal(amount_with_decimals) / (Decimal(10) ** decimals))
 
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
@@ -306,6 +337,13 @@ class ArbBot:
             price = self.BinanceClient.get_price()
             if trade_amnt0 * price > 6 and _paired_amnt_remains_to_trade * price > 6:
                 logger.debug(f'Обе сделки больше минимального объема. Сделаем')
+                deal_result0 = {
+                    "sold": 0,
+                    "received": 0,
+                    "sold_asset": self.BinanceClient.paired_token_name,
+                    "received_asset": self.BinanceClient.deposit_token_name,
+                    "raw": None,
+                }
                 try:
                     # _, sell_order0
                     deal_result0 = self.BinanceClient.market_sell(quantity=trade_amnt0)
@@ -341,7 +379,7 @@ class ArbBot:
                     }
 
                 # Объединение ордеров для логирования
-                deal_result = deal_result0
+                deal_result = dict(deal_result0)
                 deal_result['sold'] = deal_result0['sold'] + deal_result1['sold']
                 deal_result['received'] = deal_result0['received'] + deal_result1['received']
             else:
@@ -373,6 +411,12 @@ class ArbBot:
 
     def _discover_vault_slots(self):
         """Discover vault storage layout for eth_call simulation at startup."""
+        rpc = self.rpcClient
+        balance_slot = None
+        shares = None
+        supply_slot = None
+        supply_slot_hex = None
+        supply_hex = None
         try:
             current_supply = self.rpcClient.vault_contract.functions.totalSupply().call()
             supply_slot = find_total_supply_slot(
@@ -388,9 +432,10 @@ class ArbBot:
             balance_slot = supply_slot - 2
 
             # Verify by running a test simulation
-            test_amount = self.config.test_deposit_token_amount
-            amount_wei = int(test_amount * 10 ** self.rpcClient.deposit_token_decimals)
-            rpc = self.rpcClient
+            amount_wei = self._to_base_units(
+                self.config.test_deposit_token_amount,
+                self.rpcClient.deposit_token_decimals
+            )
             if rpc.t0_deposit:
                 shares = rpc.vault_contract.functions.deposit(
                     amount_wei, 0, rpc.MY_ADDRESS
@@ -426,8 +471,13 @@ class ArbBot:
             logger.warning(f'Vault slot discovery failed: {e}. Trying other balance slots...')
             # Fallback: try all slots
             try:
+                if shares is None or supply_slot is None or supply_slot_hex is None or supply_hex is None:
+                    logger.warning('Slot discovery fallback lacks prerequisite data. Simulation disabled.')
+                    self._supply_slot = None
+                    self._balance_slot = None
+                    return
                 for try_slot in range(20):
-                    if try_slot == balance_slot:
+                    if balance_slot is not None and try_slot == balance_slot:
                         continue
                     try:
                         balance_key = compute_balance_storage_key(rpc.MY_ADDRESS, try_slot)
@@ -456,7 +506,7 @@ class ArbBot:
                 self._supply_slot = None
                 self._balance_slot = None
 
-    def simulate_trade(self, deposit_amount, binance_price) -> float:
+    def simulate_trade(self, deposit_amount_with_decimals: int, binance_price: float) -> float:
         """
         Simulate deposit→withdraw via eth_call and compute predicted PnL in USD.
 
@@ -467,7 +517,10 @@ class ArbBot:
             raise RuntimeError('Vault storage slots not discovered. Cannot simulate.')
 
         rpc = self.rpcClient
-        amount_wei = int(deposit_amount * 10 ** rpc.deposit_token_decimals)
+        amount_wei = int(deposit_amount_with_decimals)
+        if amount_wei <= 0:
+            raise ValueError(f'deposit_amount_with_decimals must be positive, got {amount_wei}')
+        deposit_amount = self._from_base_units(amount_wei, rpc.deposit_token_decimals)
 
         # Step 1: simulate deposit → shares
         if rpc.t0_deposit:

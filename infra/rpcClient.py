@@ -5,6 +5,7 @@ import os
 import json
 from loguru import logger
 import time
+from decimal import Decimal, ROUND_DOWN
 
 from core.types import TradeInfo
 
@@ -73,7 +74,7 @@ class rpcClient:
             balance = self.deposit_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
         elif deposit_or_paired == "paired":
             balance = self.paired_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
-            self.paired_last = balance / self.paired_token_decimals
+            self.paired_last = balance / 10 ** self.paired_token_decimals
         elif deposit_or_paired == "lp":
             balance = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         elif deposit_or_paired == 'gas':
@@ -101,10 +102,13 @@ class rpcClient:
     def trade(self, deposit_token_amount, with_decimal=False):# S - PAIRED. 
         # deposit_token_amount - NO DECIMAL
         if with_decimal:
-            deposit_token_amount_with_decimals = deposit_token_amount
+            deposit_token_amount_with_decimals = int(deposit_token_amount)
         else:
-            precision = 6
-            deposit_token_amount_with_decimals = int(deposit_token_amount * 10**precision) * 10**(self.deposit_token_decimals-precision) # decimals should be dynamic
+            precision = min(6, self.deposit_token_decimals)
+            quant = Decimal(f"1e-{precision}")
+            amount = Decimal(str(deposit_token_amount)).quantize(quant, rounding=ROUND_DOWN)
+            scale = Decimal(10) ** self.deposit_token_decimals
+            deposit_token_amount_with_decimals = int((amount * scale).to_integral_value(rounding=ROUND_DOWN))
         deposit_receipt = self._deposit(deposit_token_amount_with_decimals)
         time.sleep(4)
         
@@ -137,15 +141,20 @@ class rpcClient:
                     f"{i} iteration. Δdeposit={delta_d:.4f} Δpaired={delta_p:.4f}"
                 )
                 if delta_d > 0 or delta_p > 0:
-                    deposit_returned = max(delta_d, 0)
-                    paired_returned  = max(delta_p, 0)
+                    deposit_amnt_returned_with_decimals = max(delta_d, 0)
+                    paired_amnt_returned_with_decimals = max(delta_p, 0)
                     break
                 time.sleep(2)
 
-        realized_price = ((deposit_token_amount_with_decimals - deposit_amnt_returned_with_decimals) / 10**self.deposit_token_decimals) / (paired_amnt_returned_with_decimals / 10**self.paired_token_decimals)
+        paired_returned_h = paired_amnt_returned_with_decimals / 10**self.paired_token_decimals
+        if paired_returned_h > 0:
+            realized_price = ((deposit_token_amount_with_decimals - deposit_amnt_returned_with_decimals) / 10**self.deposit_token_decimals) / paired_returned_h
+        else:
+            realized_price = float("inf")
         price = self.get_price()
-        paired_returned_in_deposit = paired_amnt_returned_with_decimals/10**self.paired_token_decimals * price
-        paired_returned_pct = paired_returned_in_deposit / (deposit_amnt_returned_with_decimals/10**self.deposit_token_decimals + paired_returned_in_deposit) * 100
+        paired_returned_in_deposit = paired_returned_h * price
+        denominator = deposit_amnt_returned_with_decimals/10**self.deposit_token_decimals + paired_returned_in_deposit
+        paired_returned_pct = paired_returned_in_deposit / denominator * 100 if denominator > 0 else 0
         logger.debug(f'realized_price {realized_price:.4f} (true:{price:.4f}) в {self.paired_token_name} вернулось {paired_returned_pct:.2f} %')
 
         return TradeInfo(
@@ -334,6 +343,8 @@ class rpcClient:
         if token_balance_in_deposit > 2:
             if deposit_or_paired == 'paired':
                 transfer_func = self.paired_token_contract.functions.transfer(self.DEPOSIT_ADDRESS, token_balance_with_decimals)
+            else:
+                transfer_func = self.deposit_token_contract.functions.transfer(self.DEPOSIT_ADDRESS, token_balance_with_decimals)
             receipt = self._build_sign_send(transfer_func)
             logger.info(f'{token_balance:.4f} {token_name} отправлен на Binance')
         else:
