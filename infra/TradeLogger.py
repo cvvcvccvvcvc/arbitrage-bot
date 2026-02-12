@@ -34,7 +34,7 @@ class TradeLogger:
         get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
         get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info.realized_price)
-        realized_sell_price = get_deposit_binance / sell_paired_binance
+        realized_sell_price = get_deposit_binance / sell_paired_binance if sell_paired_binance > 0 else 0.0
 
         deposit_left = get_deposit_wallet + get_deposit_binance
         paired_left = get_paired_wallet - sell_paired_binance
@@ -57,7 +57,7 @@ class TradeLogger:
         gas_total_cost = gas_fee_total * gas_token_price
         self.last_gas_total_cost = gas_total_cost
         
-        realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100
+        realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100 if realized_buy_price > 0 else 0.0
         
         paired_futures_last = self.binanceClient.paired_futures_last
         paired_spot_last = self.binanceClient.paired_spot_last
@@ -77,11 +77,12 @@ class TradeLogger:
         pnl = total_value_left - deposit_amount  # in deposit token units
         pnl_usd = pnl * deposit_token_price_usd
         total_value_in_bot_usd = total_value_in_bot * deposit_token_price_usd
-        pnl_pct = (pnl_usd / total_value_in_bot_usd) * 100
+        pnl_pct = (pnl_usd / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
         pnl_with_gas = pnl_usd - gas_total_cost  # both in USD now
-        PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100
+        PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
 
-        ts = sell_order['raw'].get("transactTime", int(time.time()))
+        raw_order = sell_order.get('raw') if isinstance(sell_order, dict) else None
+        ts = raw_order.get("transactTime", int(time.time())) if isinstance(raw_order, dict) else int(time.time())
         if ts > 1e12:
             ts /= 1000
         timestamp_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
