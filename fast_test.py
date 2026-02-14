@@ -71,4 +71,7 @@ def run_bot():
 
     # bot.get_more_gas_if_needed()
     bot.run_forever()
-run_bot()
+
+
+if __name__ == "__main__":
+    run_bot()
