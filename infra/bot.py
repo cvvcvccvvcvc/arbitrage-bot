@@ -16,8 +16,11 @@ from core.calculators import (
 )
 from core.capital_policy import CapitalPolicyReader
 
+VAULT_SLOT_SCAN_MAX = 200
+VAULT_SLOT_REDISCOVERY_INTERVAL_SEC = 300
 
-def find_total_supply_slot(w3, vault_address, known_supply, max_slot=20):
+
+def find_total_supply_slot(w3, vault_address, known_supply, max_slot=VAULT_SLOT_SCAN_MAX):
     """Brute-force find which slot totalSupply lives at."""
     for slot in range(max_slot):
         value = w3.eth.get_storage_at(vault_address, slot)
@@ -70,6 +73,9 @@ class ArbBot:
         self._last_reserve_adjustment_time = 0
         self.last_vol = 0.0
         self.last_twap = 0.0
+        self._last_slot_discovery_attempt = 0.0
+        self._slot_rediscovery_interval_sec = VAULT_SLOT_REDISCOVERY_INTERVAL_SEC
+        self._slot_scan_max = VAULT_SLOT_SCAN_MAX
 
         # Discover vault storage layout for eth_call simulation
         self._discover_vault_slots()
@@ -98,15 +104,10 @@ class ArbBot:
             except Exception as e:
                 logger.warning(f'Error in periodic reserve adjustment: {e}')
 
-        stop, discrepancy = self.pre_trade_things()
+        stop = self.pre_trade_things()
         if stop:
             return
-
-        if discrepancy <= 0:
-            logger.info(f"Zero/negative discrepancy after pre-trade checks ({discrepancy:.6f}). Skip this step.")
-            self.long_wait = True
-            return
-
+    
         # Determine deposit amount
         wallet_deposit_with_decimals = int(self.rpcClient.get_balance('deposit'))
         if self.config.deposit_token_amount == 'full':
@@ -135,10 +136,9 @@ class ArbBot:
         # Runtime assertion: must have enough balance to trade
         assert deposit_token_amount_with_decimal > 0, "Invariant violation: deposit amount must be positive"
 
-        # Simulate trade via eth_call (free, instant)
         binance_price = self.BinanceClient.get_price()
         try:
-            sim_pnl_usd = self.simulate_trade(deposit_token_amount_with_decimal, binance_price)
+            sim_pnl_usd, realized_price = self.simulate_trade(deposit_token_amount_with_decimal, binance_price)
         except Exception as e:
             logger.warning(f'Simulation failed: {e}')
             self.long_wait = True
@@ -149,24 +149,44 @@ class ArbBot:
             self.long_wait = True
             return
 
-        # 6) trade block
-        try:
-            logger.info(f"---СДЕЛКА--- (sim P&L ${sim_pnl_usd:.3f})")
+        discrepancy = self.check_trading_possibility(realized_price, binance_price)
+        logger.info(f'Simulation: realized={realized_price:.6f} binance={binance_price:.6f} pnl=${sim_pnl_usd:.3f}')
+        # # if disc = 0 often -> long wait
+        # if discrepancy == 0:
+        #     self.zero_discrep_counter += 1
+        #     if self.zero_discrep_counter >= self.config.zero_discrep_counter_need:
+        #         self.long_wait = True
+        # else:
+        #     self.zero_discrep_counter = 0
+        #     self.long_wait = False
+        # # check global thr
+        # if discrepancy <= self.config.discrepancy_global_threshold:
+        #     return True, 0 # # stop, discrepancy
+        
+        if discrepancy <= 0:
+            logger.info(f"Zero/negative discrepancy after pre-trade checks ({discrepancy:.6f}). Skip this step.")
+            self.long_wait = True
+            return
 
-            trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
 
-            # Runtime assertions: trade results must be valid
-            assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
+        # # 6) trade block
+        # try:
+        #     logger.info(f"---СДЕЛКА---")
 
-            self.balance_state = 'changed'
-            self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy, volatility=self.last_vol, twap=self.last_twap)
-        except AssertionError:
-            # Re-raise assertion errors - these are bugs we want to catch
-            raise
-        except Exception as e:
-            logger.info(f'Error in trade block {e}')
-            self.balance_state = 'changed'
-            self.no_wait = True
+        #     trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
+
+        #     # Runtime assertions: trade results must be valid
+        #     assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
+
+        #     self.balance_state = 'changed'
+        #     self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy, volatility=self.last_vol, twap=self.last_twap)
+        # except AssertionError:
+        #     # Re-raise assertion errors - these are bugs we want to catch
+        #     raise
+        # except Exception as e:
+        #     logger.info(f'Error in trade block {e}')
+        #     self.balance_state = 'changed'
+        #     self.no_wait = True
     
     @property
     def max_deposit_amnt(self) -> float:
@@ -186,45 +206,46 @@ class ArbBot:
 
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
-        self.price_stream.ensure_running()
+        # self.price_stream.ensure_running()
 
         # Check for capital policy updates
         if self.capital_policy.check_for_updates():
             self.balance_state = 'changed'
 
-        if self.first_step:
-            longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
-            logger.info(f'BREAK: {longest_twap} sec')
-            self.scheduler.sleep_steped(longest_twap, self.stop_event)
-            self.first_step = False
+        if self.config.skip_vol_check:
+            if self.first_step:
+                logger.info('skip_vol_check=true: skipping initial volatility warmup')
+                self.first_step = False
+            # Volatility gate is explicitly disabled for this pair.
+            self.last_vol = 0.0
+            self.last_twap = 0.0
+        else:
+            if self.first_step:
+                longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
+                logger.info(f'BREAK: {longest_twap} sec')
+                self.scheduler.sleep_steped(longest_twap, self.stop_event)
+                self.first_step = False
 
-        # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ (using pure calculator)
-        current_vol, twap = self.vol_service.compute(
-            self.config.vol_window_seconds,
-            self.config.twap_period)
-        current_price = self.BinanceClient.get_price()
-        
-        if self.additional_pair:
-            twap = False
-        vol_check = evaluate_volatility_conditions(
-            volatility=current_vol,
-            vol_threshold=self.config.vol_threshold,
-            current_price=current_price,
-            twap=twap,
-            twap_drawdown_limit=self.config.twap_drawdown_limit
-        )
+            # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ (using pure calculator)
+            current_vol, twap = self.vol_service.compute(
+                self.config.vol_window_seconds,
+                self.config.twap_period)
+            current_price = self.BinanceClient.get_price()
 
-        self.last_vol = current_vol
-        self.last_twap = twap if twap is not False else 0.0
+            if self.additional_pair:
+                twap = False
+            vol_check = evaluate_volatility_conditions(
+                volatility=current_vol,
+                vol_threshold=self.config.vol_threshold,
+                current_price=current_price,
+                twap=twap,
+                twap_drawdown_limit=self.config.twap_drawdown_limit
+            )
 
-        if vol_check.should_skip:
-            if self.config.skip_vol_check:
-                logger.info(
-                    f"Market conditions unfavorable: {vol_check.reason} | "
-                    f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
-                    f"twap={twap} price={current_price:.4f} | BYPASSED (skip_vol_check=true)"
-                )
-            else:
+            self.last_vol = current_vol
+            self.last_twap = twap if twap is not False else 0.0
+
+            if vol_check.should_skip:
                 logger.info(
                     f"Market conditions unfavorable: {vol_check.reason} | "
                     f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
@@ -233,6 +254,7 @@ class ArbBot:
                 return True, 0  # stop, discrepancy
 
         # CHECK DEPOSIT RATIO (PNL -CORRELATED)
+        # ЛУЧШЕ РЕЖЕ
         deposit_ratio = self.get_current_deposit_ratio()
         if deposit_ratio > self.config.deposit_ratio_thershold:
             logger.info(f'deposit ratio {deposit_ratio*100:.4f} %') # OR // HUGE BREAK 30 MIN // 1 HOUR // MORE
@@ -265,29 +287,7 @@ class ArbBot:
                 logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
                 return True, 0
         
-        # 5) FETCH PRICE AND CHECK TRADING POSSIBILITY
-        binance_price = self.BinanceClient.get_price()
-        pool_price = self.rpcClient.get_price()
-
-        # Runtime assertions: prices must be positive and sane
-        assert pool_price > 0, f"Invariant violation: pool_price must be positive, got {pool_price}"
-        assert binance_price > 0, f"Invariant violation: binance_price must be positive, got {binance_price}"
-
-        discrepancy = self.check_trading_possibility(pool_price, binance_price)
-        logger.info(f'{self.BinanceClient.symbol} | D={discrepancy:.2f} % | bin={binance_price:.6g} pool={pool_price:.6g}')
-        # if disc = 0 so long -> long wait
-        if discrepancy == 0:
-            self.zero_discrep_counter += 1
-            if self.zero_discrep_counter >= self.config.zero_discrep_counter_need:
-                self.long_wait = True
-        else:
-            self.zero_discrep_counter = 0
-            self.long_wait = False
-        # check global thr
-        if discrepancy <= self.config.discrepancy_global_threshold:
-            return True, 0 # # stop, discrepancy
-        
-        return False, discrepancy # stop, discrepancy
+        return False
 
     def run_forever(self):
         while not self.stop_event.is_set():
@@ -411,6 +411,7 @@ class ArbBot:
 
     def _discover_vault_slots(self):
         """Discover vault storage layout for eth_call simulation at startup."""
+        self._last_slot_discovery_attempt = time.time()
         rpc = self.rpcClient
         balance_slot = None
         shares = None
@@ -420,7 +421,10 @@ class ArbBot:
         try:
             current_supply = self.rpcClient.vault_contract.functions.totalSupply().call()
             supply_slot = find_total_supply_slot(
-                self.rpcClient.w3, self.rpcClient.vault_address, current_supply
+                self.rpcClient.w3,
+                self.rpcClient.vault_address,
+                current_supply,
+                max_slot=self._slot_scan_max,
             )
             if supply_slot is None:
                 logger.warning('Could not find totalSupply storage slot. Simulation disabled.')
@@ -476,7 +480,7 @@ class ArbBot:
                     self._supply_slot = None
                     self._balance_slot = None
                     return
-                for try_slot in range(20):
+                for try_slot in range(self._slot_scan_max):
                     if balance_slot is not None and try_slot == balance_slot:
                         continue
                     try:
@@ -506,6 +510,22 @@ class ArbBot:
                 self._supply_slot = None
                 self._balance_slot = None
 
+    def _ensure_vault_slots_ready(self) -> bool:
+        """Ensure simulation slots are known; retry discovery periodically if needed."""
+        if self._supply_slot is not None and self._balance_slot is not None:
+            return True
+
+        now = time.time()
+        elapsed = now - self._last_slot_discovery_attempt
+        if elapsed >= self._slot_rediscovery_interval_sec:
+            logger.warning(
+                'Vault slots unavailable for simulation. Retrying discovery '
+                f'(last attempt {elapsed:.0f}s ago).'
+            )
+            self._discover_vault_slots()
+
+        return self._supply_slot is not None and self._balance_slot is not None
+
     def simulate_trade(self, deposit_amount_with_decimals: int, binance_price: float) -> float:
         """
         Simulate deposit→withdraw via eth_call and compute predicted PnL in USD.
@@ -513,7 +533,7 @@ class ArbBot:
         Returns:
             sim_pnl_usd: Predicted P&L in USD after gas costs
         """
-        if self._supply_slot is None or self._balance_slot is None:
+        if not self._ensure_vault_slots_ready():
             raise RuntimeError('Vault storage slots not discovered. Cannot simulate.')
 
         rpc = self.rpcClient
@@ -581,9 +601,7 @@ class ArbBot:
 
         pnl_usd = pnl_pct * deposit_amount * deposit_price_usd - self.TradeLogger.last_gas_total_cost
 
-        logger.info(f'Simulation: realized={realized_price:.6f} binance={binance_price:.6f} pnl=${pnl_usd:.3f}')
-
-        return pnl_usd
+        return pnl_usd, realized_price
 
     def rebalance(self, only_deposit=False):
         if only_deposit:
