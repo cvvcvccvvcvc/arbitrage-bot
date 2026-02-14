@@ -139,6 +139,8 @@ class ArbBot:
         binance_price = self.BinanceClient.get_price()
         try:
             sim_pnl_usd, realized_price = self.simulate_trade(deposit_token_amount_with_decimal, binance_price)
+            discrepancy = self.check_trading_possibility(realized_price, binance_price)
+            logger.info(f'Simulation: realized={realized_price:.6f} binance={binance_price:.6f} pnl=${sim_pnl_usd:.3f}')
         except Exception as e:
             logger.warning(f'Simulation failed: {e}')
             self.long_wait = True
@@ -149,8 +151,6 @@ class ArbBot:
             self.long_wait = True
             return
 
-        discrepancy = self.check_trading_possibility(realized_price, binance_price)
-        logger.info(f'Simulation: realized={realized_price:.6f} binance={binance_price:.6f} pnl=${sim_pnl_usd:.3f}')
         # # if disc = 0 often -> long wait
         # if discrepancy == 0:
         #     self.zero_discrep_counter += 1

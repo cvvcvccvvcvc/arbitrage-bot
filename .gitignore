@@ -2,5 +2,6 @@
 .env
 __pycache__
 
+venv
 trade_logs/*
 .DS_Store
