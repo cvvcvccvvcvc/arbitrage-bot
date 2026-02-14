@@ -45,6 +45,8 @@ from loguru import logger
 
 # Minimum imbalance to trigger conversion (in deposit token units)
 MIN_CONVERSION_AMOUNT = 50
+BNB_MIN_USD_VALUE = 3
+BNB_BUY_USD_AMOUNT = 7
 
 DEFAULT_POLICY_PATH = "/shared/capital_targets.json"
 
@@ -511,6 +513,67 @@ def rebalance_stablecoins(
         logger.info("No rebalancing needed (delta within threshold)")
 
 
+def ensure_min_bnb_balance(client: Client, dry_run: bool) -> None:
+    """
+    Ensure Binance spot BNB balance is at least BNB_MIN_USD_VALUE in USDT terms.
+
+    If balance is below threshold, buy BNB for a fixed BNB_BUY_USD_AMOUNT using
+    exactly one quote asset (USDT preferred, then USDC). No split orders.
+    """
+    try:
+        bnb_balance_info = client.get_asset_balance(asset="BNB")
+        bnb_balance = float(bnb_balance_info["free"]) if bnb_balance_info else 0.0
+        bnb_price_usdt = float(client.get_symbol_ticker(symbol="BNBUSDT")["price"])
+        bnb_value_usdt = bnb_balance * bnb_price_usdt
+
+        logger.info(
+            f"BNB spot balance: {bnb_balance:.6f} (~${bnb_value_usdt:.2f} USDT)"
+        )
+
+        if bnb_value_usdt >= BNB_MIN_USD_VALUE:
+            logger.info("BNB balance is sufficient, no top-up needed")
+            return
+
+        # Keep one order only: pick one quote asset with enough balance.
+        selected_quote = None
+        for quote_asset, symbol in [("USDT", "BNBUSDT"), ("USDC", "BNBUSDC")]:
+            quote_balance_info = client.get_asset_balance(asset=quote_asset)
+            quote_balance = float(quote_balance_info["free"]) if quote_balance_info else 0.0
+            if quote_balance >= BNB_BUY_USD_AMOUNT:
+                selected_quote = (quote_asset, symbol)
+                break
+
+        if selected_quote is None:
+            logger.warning(
+                f"BNB below ${BNB_MIN_USD_VALUE}, but no single quote balance has "
+                f"${BNB_BUY_USD_AMOUNT} available (split orders disabled)"
+            )
+            return
+
+        quote_asset, symbol = selected_quote
+        if dry_run:
+            logger.info(
+                f"[DRY-RUN] Would buy BNB for ${BNB_BUY_USD_AMOUNT:.2f} via {symbol}"
+            )
+            return
+
+        logger.info(f"Buying BNB for ${BNB_BUY_USD_AMOUNT:.2f} via {symbol}")
+        order = client.create_order(
+            symbol=symbol,
+            side="BUY",
+            type="MARKET",
+            quoteOrderQty=round(BNB_BUY_USD_AMOUNT, 2),
+        )
+
+        executed_qty = float(order.get("executedQty", 0))
+        spent_quote = float(order.get("cummulativeQuoteQty", 0))
+        logger.info(
+            f"BNB top-up complete: bought {executed_qty:.6f} BNB for {spent_quote:.2f} {quote_asset}"
+        )
+    except Exception as e:
+        logger.warning(f"BNB top-up check failed: {e}")
+
+
 def write_policy_file_atomic(targets: dict, path: str) -> None:
     """
     Write policy file atomically using temp file + rename.
@@ -601,16 +664,20 @@ def main():
         logger.info("Loading Binance client...")
         client = load_binance_client()
 
-        # Step 5: Compute deposit token requirements (current and new)
+        # Step 5: Ensure minimal BNB balance for fees
+        logger.info("Checking BNB reserve...")
+        ensure_min_bnb_balance(client, args.dry_run)
+
+        # Step 6: Compute deposit token requirements (current and new)
         logger.info("Computing deposit token requirements...")
         current_requirements = get_deposit_token_requirements(current_targets)
         new_requirements = get_deposit_token_requirements(new_targets)
 
-        # Step 6: Rebalance stablecoins based on delta
+        # Step 7: Rebalance stablecoins based on delta
         logger.info("Checking stablecoin rebalancing needs...")
         rebalance_stablecoins(client, current_requirements, new_requirements, args.dry_run)
 
-        # Step 7: Write policy file
+        # Step 8: Write policy file
         logger.info("Writing policy file...")
         if not args.dry_run:
             write_policy_file_atomic(new_targets, args.policy_path)
