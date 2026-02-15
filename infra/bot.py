@@ -173,22 +173,33 @@ class ArbBot:
                 )
                 return True, 0  # stop, discrepancy
 
+        # 3) RESET STATE IF NEEDED
+        if self.balance_state is None or self.balance_state == 'changed':
+            self.balance_state = self.reset_state()
+
         # CHECK DEPOSIT RATIO (PNL -CORRELATED)
         deposit_ratio = self.get_current_deposit_ratio()
         if deposit_ratio > self.config.deposit_ratio_thershold:
             logger.info(f'deposit ratio {deposit_ratio*100:.4f} %') # OR // HUGE BREAK 30 MIN // 1 HOUR // MORE
             self.scheduler.sleep_steped(3600, self.stop_event)
             return True, 0
-        
-        # 3) RESET STATE IF NEEDED
-        if self.balance_state is None or self.balance_state == 'changed':
-            self.balance_state = self.reset_state()
 
         # 3.5) SKIP IF WALLET HAS INSUFFICIENT DEPOSIT TOKEN
         wallet_deposit = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
         if wallet_deposit < self.config.test_deposit_token_amount:
-            logger.info(f'Wallet deposit too low to trade: {wallet_deposit:.2f} {self.BinanceClient.deposit_token_name}')
-            self.long_wait = True
+            lp_balance = self.rpcClient.get_balance('lp')
+            if lp_balance > 0:
+                logger.info(
+                    f'Wallet deposit too low to trade: {wallet_deposit:.2f} {self.BinanceClient.deposit_token_name}. '
+                    f'LP balance still exists, forcing reset retry.'
+                )
+                # Keep LP unwinding logic centralized in reset_state, just force next loop to enter it.
+                self.balance_state = 'changed'
+                self.no_wait = True
+                self.long_wait = False
+            else:
+                logger.info(f'Wallet deposit too low to trade: {wallet_deposit:.2f} {self.BinanceClient.deposit_token_name}')
+                self.long_wait = True
             return True, 0
 
         # 4) TIME SINCE TRADE SAFE_MODE ON
