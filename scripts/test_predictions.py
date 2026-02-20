@@ -9,6 +9,7 @@ Usage:
     python scripts/test_predictions.py
     python scripts/test_predictions.py --amount 0.0001
     python scripts/test_predictions.py --trades 5 --interval 60
+    python scripts/test_predictions.py --amount 100 --loop --interval 30
 """
 import argparse
 import sys
@@ -41,12 +42,25 @@ def main():
                         help="Number of trades (default: 3)")
     parser.add_argument("--interval", type=int, default=30,
                         help="Seconds between trades (default: 30)")
+    parser.add_argument("--loop", action="store_true",
+                        help="Run continuously (ignores --trades)")
+    parser.add_argument("--no-binance", action="store_true",
+                        help="Skip Binance price fetch")
     args = parser.parse_args()
 
     config = load_bot_config()
     deposit_amount = args.amount or config.test_deposit_token_amount
 
     rpc = rpcClient(config)
+
+    # Binance setup (optional)
+    cex = None
+    if not args.no_binance:
+        try:
+            from infra.BinanceClient import BinanceClient
+            cex = BinanceClient(config, timeout=10)
+        except Exception as e:
+            print(f"WARN: Binance init failed, continuing without Binance: {e}")
 
     # Discover v2 storage layout once
     print("Discovering vault storage layout for v2 simulation...")
@@ -71,18 +85,33 @@ def main():
     print(f"\nPair: {config.paired_token_name}/{config.deposit_token_name}")
     print(f"Vault: {config.vault_address}")
     print(f"Deposit: {deposit_amount} {config.deposit_token_name}")
-    print(f"Trades: {args.trades}, interval: {args.interval}s")
+    if args.loop:
+        print(f"Trades: loop mode, interval: {args.interval}s")
+    else:
+        print(f"Trades: {args.trades}, interval: {args.interval}s")
+    print(f"Binance: {'on' if cex is not None else 'off'}")
     print("=" * 100)
 
     results = []
-
-    for i in range(args.trades):
-        print(f"\n--- Trade {i+1}/{args.trades} ---")
+    i = 0
+    while True:
+        i += 1
+        if args.loop:
+            print(f"\n--- Trade {i} ---")
+        else:
+            print(f"\n--- Trade {i}/{args.trades} ---")
         ts = datetime.now().strftime("%H:%M:%S")
 
         # 1. Pre-trade readings
         spot = rpc.get_price()
         twap = get_twap_price(rpc, config.twap_period)
+        binance_price = None
+        if cex is not None:
+            try:
+                binance_price = cex.get_price()
+            except Exception as e:
+                print(f"  Binance price fetch failed: {e}")
+                binance_price = None
 
         # v1: analytical
         v1 = compute_realized_price(rpc, spot, twap)
@@ -97,12 +126,30 @@ def main():
             except Exception as e:
                 print(f"  v2 failed: {e}")
 
-        print(f"[{ts}] PRE-TRADE  spot={spot:.6f}  twap={twap:.6f}")
+        print(f"[{ts}] PRE-TRADE  spot={spot:.6f}  twap={twap:.6f}", end="")
+        if binance_price is not None:
+            print(f"  binance={binance_price:.6f}")
+        else:
+            print()
         print(f"  predictions:  v1_analytical={v1_price:.6f}  ", end="")
         if v2_price is not None:
             print(f"v2_ethcall={v2_price:.6f}")
         else:
             print("v2_ethcall=N/A")
+        if binance_price is not None:
+            disc_spot = (binance_price / spot - 1) * 100 if spot else 0.0
+            disc_v1 = (binance_price / v1_price - 1) * 100 if v1_price else 0.0
+            if v2_price is not None:
+                disc_v2 = (binance_price / v2_price - 1) * 100 if v2_price else 0.0
+                print(
+                    f"  binance disc: vs_spot={disc_spot:+.4f}%  "
+                    f"vs_v1={disc_v1:+.4f}%  vs_v2={disc_v2:+.4f}%"
+                )
+            else:
+                print(
+                    f"  binance disc: vs_spot={disc_spot:+.4f}%  "
+                    f"vs_v1={disc_v1:+.4f}%  vs_v2=N/A"
+                )
 
         # 2. Execute real trade
         print(f"  Executing trade ({deposit_amount} {config.deposit_token_name})...")
@@ -110,9 +157,10 @@ def main():
             trade_result = rpc.trade(deposit_amount)
         except Exception as e:
             print(f"  TRADE FAILED: {e}")
-            if i < args.trades - 1:
-                print(f"  Waiting {args.interval}s before next attempt...")
-                time.sleep(args.interval)
+            if not args.loop and i >= args.trades:
+                break
+            print(f"  Waiting {args.interval}s before next attempt...")
+            time.sleep(args.interval)
             continue
 
         actual_price = trade_result.realized_price
@@ -127,10 +175,14 @@ def main():
             print(f"v2 error: {v2_err:+.4f}%")
         else:
             print("v2 error: N/A")
+        if binance_price is not None:
+            disc_actual = (binance_price / actual_price - 1) * 100 if actual_price else 0.0
+            print(f"  binance disc vs ACTUAL: {disc_actual:+.4f}%")
 
         results.append({
             'spot': spot,
             'twap': twap,
+            'binance': binance_price,
             'v1': v1_price,
             'v2': v2_price,
             'actual': actual_price,
@@ -138,20 +190,23 @@ def main():
             'v2_err': v2_err,
         })
 
-        if i < args.trades - 1:
+        if not args.loop and i >= args.trades:
+            break
+        if args.loop or i < args.trades:
             print(f"  Waiting {args.interval}s...")
             time.sleep(args.interval)
 
     # Summary
-    if results:
+    if results and not args.loop:
         print("\n" + "=" * 100)
         print("SUMMARY")
         print("=" * 100)
-        print(f"{'#':>3} {'spot':>10} {'twap':>10} {'v1_pred':>10} {'v2_pred':>10} {'actual':>10} {'v1_err':>10} {'v2_err':>10}")
+        print(f"{'#':>3} {'spot':>10} {'twap':>10} {'binance':>10} {'v1_pred':>10} {'v2_pred':>10} {'actual':>10} {'v1_err':>10} {'v2_err':>10}")
         for j, r in enumerate(results):
             v2_str = f"{r['v2']:.6f}" if r['v2'] else "N/A"
             v2_err_str = f"{r['v2_err']:+.4f}%" if r['v2_err'] is not None else "N/A"
-            print(f"{j+1:>3} {r['spot']:>10.6f} {r['twap']:>10.6f} {r['v1']:.6f} "
+            binance_str = f"{r['binance']:.6f}" if r['binance'] is not None else "N/A"
+            print(f"{j+1:>3} {r['spot']:>10.6f} {r['twap']:>10.6f} {binance_str:>10} {r['v1']:.6f} "
                   f"{v2_str:>10} {r['actual']:>10.6f} {r['v1_err']:>+10.4f}% {v2_err_str:>10}")
 
         v1_errs = [r['v1_err'] for r in results]

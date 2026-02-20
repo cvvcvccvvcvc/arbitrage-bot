@@ -1,11 +1,11 @@
 {
   "deposit_token_amount": "full",
   "test_deposit_token_amount": 0.000001,
-  "min_expected_pnl": 0.1,
+  "min_expected_pnl": 0.2,
   "short_interval": 50,
   "interval": 60,
   "long_interval": 600,
-  "deposit_ratio_thershold": 0.98,
+  "deposit_ratio_thershold": 0.90,
   "time_since_trade_safe_mode": 120,
   "vol_threshold": 2.2,
   "twap_period": 1200,
