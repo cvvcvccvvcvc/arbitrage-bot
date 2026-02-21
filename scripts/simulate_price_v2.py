@@ -80,7 +80,7 @@ def get_twap_price(rpc, twap_period):
         return raw_price * decimal_adj
 
 
-def simulate_full(rpc, deposit_amount, balance_slot, supply_slot):
+def simulate_full(rpc, deposit_amount, balance_slot, supply_slot, deposit_state_override=None):
     """
     Full deposit→withdraw simulation via two eth_calls.
     Returns realized price from actual contract withdrawal math.
@@ -89,13 +89,18 @@ def simulate_full(rpc, deposit_amount, balance_slot, supply_slot):
 
     # Step 1: simulate deposit → shares
     if rpc.t0_deposit:
-        shares = rpc.vault_contract.functions.deposit(
+        deposit_fn = rpc.vault_contract.functions.deposit(
             amount_wei, 0, rpc.MY_ADDRESS
-        ).call({'from': rpc.MY_ADDRESS})
+        )
     else:
-        shares = rpc.vault_contract.functions.deposit(
+        deposit_fn = rpc.vault_contract.functions.deposit(
             0, amount_wei, rpc.MY_ADDRESS
-        ).call({'from': rpc.MY_ADDRESS})
+        )
+
+    if deposit_state_override:
+        shares = deposit_fn.call({'from': rpc.MY_ADDRESS}, state_override=deposit_state_override)
+    else:
+        shares = deposit_fn.call({'from': rpc.MY_ADDRESS})
 
     # Step 2: simulate withdraw with state overrides
     current_supply = rpc.vault_contract.functions.totalSupply().call()
