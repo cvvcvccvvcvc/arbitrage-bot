@@ -15,7 +15,7 @@ class TestSendWithNonceRetry(unittest.TestCase):
     def setUp(self):
         """Set up a minimal rpcClient with mocked web3."""
         # Avoid __init__ — just create the object and set what we need
-        from infra.rpcClient import rpcClient
+        from adapters.chain.evm.rpcClient import rpcClient
         self.client = object.__new__(rpcClient)
         self.client.w3 = MagicMock()
         self.client.PRIVATE_KEY = "0x" + "ab" * 32

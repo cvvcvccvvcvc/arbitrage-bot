@@ -1,11 +1,11 @@
-import json
 import time
 import datetime
 import os
 import csv
 from loguru import logger
 
-from core.types import TradeInfo
+from core.types import TradeInfo, BalanceSnapshot
+from core.binance_types import SellExecutionResult
 
 class TradeLogger:
     
@@ -17,8 +17,34 @@ class TradeLogger:
 
         self.log_dir_path = config.log_dir_path
         self.last_gas_total_cost = 0
+
+    @staticmethod
+    def _extract_sell_order_values(sell_order) -> tuple[float, float, dict | None]:
+        if isinstance(sell_order, SellExecutionResult):
+            return float(sell_order.sold), float(sell_order.received), sell_order.raw
+
+        if isinstance(sell_order, dict):
+            return (
+                float(sell_order.get('sold', 0.0)),
+                float(sell_order.get('received', 0.0)),
+                sell_order.get('raw'),
+            )
+
+        sold = float(getattr(sell_order, "sold"))
+        received = float(getattr(sell_order, "received"))
+        raw = getattr(sell_order, "raw", None)
+        return sold, received, raw
     
-    def prepare_data(self, deposit_amount, sell_order, trade_info: TradeInfo, expected_discrepancy_pct, volatility=0.0, twap=0.0): # NOT GENERAL (GAS DECIMALS)
+    def prepare_data(
+        self,
+        deposit_amount,
+        sell_order,
+        trade_info: TradeInfo,
+        expected_discrepancy_pct,
+        volatility=0.0,
+        twap=0.0,
+        balance_snapshot: BalanceSnapshot = None
+    ): # NOT GENERAL (GAS DECIMALS)
         """
         Prepare trade data for logging. Now accepts TradeInfo dataclass.
 
@@ -29,8 +55,7 @@ class TradeLogger:
             expected_discrepancy_pct: Expected discrepancy before trade
         """
         # deposit_amount - no decimals
-        sell_paired_binance = float(sell_order['sold'])
-        get_deposit_binance = float(sell_order['received'])
+        sell_paired_binance, get_deposit_binance, raw_order = self._extract_sell_order_values(sell_order)
         get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
         get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info.realized_price)
@@ -59,12 +84,17 @@ class TradeLogger:
         
         realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100 if realized_buy_price > 0 else 0.0
         
-        paired_futures_last = self.binanceClient.paired_futures_last
-        paired_spot_last = self.binanceClient.paired_spot_last
-        deposit_spot_last = self.binanceClient.deposit_spot_last
+        if balance_snapshot is None:
+            raise ValueError("balance_snapshot is required")
+
+        paired_futures_last = balance_snapshot.paired_futures
+        paired_spot_last = balance_snapshot.paired_spot
+        deposit_spot_last = balance_snapshot.deposit_spot
+        wallet_paired_last = balance_snapshot.wallet_paired
+
         total_paired_binance = paired_spot_last + paired_futures_last
         total_paired_in_deposit_binance = total_paired_binance * realized_buy_price
-        total_paired_in_deposit_wallet = self.rpcClient.paired_last * realized_buy_price
+        total_paired_in_deposit_wallet = wallet_paired_last * realized_buy_price
         total_value_in_bot = (total_paired_in_deposit_binance + deposit_amount + deposit_spot_last + total_paired_in_deposit_wallet)
 
         # Convert PnL to USD for consistent comparison with gas costs
@@ -81,7 +111,6 @@ class TradeLogger:
         pnl_with_gas = pnl_usd - gas_total_cost  # both in USD now
         PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
 
-        raw_order = sell_order.get('raw') if isinstance(sell_order, dict) else None
         ts = raw_order.get("transactTime", int(time.time())) if isinstance(raw_order, dict) else int(time.time())
         if ts > 1e12:
             ts /= 1000
@@ -128,8 +157,25 @@ class TradeLogger:
         except IOError as e:
             logger.error(f"Ошибка при записи в файл {self.log_dir_path}: {e}")
     
-    def log_trade(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=0.0, twap=0.0):
-        trade_details, no_wait = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=volatility, twap=twap)
+    def log_trade(
+        self,
+        deposit_amount,
+        sell_order,
+        trade_info,
+        expected_discrepancy_pct,
+        volatility=0.0,
+        twap=0.0,
+        balance_snapshot: BalanceSnapshot = None
+    ):
+        trade_details, no_wait = self.prepare_data(
+            deposit_amount,
+            sell_order,
+            trade_info,
+            expected_discrepancy_pct,
+            volatility=volatility,
+            twap=twap,
+            balance_snapshot=balance_snapshot
+        )
 
         self.write_row(trade_details)
 

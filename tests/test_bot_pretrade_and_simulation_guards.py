@@ -6,7 +6,7 @@ from types import SimpleNamespace
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from infra.bot import ArbBot
+from app.bot import ArbBot
 
 
 def test_pre_trade_skip_vol_check_bypasses_volatility_gate():

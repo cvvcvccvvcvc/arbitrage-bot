@@ -74,7 +74,6 @@ class rpcClient:
             balance = self.deposit_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
         elif deposit_or_paired == "paired":
             balance = self.paired_token_contract.functions.balanceOf(self.MY_ADDRESS).call()
-            self.paired_last = balance / 10 ** self.paired_token_decimals
         elif deposit_or_paired == "lp":
             balance = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         elif deposit_or_paired == 'gas':
@@ -83,6 +82,10 @@ class rpcClient:
         else:
             raise ValueError("deposit_or_paired должен быть 'deposit' или 'paired' или 'lp' или 'gas'")
         return balance
+
+    def refresh_paired_cache(self):
+        paired_balance = self.get_balance('paired')
+        self.paired_last = paired_balance / 10 ** self.paired_token_decimals
     
     def _deposit(self, amount_with_decimals): 
         if self.t0_deposit:

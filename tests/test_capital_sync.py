@@ -8,9 +8,10 @@ from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from infra.rpcClient import rpcClient
-from infra.BinanceClient import BinanceClient
-from infra.bot import ArbBot
+from adapters.chain.evm.rpcClient import rpcClient
+from adapters.exchange.binance.binance_trading_service import BinanceTradingService
+from app.bot import ArbBot
+from core.binance_types import RebalanceWithdrawDecision
 
 
 class _TransferFunctions:
@@ -91,11 +92,11 @@ class TestSendExcessDepositToBinance(unittest.TestCase):
 
 class TestWithdrawForPolicySync(unittest.TestCase):
     def setUp(self):
-        self.client = object.__new__(BinanceClient)
+        self.client = object.__new__(BinanceTradingService)
         self.client.deposit_token_name = "USDT"
         self.client.network = "BSC"
         self.client.MY_ADDRESS = "0xwallet"
-        self.client.client = MagicMock()
+        self.client.gateway = MagicMock()
         self.binance_balance = 0.0
         self.client.get_balance = lambda _: self.binance_balance
 
@@ -110,7 +111,7 @@ class TestWithdrawForPolicySync(unittest.TestCase):
         )
         self.assertEqual(result["action"], "withdraw")
         self.assertGreater(result["token_amount"], 1699.99)
-        self.client.client.withdraw.assert_called_once()
+        self.client.gateway.withdraw.assert_called_once()
 
     def test_withdraw_partial_when_binance_balance_is_low(self):
         self.binance_balance = 500.0
@@ -136,6 +137,102 @@ class TestWithdrawForPolicySync(unittest.TestCase):
         )
         self.assertEqual(result["action"], "skip")
         self.assertEqual(result["reason"], "below_min_withdraw")
+
+
+class TestLegacyWithdrawFromBinance(unittest.TestCase):
+    def setUp(self):
+        self.client = object.__new__(BinanceTradingService)
+        self.client.deposit_token_name = "USDT"
+        self.client.paired_token_name = "THE"
+        self.client.config = type("Cfg", (), {"max_deposit_amnt": 1000.0})()
+        self.client.withdraw_asset = MagicMock()
+        self.binance_balance = 0.0
+        self.client.get_balance = lambda _asset: self.binance_balance
+        self.client.get_price = lambda specific_symbol=None: 1.0
+
+    def test_withdraw_token_from_binance_executes_withdraw_when_amount_is_large(self):
+        self.binance_balance = 500.0
+        result = self.client.withdraw_token_from_binance(
+            deposit_or_paired="deposit",
+            wallet_balance=0.0,
+            max_deposit_amnt=1000.0,
+        )
+
+        self.client.withdraw_asset.assert_called_once()
+        kwargs = self.client.withdraw_asset.call_args.kwargs
+        self.assertEqual(kwargs["coin"], "USDT")
+        self.assertAlmostEqual(kwargs["amount"], 499.999998, places=6)
+        self.assertEqual(result.action, "withdraw")
+        self.assertTrue(result.submitted)
+
+    def test_withdraw_token_from_binance_skips_when_below_minimum(self):
+        self.binance_balance = 500.0
+        result = self.client.withdraw_token_from_binance(
+            deposit_or_paired="deposit",
+            wallet_balance=999.0,
+            max_deposit_amnt=1000.0,
+        )
+
+        self.client.withdraw_asset.assert_not_called()
+        self.assertEqual(result.action, "skip")
+        self.assertFalse(result.submitted)
+
+    def test_withdraw_token_from_binance_converts_target_for_non_stable_deposit(self):
+        self.client.deposit_token_name = "ETH"
+        self.client.get_price = lambda specific_symbol=None: 2000.0
+        self.binance_balance = 2.0
+        self.client.withdraw_token_from_binance(
+            deposit_or_paired="deposit",
+            wallet_balance=0.0,
+            max_deposit_amnt=1000.0,
+        )
+
+        self.client.withdraw_asset.assert_called_once()
+        kwargs = self.client.withdraw_asset.call_args.kwargs
+        self.assertEqual(kwargs["coin"], "ETH")
+        self.assertAlmostEqual(kwargs["amount"], 0.499999, places=6)
+
+    def test_plan_rebalance_withdraw_returns_decision(self):
+        self.binance_balance = 500.0
+        decision = self.client.plan_rebalance_withdraw(
+            deposit_or_paired="deposit",
+            wallet_balance=0.0,
+            max_deposit_amnt=1000.0,
+        )
+
+        self.assertEqual(decision.action, "withdraw")
+        self.assertEqual(decision.reason, "ok")
+        self.assertAlmostEqual(decision.token_amount, 499.999998, places=6)
+
+    def test_plan_rebalance_withdraw_skips_on_invalid_price_for_non_stable(self):
+        self.client.deposit_token_name = "ETH"
+        self.client.get_price = lambda specific_symbol=None: 0.0
+        decision = self.client.plan_rebalance_withdraw(
+            deposit_or_paired="deposit",
+            wallet_balance=0.0,
+            max_deposit_amnt=1000.0,
+        )
+
+        self.assertEqual(decision.action, "skip")
+        self.assertEqual(decision.reason, "invalid_price")
+
+    def test_execute_rebalance_withdraw_skip_returns_typed_result(self):
+        decision = RebalanceWithdrawDecision(
+            action="skip",
+            reason="below_min_withdraw",
+            token_amount=1.0,
+            usd_amount=1.0,
+            need_withdraw=1.0,
+            balance_binance=1.0,
+        )
+        result = self.client.execute_rebalance_withdraw(
+            deposit_or_paired="deposit",
+            decision=decision,
+        )
+
+        self.client.withdraw_asset.assert_not_called()
+        self.assertEqual(result.action, "skip")
+        self.assertFalse(result.submitted)
 
 
 class TestHourlyCapitalSyncDecision(unittest.TestCase):

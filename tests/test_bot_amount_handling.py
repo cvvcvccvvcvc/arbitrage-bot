@@ -7,8 +7,9 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.plan_types import MarketSnapshot, TradePlanDecision
+from core.binance_types import SellExecutionResult
 from core.types import TradeInfo
-from infra.bot import ArbBot
+from app.bot import ArbBot
 
 
 def _build_bot_for_execution(wallet_deposit_with_decimals: int, deposit_token_amount):
@@ -20,10 +21,16 @@ def _build_bot_for_execution(wallet_deposit_with_decimals: int, deposit_token_am
         deposit_token_decimals=18,
         paired_token_decimals=18,
         get_balance=lambda asset: wallet_deposit_with_decimals if asset == "deposit" else 0,
+        paired_last=0.0,
+        refresh_paired_cache=lambda: None,
     )
     bot.BinanceClient = SimpleNamespace(
         deposit_token_name="USDC",
         get_price=lambda specific_symbol=None: 1.0,
+        paired_futures_last=0.0,
+        paired_spot_last=0.0,
+        deposit_spot_last=0.0,
+        refresh_balance_cache=lambda: None,
     )
     bot.TradeLogger = SimpleNamespace(
         log_trade=lambda **kwargs: False,
@@ -45,7 +52,13 @@ def _dummy_trade_result():
             deposit_receipt={},
             withdraw_receipt={},
         ),
-        {"sold": 0.0, "received": 0.0},
+        SellExecutionResult(
+            sold=0.0,
+            received=0.0,
+            sold_asset="THE",
+            received_asset="USDC",
+            raw=None,
+        ),
     )
 
 
@@ -121,3 +134,56 @@ def test_execute_trade_fixed_amount_converts_to_integer_base_units():
     expected_wei = 20100000000000000000
     assert captured["real_amount"] == expected_wei
 
+
+def test_execute_trade_refreshes_balance_caches_before_logging():
+    wallet_wei = 10 * 10**18
+    bot = _build_bot_for_execution(wallet_wei, deposit_token_amount="full")
+    captured = {"cex_refresh": 0, "rpc_refresh": 0, "snapshot": None}
+
+    def cex_refresh():
+        captured["cex_refresh"] += 1
+
+    def rpc_refresh():
+        captured["rpc_refresh"] += 1
+
+    bot.BinanceClient.refresh_balance_cache = cex_refresh
+    bot.rpcClient.refresh_paired_cache = rpc_refresh
+    bot.real_trade = lambda _amount: _dummy_trade_result()
+    bot.TradeLogger.log_trade = lambda **kwargs: captured.update(snapshot=kwargs.get("balance_snapshot")) or False
+
+    bot.execute_trade(_accepted_plan())
+
+    assert captured["cex_refresh"] == 1
+    assert captured["rpc_refresh"] == 1
+    assert captured["snapshot"] is not None
+
+
+def test_execute_trade_uses_fallback_snapshot_when_refresh_fails():
+    wallet_wei = 10 * 10**18
+    bot = _build_bot_for_execution(wallet_wei, deposit_token_amount="full")
+    captured = {"snapshot": None}
+
+    bot.BinanceClient.paired_futures_last = 1.1
+    bot.BinanceClient.paired_spot_last = 2.2
+    bot.BinanceClient.deposit_spot_last = 3.3
+    bot.rpcClient.paired_last = 4.4
+
+    def cex_refresh_fail():
+        raise RuntimeError("cex refresh failed")
+
+    def rpc_refresh_fail():
+        raise RuntimeError("rpc refresh failed")
+
+    bot.BinanceClient.refresh_balance_cache = cex_refresh_fail
+    bot.rpcClient.refresh_paired_cache = rpc_refresh_fail
+    bot.real_trade = lambda _amount: _dummy_trade_result()
+    bot.TradeLogger.log_trade = lambda **kwargs: captured.update(snapshot=kwargs.get("balance_snapshot")) or False
+
+    bot.execute_trade(_accepted_plan())
+
+    snapshot = captured["snapshot"]
+    assert snapshot is not None
+    assert snapshot.paired_futures == 1.1
+    assert snapshot.paired_spot == 2.2
+    assert snapshot.deposit_spot == 3.3
+    assert snapshot.wallet_paired == 4.4
