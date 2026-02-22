@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters.chain.evm.rpcClient import rpcClient
 from adapters.exchange.binance.binance_trading_service import BinanceTradingService
 from app.bot import ArbBot
-from core.binance_types import RebalanceWithdrawDecision
+from domain.models.exchange import RebalanceWithdrawDecision
+from app.ports.rpc_models import ExcessDepositTransferExecutionResult
 
 
 class _TransferFunctions:
@@ -89,6 +90,30 @@ class TestSendExcessDepositToBinance(unittest.TestCase):
         self.assertTrue(sent)
         self.assertAlmostEqual(self._last_sent_tokens(), 70.0, places=6)
 
+    def test_execute_excess_transfer_returns_typed_result_when_sent(self):
+        self._set_wallet(1250.0)
+        result = self.rpc.execute_excess_deposit_transfer(
+            max_deposit_amnt=1000.0,
+            threshold_usd=100.0,
+            flush_tail_below_threshold=True,
+        )
+        self.assertIsInstance(result, ExcessDepositTransferExecutionResult)
+        self.assertEqual(result.action, "send")
+        self.assertTrue(result.submitted)
+        self.assertAlmostEqual(result.sent_usd, 250.0, places=6)
+
+    def test_execute_excess_transfer_returns_typed_result_when_skipped(self):
+        self._set_wallet(1070.0)
+        result = self.rpc.execute_excess_deposit_transfer(
+            max_deposit_amnt=1000.0,
+            threshold_usd=100.0,
+            flush_tail_below_threshold=True,
+        )
+        self.assertIsInstance(result, ExcessDepositTransferExecutionResult)
+        self.assertEqual(result.action, "skip")
+        self.assertFalse(result.submitted)
+        self.assertEqual(result.reason, "below_threshold")
+
 
 class TestWithdrawForPolicySync(unittest.TestCase):
     def setUp(self):
@@ -137,6 +162,34 @@ class TestWithdrawForPolicySync(unittest.TestCase):
         )
         self.assertEqual(result["action"], "skip")
         self.assertEqual(result["reason"], "below_min_withdraw")
+
+    def test_withdraw_for_policy_sync_non_stable_uses_usdc_fallback(self):
+        self.client.deposit_token_name = "ETH"
+        self.binance_balance = 1.0
+        price_calls = []
+
+        def _get_price(specific_symbol=None):
+            price_calls.append(specific_symbol)
+            if specific_symbol == "ETHUSDT":
+                raise RuntimeError("ETHUSDT unavailable")
+            if specific_symbol == "ETHUSDC":
+                return 2000.0
+            return 0.0
+
+        self.client.get_price = _get_price
+
+        result = self.client.withdraw_token_for_policy_sync(
+            deposit_or_paired="deposit",
+            wallet_balance=0.0,
+            target_usd=1700.0,
+            deadband_usd=100.0,
+            min_withdraw_usd=100.0
+        )
+
+        self.assertEqual(result["action"], "withdraw")
+        self.assertIn("ETHUSDT", price_calls)
+        self.assertIn("ETHUSDC", price_calls)
+        self.client.gateway.withdraw.assert_called_once()
 
 
 class TestLegacyWithdrawFromBinance(unittest.TestCase):
@@ -216,6 +269,32 @@ class TestLegacyWithdrawFromBinance(unittest.TestCase):
         self.assertEqual(decision.action, "skip")
         self.assertEqual(decision.reason, "invalid_price")
 
+    def test_plan_rebalance_withdraw_non_stable_uses_usdc_fallback(self):
+        self.client.deposit_token_name = "ETH"
+        self.binance_balance = 2.0
+        price_calls = []
+
+        def _get_price(specific_symbol=None):
+            price_calls.append(specific_symbol)
+            if specific_symbol == "ETHUSDT":
+                raise RuntimeError("ETHUSDT unavailable")
+            if specific_symbol == "ETHUSDC":
+                return 2000.0
+            return 0.0
+
+        self.client.get_price = _get_price
+
+        decision = self.client.plan_rebalance_withdraw(
+            deposit_or_paired="deposit",
+            wallet_balance=0.0,
+            max_deposit_amnt=1000.0,
+        )
+
+        self.assertEqual(decision.action, "withdraw")
+        self.assertAlmostEqual(decision.token_amount, 0.499999, places=6)
+        self.assertIn("ETHUSDT", price_calls)
+        self.assertIn("ETHUSDC", price_calls)
+
     def test_execute_rebalance_withdraw_skip_returns_typed_result(self):
         decision = RebalanceWithdrawDecision(
             action="skip",
@@ -250,11 +329,23 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
 
     def test_hourly_sync_send_path(self):
         self._set_wallet(2000.0)
-        self.bot.rpcClient.send_excess_deposit_to_binance.return_value = True
+        self.bot.rpcClient.execute_excess_deposit_transfer.return_value = (
+            ExcessDepositTransferExecutionResult(
+                action="send",
+                reason="ok",
+                submitted=True,
+                amount_with_decimals=1,
+                sent_usd=1.0,
+                wallet_usd=2000.0,
+                effective_max_usd=1700.0,
+                threshold_usd=100.0,
+                token_price_usd=1.0,
+            )
+        )
 
         self.bot._run_hourly_capital_sync()
 
-        self.bot.rpcClient.send_excess_deposit_to_binance.assert_called_once()
+        self.bot.rpcClient.execute_excess_deposit_transfer.assert_called_once()
         self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_not_called()
 
     def test_hourly_sync_withdraw_path(self):
@@ -269,25 +360,98 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot._run_hourly_capital_sync()
 
         self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_called_once()
-        self.bot.rpcClient.send_excess_deposit_to_binance.assert_not_called()
+        self.bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
 
     def test_hourly_sync_skip_within_deadband(self):
         self._set_wallet(1750.0)  # delta +50 < 100 deadband
 
         self.bot._run_hourly_capital_sync()
 
-        self.bot.rpcClient.send_excess_deposit_to_binance.assert_not_called()
+        self.bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
         self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_not_called()
 
     def test_hourly_sync_policy_zero_flushes_even_below_deadband(self):
         self.bot.capital_policy.max_deposit_amnt = 0.0
         self._set_wallet(70.0)
-        self.bot.rpcClient.send_excess_deposit_to_binance.return_value = True
+        self.bot.rpcClient.execute_excess_deposit_transfer.return_value = (
+            ExcessDepositTransferExecutionResult(
+                action="send",
+                reason="policy_zero_flush",
+                submitted=True,
+                amount_with_decimals=1,
+                sent_usd=1.0,
+                wallet_usd=70.0,
+                effective_max_usd=0.0,
+                threshold_usd=100.0,
+                token_price_usd=1.0,
+            )
+        )
 
         self.bot._run_hourly_capital_sync()
 
-        self.bot.rpcClient.send_excess_deposit_to_binance.assert_called_once()
+        self.bot.rpcClient.execute_excess_deposit_transfer.assert_called_once()
         self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_not_called()
+
+    def test_get_deposit_token_price_usd_falls_back_to_usdc(self):
+        self.bot.BinanceClient.deposit_token_name = "ETH"
+        price_calls = []
+
+        def _get_price(specific_symbol=None):
+            price_calls.append(specific_symbol)
+            if specific_symbol == "ETHUSDT":
+                raise RuntimeError("ETHUSDT unavailable")
+            if specific_symbol == "ETHUSDC":
+                return 1800.0
+            return 0.0
+
+        self.bot.BinanceClient.get_price = _get_price
+
+        price = self.bot._get_deposit_token_price_usd()
+        self.assertEqual(price, 1800.0)
+        self.assertIn("ETHUSDT", price_calls)
+        self.assertIn("ETHUSDC", price_calls)
+
+    def test_get_deposit_token_price_usd_handles_lowercase_stable(self):
+        self.bot.BinanceClient.deposit_token_name = "usdt"
+        self.bot.BinanceClient.get_price = MagicMock(
+            side_effect=AssertionError("stable token should not query ticker")
+        )
+
+        price = self.bot._get_deposit_token_price_usd()
+        self.assertEqual(price, 1.0)
+        self.bot.BinanceClient.get_price.assert_not_called()
+
+    def test_hourly_sync_non_stable_passes_fallback_price_to_rpc_transfer(self):
+        self.bot.BinanceClient.deposit_token_name = "ETH"
+        self.bot.capital_policy.max_deposit_amnt = 1700.0
+        self._set_wallet(2.0)
+        self.bot.rpcClient.execute_excess_deposit_transfer.return_value = (
+            ExcessDepositTransferExecutionResult(
+                action="send",
+                reason="ok",
+                submitted=True,
+                amount_with_decimals=1,
+                sent_usd=1.0,
+                wallet_usd=3600.0,
+                effective_max_usd=1700.0,
+                threshold_usd=100.0,
+                token_price_usd=1800.0,
+            )
+        )
+
+        def _get_price(specific_symbol=None):
+            if specific_symbol == "ETHUSDT":
+                raise RuntimeError("ETHUSDT unavailable")
+            if specific_symbol == "ETHUSDC":
+                return 1800.0
+            return 0.0
+
+        self.bot.BinanceClient.get_price = _get_price
+
+        self.bot._run_hourly_capital_sync()
+
+        kwargs = self.bot.rpcClient.execute_excess_deposit_transfer.call_args.kwargs
+        self.assertEqual(kwargs["deposit_token_price_usd"], 1800.0)
 
 
 if __name__ == "__main__":

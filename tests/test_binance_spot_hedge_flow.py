@@ -6,7 +6,7 @@ import pytest
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.binance_types import SellExecutionResult
+from domain.models.exchange import SellExecutionResult
 from adapters.exchange.binance.binance_trading_service import BinanceTradingService
 
 
@@ -67,3 +67,41 @@ def test_spot_hedge_wrapper_skips_when_no_positive_diff():
     assert result.reason == "non_positive_diff"
     assert result.submitted is False
     assert result.sell_result is None
+
+
+def test_spot_hedge_non_stable_uses_deposit_usd_price_with_usdc_fallback():
+    client = BinanceTradingService.__new__(BinanceTradingService)
+    client.deposit_token_name = "ETH"
+    client.paired_token_name = "THE"
+
+    def _get_balance(deposit_or_paired, spot_or_futures="spot", specific_symbol=None):
+        if deposit_or_paired == "paired" and spot_or_futures == "spot":
+            return 5.0
+        if deposit_or_paired == "paired" and spot_or_futures == "futures":
+            return -6.5
+        raise AssertionError("unexpected get_balance call")
+
+    price_calls = []
+
+    def _get_price(specific_symbol=None):
+        price_calls.append(specific_symbol)
+        if specific_symbol is None:
+            return 0.005  # THEETH
+        if specific_symbol == "ETHUSDT":
+            raise RuntimeError("ETHUSDT unavailable")
+        if specific_symbol == "ETHUSDC":
+            return 2000.0
+        raise AssertionError(f"unexpected symbol {specific_symbol}")
+
+    client.get_balance = _get_balance
+    client.get_price = _get_price
+    client.market_sell = lambda quantity: (_ for _ in ()).throw(
+        AssertionError("market_sell should not be called in planning test")
+    )
+
+    decision = client.plan_spot_hedge_sell_if_needed(wallet_paired_balance=3.0)
+    assert decision.action == "sell"
+    assert decision.quantity == pytest.approx(1.5)
+    assert decision.notional_usd == pytest.approx(15.0)
+    assert "ETHUSDT" in price_calls
+    assert "ETHUSDC" in price_calls

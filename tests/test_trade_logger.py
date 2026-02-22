@@ -7,7 +7,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters.observability.TradeLogger import TradeLogger
-from core.binance_types import SellExecutionResult
+from domain.models.exchange import SellExecutionResult
 from core.types import BalanceSnapshot, TradeInfo
 
 
@@ -173,3 +173,51 @@ def test_prepare_data_falls_back_to_buy_price_when_mark_price_unavailable():
 
     # fallback to realized_buy_price from TradeInfo
     assert trade_details[7] == pytest.approx(10.0)
+
+
+def test_prepare_data_non_stable_uses_usdc_fallback_for_deposit_price():
+    config = SimpleNamespace(network="BSC", log_dir_path="trade_logs/test.csv")
+    rpc = SimpleNamespace(
+        deposit_token_decimals=18,
+        paired_token_decimals=18,
+    )
+    price_calls = []
+
+    def _get_price(specific_symbol=None):
+        price_calls.append(specific_symbol)
+        if specific_symbol is None:
+            return 10.0
+        if specific_symbol == "BNBUSDT":
+            return 300.0
+        if specific_symbol == "ETHUSDT":
+            raise RuntimeError("ETHUSDT unavailable")
+        if specific_symbol == "ETHUSDC":
+            return 2000.0
+        return 0.0
+
+    exchange = SimpleNamespace(
+        deposit_token_name="ETH",
+        get_price=_get_price,
+    )
+    logger = TradeLogger(exchange, rpc, config)
+    trade_info = _trade_info(gas_receipt={"gasUsed": 120_000})
+    sell_order = SellExecutionResult(
+        sold=10.0,
+        received=110.0,
+        sold_asset="THE",
+        received_asset="ETH",
+        raw=None,
+    )
+
+    trade_details, _ = logger.prepare_data(
+        deposit_amount=1000.0,
+        sell_order=sell_order,
+        trade_info=trade_info,
+        expected_discrepancy_pct=0.0,
+        balance_snapshot=_snapshot(),
+    )
+
+    # pnl column is in USD; with +10 ETH pnl and ETHUSD=2000 -> +20000 USD
+    assert trade_details[14] == pytest.approx(20000.0)
+    assert "ETHUSDT" in price_calls
+    assert "ETHUSDC" in price_calls
