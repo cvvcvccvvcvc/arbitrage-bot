@@ -48,31 +48,25 @@ def _get_gas_token_price_usd(cex, network):
     return cex.get_price(specific_symbol='ETHUSDT')
 
 
-def _compute_scaled_pnl_usd_from_test_sim(
-    sim_v2_test,
-    test_amount,
-    target_amount,
-    binance_price,
-    cex,
-    gas_baseline_usd
-):
-    """
-    Match the main-bot formula:
-    1) compute pnl_pct on test amount
-    2) scale pnl_pct to target amount (USD)
-    """
-    sell_paired_binance = sim_v2_test['paired_returned']
-    get_deposit_binance = sell_paired_binance * binance_price
-    deposit_left = sim_v2_test['deposit_returned'] + get_deposit_binance
-    paired_left = sim_v2_test['paired_returned'] - sell_paired_binance
-    total_value_left = deposit_left + paired_left * binance_price
-    pnl = total_value_left - test_amount
-    pnl_pct = pnl / test_amount if test_amount > 0 else 0.0
+def _effective_sell_price(binance_price, taker_fee):
+    return binance_price * (1 - taker_fee)
 
-    deposit_price_usd = _get_deposit_token_price_usd(cex)
+
+def _compute_trade_pnl(deposit_returned, paired_returned, trade_amount, sell_price):
+    """
+    Compute test-trade PnL in deposit-token units at a provided sell price.
+    """
+    sell_value = paired_returned * sell_price
+    total_value_left = deposit_returned + sell_value
+    pnl = total_value_left - trade_amount
+    pnl_pct = pnl / trade_amount if trade_amount > 0 else 0.0
+    return pnl, pnl_pct
+
+
+def _scale_pnl_to_usd(pnl_pct, target_amount, deposit_price_usd, gas_usd):
     pnl_usd_before_gas = pnl_pct * target_amount * deposit_price_usd
-    pnl_usd_after_gas = pnl_usd_before_gas - gas_baseline_usd
-    return pnl_usd_before_gas, pnl_usd_after_gas, pnl_pct
+    pnl_usd_after_gas = pnl_usd_before_gas - gas_usd
+    return pnl_usd_before_gas, pnl_usd_after_gas
 
 
 def _compute_observed_trade_gas_usd(trade_result, cex, network):
@@ -105,16 +99,10 @@ def _format_signed_usd(value):
     return f"{value:+.8f}"
 
 
-def _raw_discrepancy_pct(pool_price, binance_price):
-    if pool_price <= 0:
+def _discrepancy_pct(base_price, compare_price):
+    if base_price <= 0:
         return 0.0
-    return (binance_price / pool_price - 1) * 100
-
-
-def _net_discrepancy_pct(pool_price, binance_price, taker_fee):
-    if pool_price <= 0:
-        return 0.0
-    return (binance_price * (1 - taker_fee) / pool_price - 1) * 100
+    return (compare_price / base_price - 1) * 100
 
 
 def main():
@@ -194,11 +182,12 @@ def main():
     executed_trades = 0
     while True:
         checks += 1
-        if args.loop:
-            print(f"\n--- Check {checks} ---")
-        else:
-            print(f"\n--- Check {checks} (executed {executed_trades}/{args.trades}) ---")
+        stop_after_iteration = False
         ts = datetime.now().strftime("%H:%M:%S")
+        if args.loop:
+            print(f"\n=== CHECK {checks} [{ts}] ===")
+        else:
+            print(f"\n=== CHECK {checks} [{ts}] (executed {executed_trades}/{args.trades}) ===")
 
         # 1. Pre-trade readings
         spot = rpc.get_price()
@@ -211,27 +200,45 @@ def main():
                 print(f"  Binance price fetch failed: {e}")
                 binance_price = None
 
+        binance_sell_price_net = None
+        if cex is not None and binance_price is not None:
+            binance_sell_price_net = _effective_sell_price(binance_price, cex.taker_fee)
+
+        deposit_token_price_usd = None
+        if cex is not None:
+            try:
+                deposit_token_price_usd = _get_deposit_token_price_usd(cex)
+            except Exception as e:
+                print(f"  WARN: failed to fetch deposit token USD price: {e}")
+
+        print("[MARKET]")
+        print(f"  spot={spot:.6f}  twap={twap:.6f}")
+        if binance_price is not None and binance_sell_price_net is not None:
+            print(
+                f"  binance_net_sell={binance_sell_price_net:.6f}  "
+                f"taker_fee={cex.taker_fee:.6%}"
+            )
+        else:
+            print("  binance=unavailable")
+
         # Entry gate: run expensive simulation + test trade only on sufficient
         # profitable discrepancy between pool and Binance (after taker fee).
         if args.entry_threshold_pct > 0:
-            if cex is None or binance_price is None:
-                print("  SKIP: entry gate enabled but Binance price is unavailable")
+            print("[ENTRY GATE]")
+            if cex is None or binance_sell_price_net is None:
+                print("  SKIP: entry gate enabled but Binance net sell price is unavailable")
                 if args.loop or executed_trades < args.trades:
                     print(f"  Waiting {args.interval}s...")
                     time.sleep(args.interval)
                 continue
 
-            entry_raw_discrepancy = _raw_discrepancy_pct(spot, binance_price)
-            entry_net_discrepancy = _net_discrepancy_pct(spot, binance_price, cex.taker_fee)
+            entry_net_discrepancy = _discrepancy_pct(spot, binance_sell_price_net)
             print(
-                f"[{ts}] ENTRY-CHECK  spot={spot:.6f}  "
-                f"binance={binance_price:.6f}  "
-                f"raw_discrepancy={entry_raw_discrepancy:+.4f}%  "
-                f"net_discrepancy={entry_net_discrepancy:+.4f}%  "
+                f"  net_discrepancy_vs_spot={entry_net_discrepancy:+.4f}%  "
                 f"threshold={args.entry_threshold_pct:.4f}%"
             )
             if entry_net_discrepancy < args.entry_threshold_pct:
-                print("  SKIP: discrepancy below threshold, no simulations/tx")
+                print("  SKIP: net discrepancy below threshold, no simulation/trade")
                 if args.loop or executed_trades < args.trades:
                     print(f"  Waiting {args.interval}s...")
                     time.sleep(args.interval)
@@ -251,28 +258,25 @@ def main():
             except Exception as e:
                 print(f"  v2 failed: {e}")
 
-        print(f"[{ts}] PRE-TRADE  spot={spot:.6f}  twap={twap:.6f}", end="")
-        if binance_price is not None:
-            print(f"  binance={binance_price:.6f}")
-        else:
-            print()
-        print(f"  predictions:  v1_analytical={v1_price:.6f}  ", end="")
+        print("[PREDICTIONS]")
+        print(f"  v1_analytical={v1_price:.6f}", end="")
         if v2_price is not None:
-            print(f"v2_ethcall={v2_price:.6f}")
+            print(f"  v2_ethcall={v2_price:.6f}")
         else:
-            print("v2_ethcall=N/A")
-        if binance_price is not None:
-            disc_spot = (binance_price / spot - 1) * 100 if spot else 0.0
-            disc_v1 = (binance_price / v1_price - 1) * 100 if v1_price else 0.0
+            print("  v2_ethcall=N/A")
+
+        if binance_sell_price_net is not None:
+            disc_spot = _discrepancy_pct(spot, binance_sell_price_net)
+            disc_v1 = _discrepancy_pct(v1_price, binance_sell_price_net)
             if v2_price is not None:
-                disc_v2 = (binance_price / v2_price - 1) * 100 if v2_price else 0.0
+                disc_v2 = _discrepancy_pct(v2_price, binance_sell_price_net)
                 print(
-                    f"  binance disc: vs_spot={disc_spot:+.4f}%  "
+                    f"  net_discrepancy: vs_spot={disc_spot:+.4f}%  "
                     f"vs_v1={disc_v1:+.4f}%  vs_v2={disc_v2:+.4f}%"
                 )
             else:
                 print(
-                    f"  binance disc: vs_spot={disc_spot:+.4f}%  "
+                    f"  net_discrepancy: vs_spot={disc_spot:+.4f}%  "
                     f"vs_v1={disc_v1:+.4f}%  vs_v2=N/A"
                 )
 
@@ -281,55 +285,49 @@ def main():
         sim_discrepancy_pct = None
         sim_pnl_usd_before_gas = None
         sim_pnl_usd_after_gas = None
-        if cex is not None and binance_price is not None:
+        sim_pnl_pct = None
+        if cex is not None and binance_sell_price_net is not None:
+            print("[SIMULATION PNL]")
             if v2_sim is None:
-                print("  potential P&L (v2): N/A (v2 simulation unavailable)")
+                print("  N/A: v2 simulation unavailable")
             else:
-                sim_raw_discrepancy_pct = _raw_discrepancy_pct(
+                sim_discrepancy_pct = _discrepancy_pct(
                     v2_price,
-                    binance_price
+                    binance_sell_price_net
                 )
-                sim_discrepancy_pct = _net_discrepancy_pct(
-                    v2_price,
-                    binance_price,
-                    cex.taker_fee
-                )
-                sim_pnl_usd_before_gas, sim_pnl_usd_after_gas, sim_pnl_pct = _compute_scaled_pnl_usd_from_test_sim(
-                    sim_v2_test=v2_sim,
-                    test_amount=trade_amount,
-                    target_amount=pnl_amount,
-                    binance_price=binance_price,
-                    cex=cex,
-                    gas_baseline_usd=last_gas_total_cost_usd
+                _, sim_pnl_pct = _compute_trade_pnl(
+                    deposit_returned=v2_sim['deposit_returned'],
+                    paired_returned=v2_sim['paired_returned'],
+                    trade_amount=trade_amount,
+                    sell_price=binance_sell_price_net
                 )
                 print(
-                    f"  potential P&L (scaled): test_amount={trade_amount}  "
-                    f"target_amount={pnl_amount}  pnl_pct={sim_pnl_pct:+.6%}"
+                    f"  net_discrepancy_vs_binance={sim_discrepancy_pct:+.4f}%  "
+                    f"sim_pnl_pct={sim_pnl_pct:+.6%}"
                 )
-                print(
-                    f"  potential P&L (v2, amount={pnl_amount}): "
-                    f"gross=${_format_signed_usd(sim_pnl_usd_before_gas)}  "
-                    f"after_gas=${_format_signed_usd(sim_pnl_usd_after_gas)}  "
-                    f"(gas baseline ${last_gas_total_cost_usd:.4f})"
-                )
-                print(
-                    f"  v2 simulated discrepancy vs Binance: "
-                    f"raw={sim_raw_discrepancy_pct:+.4f}%  "
-                    f"net={sim_discrepancy_pct:+.4f}%"
-                )
-                if sim_discrepancy_pct < 0:
-                    print(
-                        "  note: net discrepancy is negative for simulated test trade, "
-                        "so expected P&L is negative"
+                if deposit_token_price_usd is not None:
+                    sim_pnl_usd_before_gas, sim_pnl_usd_after_gas = _scale_pnl_to_usd(
+                        pnl_pct=sim_pnl_pct,
+                        target_amount=pnl_amount,
+                        deposit_price_usd=deposit_token_price_usd,
+                        gas_usd=last_gas_total_cost_usd
                     )
+                    print(
+                        f"  scaled_pnl(amount={pnl_amount}): "
+                        f"gross=${_format_signed_usd(sim_pnl_usd_before_gas)}  "
+                        f"after_gas=${_format_signed_usd(sim_pnl_usd_after_gas)}  "
+                        f"(gas baseline ${last_gas_total_cost_usd:.4f})"
+                    )
+                else:
+                    print("  scaled_pnl: N/A (deposit token USD price unavailable)")
                 if trade_amount != pnl_amount:
                     print(
-                        "  note: P&L is scaled from test-trade simulation "
-                        "(main-bot style), without second full-size simulation"
+                        "  note: scaled from test-size simulation; full-size trade not simulated"
                     )
 
         # 2. Execute real trade
-        print(f"  Executing trade ({trade_amount} {config.deposit_token_name})...")
+        print("[EXECUTION]")
+        print(f"  executing trade ({trade_amount} {config.deposit_token_name})")
         try:
             trade_result = rpc.trade(trade_amount)
         except Exception as e:
@@ -344,40 +342,69 @@ def main():
         v1_err = (v1_price / actual_price - 1) * 100
         v2_err = (v2_price / actual_price - 1) * 100 if v2_price else None
 
-        print(f"  ACTUAL realized={actual_price:.6f}")
-        print(f"  v1 error: {v1_err:+.4f}%  ", end="")
-        if v2_err is not None:
-            print(f"v2 error: {v2_err:+.4f}%")
-        else:
-            print("v2 error: N/A")
-        if binance_price is not None:
-            disc_actual_raw = (binance_price / actual_price - 1) * 100 if actual_price else 0.0
-            disc_actual_net = (
-                (binance_price * (1 - cex.taker_fee) / actual_price - 1) * 100
-                if actual_price else 0.0
-            )
-            print(
-                f"  binance disc vs ACTUAL: raw={disc_actual_raw:+.4f}%  "
-                f"net={disc_actual_net:+.4f}%"
-            )
+        actual_gas_trade_usd = None
         if cex is not None:
             try:
-                last_gas_total_cost_usd = _compute_observed_trade_gas_usd(
+                actual_gas_trade_usd = _compute_observed_trade_gas_usd(
                     trade_result=trade_result,
                     cex=cex,
                     network=config.network
                 )
-                print(
-                    f"  observed gas baseline for next checks: "
-                    f"${last_gas_total_cost_usd:.4f}"
-                )
+                last_gas_total_cost_usd = actual_gas_trade_usd
             except Exception as e:
                 print(f"  WARN: failed to update gas baseline: {e}")
+
+        disc_actual_net = None
+        actual_pnl_usd_before_gas = None
+        actual_pnl_usd_after_gas = None
+        actual_pnl_pct = None
+        if binance_sell_price_net is not None:
+            disc_actual_net = _discrepancy_pct(actual_price, binance_sell_price_net)
+            actual_deposit_returned = trade_result.deposit_returned / 10**rpc.deposit_token_decimals
+            actual_paired_returned = trade_result.paired_returned / 10**rpc.paired_token_decimals
+            _, actual_pnl_pct = _compute_trade_pnl(
+                deposit_returned=actual_deposit_returned,
+                paired_returned=actual_paired_returned,
+                trade_amount=trade_amount,
+                sell_price=binance_sell_price_net
+            )
+            if deposit_token_price_usd is not None:
+                actual_pnl_usd_before_gas, actual_pnl_usd_after_gas = _scale_pnl_to_usd(
+                    pnl_pct=actual_pnl_pct,
+                    target_amount=pnl_amount,
+                    deposit_price_usd=deposit_token_price_usd,
+                    gas_usd=actual_gas_trade_usd or 0.0
+                )
+
+        print("[RESULT]")
+        print(f"  actual_realized={actual_price:.6f}")
+        print(f"  model_error: v1={v1_err:+.4f}%  ", end="")
+        if v2_err is not None:
+            print(f"v2={v2_err:+.4f}%")
+        else:
+            print("v2=N/A")
+        if disc_actual_net is not None:
+            print(f"  net_discrepancy_vs_actual={disc_actual_net:+.4f}%")
+        if actual_pnl_pct is not None:
+            print(f"  actual_pnl_pct(test_amount={trade_amount})={actual_pnl_pct:+.6%}")
+        if actual_pnl_usd_before_gas is not None and actual_pnl_usd_after_gas is not None:
+            print(
+                f"  actual_scaled_pnl(amount={pnl_amount}): "
+                f"gross=${_format_signed_usd(actual_pnl_usd_before_gas)}  "
+                f"after_gas=${_format_signed_usd(actual_pnl_usd_after_gas)}"
+            )
+        if actual_gas_trade_usd is not None:
+            print(f"  observed_gas_this_trade=${actual_gas_trade_usd:.4f}")
+            print(f"  gas_baseline_for_next_checks=${last_gas_total_cost_usd:.4f}")
+
+        if disc_actual_net is not None and disc_actual_net > 0:
+            print("  STOP: net discrepancy vs ACTUAL is positive; stopping after this iteration")
+            stop_after_iteration = True
 
         results.append({
             'spot': spot,
             'twap': twap,
-            'binance': binance_price,
+            'binance_net': binance_sell_price_net,
             'v1': v1_price,
             'v2': v2_price,
             'actual': actual_price,
@@ -385,9 +412,13 @@ def main():
             'v2_err': v2_err,
             'sim_discrepancy': sim_discrepancy_pct,
             'sim_pnl_usd_after_gas': sim_pnl_usd_after_gas,
+            'actual_discrepancy_net': disc_actual_net,
+            'actual_pnl_usd_after_gas': actual_pnl_usd_after_gas,
         })
         executed_trades += 1
 
+        if stop_after_iteration:
+            break
         if not args.loop and executed_trades >= args.trades:
             break
         if args.loop or executed_trades < args.trades:
@@ -399,14 +430,24 @@ def main():
         print("\n" + "=" * 100)
         print("SUMMARY")
         print("=" * 100)
-        print(f"{'#':>3} {'spot':>10} {'twap':>10} {'binance':>10} {'v1_pred':>10} {'v2_pred':>10} {'actual':>10} {'v1_err':>10} {'v2_err':>10} {'sim_pnl$':>10}")
+        print(
+            f"{'#':>3} {'spot':>10} {'twap':>10} {'bin_net':>10} "
+            f"{'v1_pred':>10} {'v2_pred':>10} {'actual':>10} "
+            f"{'net_d%':>10} {'v1_err':>10} {'v2_err':>10} "
+            f"{'sim_pnl$':>10} {'act_pnl$':>10}"
+        )
         for j, r in enumerate(results):
             v2_str = f"{r['v2']:.6f}" if r['v2'] else "N/A"
             v2_err_str = f"{r['v2_err']:+.4f}%" if r['v2_err'] is not None else "N/A"
-            binance_str = f"{r['binance']:.6f}" if r['binance'] is not None else "N/A"
+            binance_str = f"{r['binance_net']:.6f}" if r['binance_net'] is not None else "N/A"
+            net_d_str = f"{r['actual_discrepancy_net']:+.4f}%" if r['actual_discrepancy_net'] is not None else "N/A"
             sim_pnl_str = _format_signed_usd(r['sim_pnl_usd_after_gas'])
-            print(f"{j+1:>3} {r['spot']:>10.6f} {r['twap']:>10.6f} {binance_str:>10} {r['v1']:.6f} "
-                  f"{v2_str:>10} {r['actual']:>10.6f} {r['v1_err']:>+10.4f}% {v2_err_str:>10} {sim_pnl_str:>10}")
+            actual_pnl_str = _format_signed_usd(r['actual_pnl_usd_after_gas'])
+            print(
+                f"{j+1:>3} {r['spot']:>10.6f} {r['twap']:>10.6f} {binance_str:>10} {r['v1']:.6f} "
+                f"{v2_str:>10} {r['actual']:>10.6f} {net_d_str:>10} "
+                f"{r['v1_err']:>+10.4f}% {v2_err_str:>10} {sim_pnl_str:>10} {actual_pnl_str:>10}"
+            )
 
         v1_errs = [r['v1_err'] for r in results]
         v2_errs = [r['v2_err'] for r in results if r['v2_err'] is not None]
