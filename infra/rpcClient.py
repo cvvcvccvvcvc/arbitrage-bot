@@ -339,60 +339,92 @@ class rpcClient:
         else:
             logger.info(f'Нет токенов. Нечего заводить')
 
-    def send_excess_deposit_to_binance(self, max_deposit_amnt, deposit_token_price_usd=None):
+    def send_excess_deposit_to_binance(
+        self,
+        max_deposit_amnt,
+        deposit_token_price_usd=None,
+        threshold_usd=50,
+        flush_tail_below_threshold=False
+    ):
         """
         Send excess deposit tokens to Binance if wallet exceeds capital policy.
 
         Args:
             max_deposit_amnt: Maximum deposit token amount per capital policy (in USD)
             deposit_token_price_usd: Price of deposit token in USD (required for non-stablecoin deposits)
+            threshold_usd: Minimum USD excess required to trigger transfer
+            flush_tail_below_threshold: If True, also send leftover if post-transfer
+                wallet remainder is below threshold_usd.
 
         Returns:
             bool: True if tokens were sent, False otherwise
         """
         # Get current wallet balance
         wallet_balance_with_decimals = self.get_balance('deposit')
-        wallet_balance = wallet_balance_with_decimals / 10**self.deposit_token_decimals
+        wallet_balance_token = wallet_balance_with_decimals / 10**self.deposit_token_decimals
 
         # Convert max_deposit if non-stable deposit token (e.g., ETH, wS)
         effective_max = max_deposit_amnt
         if self.deposit_token_name not in ['USDT', 'USDC']:
             if deposit_token_price_usd is None:
                 raise ValueError(f"deposit_token_price_usd required for non-stablecoin deposit token {self.deposit_token_name}")
-            wallet_balance = wallet_balance * deposit_token_price_usd
+            wallet_balance_usd = wallet_balance_token * deposit_token_price_usd
         else:
             deposit_token_price_usd = 1.0
+            wallet_balance_usd = wallet_balance_token
 
         # Calculate excess
-        excess = wallet_balance - effective_max
-        threshold = 50  # Only send if excess > $50 to avoid gas waste on tiny amounts
+        excess_usd = wallet_balance_usd - effective_max
 
-        if excess > threshold:
-            # Send excess to Binance
-            # Use raw balance when sending full amount to avoid float precision issues
-            if effective_max == 0:
-                amount_with_decimals = wallet_balance_with_decimals
-            else:
-                amount_with_decimals = int(excess / deposit_token_price_usd * 10**self.deposit_token_decimals)
-                # Safety check: never exceed actual balance
-                amount_with_decimals = min(amount_with_decimals, wallet_balance_with_decimals)
+        # Policy target is zero + flush enabled => flush all even if below threshold.
+        if flush_tail_below_threshold and effective_max == 0 and wallet_balance_with_decimals > 0:
+            amount_with_decimals = wallet_balance_with_decimals
+            sent_usd = wallet_balance_usd
+        else:
+            if excess_usd <= threshold_usd:
+                logger.debug(
+                    f'[Capital Policy] No excess to send '
+                    f'(wallet: {wallet_balance_usd:.2f}, policy: {effective_max:.2f}, '
+                    f'threshold: {threshold_usd:.2f})'
+                )
+                return False
 
-            transfer_func = self.deposit_token_contract.functions.transfer(
-                self.DEPOSIT_ADDRESS,
-                amount_with_decimals
-            )
-            receipt = self._build_sign_send(transfer_func)
-            logger.info(
-                f'[Capital Policy] Sent {excess:.2f} {self.deposit_token_name} excess to Binance '
-                f'(wallet: {wallet_balance:.2f}, policy: {effective_max:.2f})'
-            )
-            return True
+            send_usd = excess_usd
+            if flush_tail_below_threshold:
+                remainder_usd = wallet_balance_usd - send_usd
+                if 0 < remainder_usd < threshold_usd:
+                    send_usd += remainder_usd
 
-        logger.debug(
-            f'[Capital Policy] No excess to send '
-            f'(wallet: {wallet_balance:.2f}, policy: {effective_max:.2f})'
+            # Safety bounds
+            send_usd = min(send_usd, wallet_balance_usd)
+            if send_usd <= 0:
+                logger.debug(
+                    f'[Capital Policy] No excess to send '
+                    f'(wallet: {wallet_balance_usd:.2f}, policy: {effective_max:.2f})'
+                )
+                return False
+
+            amount_with_decimals = int(send_usd / deposit_token_price_usd * 10**self.deposit_token_decimals)
+            amount_with_decimals = min(amount_with_decimals, wallet_balance_with_decimals)
+            if amount_with_decimals <= 0:
+                logger.debug(
+                    f'[Capital Policy] Calculated transfer amount is zero '
+                    f'(wallet: {wallet_balance_usd:.2f}, policy: {effective_max:.2f})'
+                )
+                return False
+            sent_usd = amount_with_decimals / 10**self.deposit_token_decimals * deposit_token_price_usd
+
+        transfer_func = self.deposit_token_contract.functions.transfer(
+            self.DEPOSIT_ADDRESS,
+            amount_with_decimals
         )
-        return False
+        _ = self._build_sign_send(transfer_func)
+        logger.info(
+            f'[Capital Policy] Sent {sent_usd:.2f} {self.deposit_token_name} excess to Binance '
+            f'(wallet: {wallet_balance_usd:.2f}, policy: {effective_max:.2f}, '
+            f'threshold: {threshold_usd:.2f}, flush_tail={flush_tail_below_threshold})'
+        )
+        return True
 
     def get_total_amounts_in_vault(self):
         if self.t0_deposit:
