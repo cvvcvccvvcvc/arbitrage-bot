@@ -19,9 +19,9 @@
 | Field | Type | Description |
 |-------|------|-------------|
 | `deposit_token_amount` | str/float | `"full"` (use all wallet balance) or fixed amount |
-| `test_deposit_token_amount` | float | Small amount for testing |
+| `test_deposit_token_amount` | float | Simulation amount used in plan-phase v2 simulation |
 | `min_expected_pnl` | float | Minimum simulated PnL (USD) to execute trade |
-| `discrepancy_global_threshold` | float | Min discrepancy % to consider trading |
+| `discrepancy_global_threshold` | float | Entry gate threshold for signed discrepancy (`signed_discrepancy > threshold`) |
 | `deposit_ratio_thershold` | float | Max vault deposit ratio (note: typo in field name) |
 | `max_deposit_amnt` | int | Initial max deposit amount (USD), overridden by capital policy |
 

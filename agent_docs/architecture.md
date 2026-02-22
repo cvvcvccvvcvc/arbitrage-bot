@@ -4,12 +4,26 @@
 
 The bot runs a continuous loop: `run_forever()` -> `step()`.
 
-Each step:
-1. **Periodic reserve adjustment** (hourly) — send excess deposit tokens from wallet to Binance
-2. **Pre-trade checks** — price stream health, volatility, TWAP, deposit ratio, discrepancy
-3. **Simulate trade** via `eth_call` (free, no gas) — predict exact PnL
-4. **Execute real trade** if simulated PnL >= `min_expected_pnl`
-5. **Log results** to CSV
+Each iteration:
+1. **Periodic reserve adjustment** (hourly) — send excess deposit tokens from wallet to Binance under capital policy.
+2. **Pre-trade operational checks** (`pre_trade_things`) — volatility/TWAP gate, deposit ratio gate, reset/rebalance state, wallet minimum checks.
+3. **Plan phase** (`build_trade_plan`) — market snapshot, signed discrepancy gate, simulation, scaled PnL gate.
+4. **Action phase** (`execute_trade`) — real trade execution only if plan is accepted and action is enabled.
+5. **Logging** — block-structured plan logs + post-trade CSV logging.
+
+## Plan / Action Contract
+
+The production bot follows the same semantic model as `scripts/test_predictions.py`:
+
+- Use **net Binance sell price**: `binance_net_sell = binance_price * (1 - taker_fee)`.
+- Use **pool spot** as entry gate base price.
+- Use **signed discrepancy** (can be negative):
+  `signed_discrepancy_pct = (binance_net_sell / pool_spot - 1) * 100`.
+- Enter simulation only if `signed_discrepancy_pct > discrepancy_global_threshold`.
+- Scale simulation PnL from test amount to full wallet deposit amount.
+- Apply PnL gate: `scaled_pnl_after_gas_usd >= min_expected_pnl`.
+
+This keeps decision math deterministic and isolated from execution side effects.
 
 ## Capital Placement
 
@@ -18,73 +32,57 @@ Two locations hold capital:
 | Location | Token | Purpose |
 |----------|-------|---------|
 | On-chain wallet | Deposit token (USDC/USDT/ETH) | Fund vault deposits |
-| Binance spot | Paired token (THE/AVNT/S) | Instant selling inventory |
+| Binance spot | Paired token (THE/AVNT/S) | Instant sell inventory |
 
-**Why split?** On-chain deposit+withdraw takes a block (~3s). Binance sell is instant. Pre-positioned inventory enables atomic arb without waiting.
+Why split: on-chain deposit+withdraw takes a block; Binance sell is immediate. Pre-positioned inventory reduces execution latency.
 
-## Arbitrage Mechanics
+## Simulation-First Decisioning
 
-```
-1. Deposit USDC into ICHI vault  →  vault converts part to THE (at pool price)
-2. Withdraw LP tokens            →  get back: less USDC + some THE
-3. Sell THE on Binance spot      →  at higher Binance price
+`build_trade_plan()` runs `simulate_trade()` (eth_call + state overrides) only after discrepancy gate passes:
+1. Simulate `deposit()` -> get shares
+2. Simulate `withdraw(shares)` with state overrides -> get returned amounts
+3. Compute simulation PnL percent from returned amounts + `binance_net_sell`
+4. Scale to full wallet target amount and subtract gas baseline
+5. Accept/reject plan using configured PnL gate
 
-Profit = (Binance sell price - pool buy price) * quantity - gas - fees
-```
+No gas is spent during this simulation phase.
 
-The "pool price" is implicit — it's the effective rate at which the vault converts deposit→paired tokens.
+## Rebalancing and Recovery
 
-## Simulation-First Approach
+`reset_state()` handles operational cleanup:
+- gas top-up checks
+- LP cleanup (withdraw lingering shares, attempt paired sell)
+- hedge/spot maintenance
+- reserve health check and optional rebalance
 
-Before every real trade, the bot simulates via `eth_call` with state overrides:
-1. Simulate `deposit()` → get shares minted
-2. Simulate `withdraw(shares)` with overridden vault balances → get returned amounts
-3. Calculate expected PnL including Binance price, fees, and gas costs
-4. Only execute if `sim_pnl_usd >= min_expected_pnl`
-
-This replaces the old safe_mode/test_trade approach. No on-chain gas is spent on simulation.
+`rebalance()` moves assets between wallet and Binance to restore required reserves.
 
 ## Futures Hedging
 
-The bot maintains a futures SHORT position to reduce directional price risk:
-- Hedge size ≈ total paired token exposure (spot + wallet)
-- `sell_spot_if_needed()`: sells excess spot when `spot + wallet + futures_position > threshold`
-- `futures_share` config controls spot/futures capital allocation (e.g., 0.5 = 50/50)
-
-## Rebalancing
-
-`reset_state()` handles:
-- **Gas management**: Auto-buy gas token (BNB/S) if wallet balance < $1.50
-- **LP cleanup**: Withdraw any lingering LP tokens from failed trades
-- **Hedge maintenance**: Sell excess paired tokens to maintain futures short
-- **Reserve validation**: Ensure both wallet and Binance have sufficient funds
-
-`rebalance()` handles:
-- Transfer paired tokens from wallet → Binance (replenish sell inventory)
-- Withdraw deposit tokens from Binance → wallet (replenish deposit capital)
+The bot keeps futures short exposure aligned with spot + wallet paired holdings:
+- `sell_spot_if_needed()` reduces excess spot exposure
+- `futures_share` controls spot/futures split target
 
 ## Capital Policy
 
-Runtime capital limits without bot restart:
-- Policy file: `/shared/capital_targets.json` (or `CAPITAL_TARGETS_PATH` env var)
-- Maps pair → max deposit amount in USD
-- Setting target to 0 immediately disables trading
-- Changes > 10% trigger update; checked every 60s
-- Enforced in `send_excess_deposit_to_binance()` — excess beyond policy limit sent to Binance
+Runtime limits (no restart required):
+- Source: `/shared/capital_targets.json` or `CAPITAL_TARGETS_PATH`
+- Pair target set to `0` disables trading
+- Changes >10% are applied by the bot while running
 
 ## Component Wiring
 
-```
-main.py → runner.py:run_bot()
-  ├── config.py:load_bot_config()     → BotConfig
-  ├── PriceWindow(maxlen=5000)        → shared price storage
-  ├── BinancePriceStream(config)      → WebSocket aggTrade feed
-  ├── VolatilityService(price_window) → vol & TWAP computation
-  ├── Scheduler(config)               → delay management
-  ├── BinanceClient(config)           → CEX operations
-  ├── rpcClient(config)               → on-chain operations
-  ├── TradeLogger(cex, rpc, config)   → PnL logging
-  └── ArbBot(all above)               → orchestrates everything
+```text
+main.py -> runner.py:run_bot()
+  |- config.py:load_bot_config()     -> BotConfig
+  |- PriceWindow(maxlen=5000)        -> shared price storage
+  |- BinancePriceStream(config)      -> WebSocket aggTrade feed
+  |- VolatilityService(price_window) -> volatility & TWAP
+  |- Scheduler(config)               -> delay management
+  |- BinanceClient(config)           -> CEX operations
+  |- rpcClient(config)               -> on-chain operations
+  |- TradeLogger(cex, rpc, config)   -> PnL/trade logging
+  `- ArbBot(all above)               -> orchestration
 ```
 
 Signal handlers (SIGINT/SIGTERM) call `bot.stop()` for graceful shutdown.

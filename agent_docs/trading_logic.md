@@ -1,101 +1,123 @@
 # Trading Logic — infra/bot.py
 
-The `ArbBot` class (~780 lines) contains virtually all trading logic.
+`ArbBot` is the orchestration layer for pre-checks, planning, and execution.
 
-## step() — Main Trading Iteration
+## step() — Thin Orchestration
 
 ```python
 def step(self):
-    # 1. Hourly: send excess deposit to Binance (capital policy enforcement)
-    # 2. pre_trade_things() → returns (stop: bool, discrepancy: float)
-    # 3. Determine deposit amount ("full" = wallet balance, or fixed amount)
-    # 4. simulate_trade() via eth_call → sim_pnl_usd
-    # 5. Skip if sim_pnl_usd < min_expected_pnl
-    # 6. real_trade() → TradeInfo + Binance sell result
-    # 7. TradeLogger.log_trade() → logs CSV, returns no_wait flag
+    # 1) Periodic reserve adjustment (hourly)
+    # 2) pre_trade_things() -> stop: bool
+    # 3) build_trade_plan(wallet_deposit_with_decimals) -> TradePlanDecision
+    # 4) if rejected: long_wait
+    # 5) if accepted and action enabled: execute_trade(plan)
 ```
 
-## pre_trade_things() — All Pre-trade Checks
+Key behavior:
+- Planning errors are handled as safe rejects (`long_wait=True`).
+- If `enable_action_execution` is absent/false, accepted plans are logged but not executed.
 
-Returns `(stop: bool, discrepancy: float)`. If `stop=True`, step() returns early.
+## pre_trade_things() — Operational Guards
 
-1. `price_stream.ensure_running()` — restart WebSocket if needed
-2. `capital_policy.check_for_updates()` — reload limits from JSON
-3. First step: sleep `longest_twap` seconds to fill price window
-4. Compute volatility & TWAP via `vol_service.compute()`
-5. `evaluate_volatility_conditions()` — skip if high vol or downtrend
-6. Check deposit ratio in vault < `deposit_ratio_thershold` (note: typo in config field name)
-7. `reset_state()` — gas, LP cleanup, hedge rebalance
-8. Check wallet has enough deposit tokens (`> min_deposit_wallet_to_rebalance`)
-9. Get pool price via `rpcClient.get_price()`
-10. Get Binance price via `BinanceClient.get_price()`
-11. `calculate_discrepancy()` — skip if `<= discrepancy_global_threshold`
+Returns `True` to stop current step early.
 
-Sets flags: `long_wait`, `short_wait`, `no_wait` for scheduler delay after step.
+Checks sequence:
+1. Capital policy hot-reload check
+2. Volatility/TWAP gate (unless `skip_vol_check=true`)
+3. Deposit-ratio gate (`deposit_ratio_thershold`)
+4. `reset_state()` when balances changed/unknown
+5. Wallet minimum check (`wallet_deposit >= test_deposit_token_amount`)
+6. Reserve recovery path when rebalance state is bad
 
-## simulate_trade(deposit_amount, binance_price)
+This method performs maintenance side effects; trade decision formulas are not here.
 
-Free simulation via `eth_call` with state overrides (no gas spent):
+## build_trade_plan(wallet_deposit_with_decimals) -> TradePlanDecision
 
-1. **Simulate deposit**: `eth_call` on vault `deposit()` → get shares minted
-2. **Compute state overrides**: Override vault's `_balances[bot]` and `_totalSupply` storage slots to include the minted shares
-3. **Simulate withdraw**: `eth_call` on vault `withdraw(shares)` with overrides → get (deposit_returned, paired_returned)
-4. **Calculate PnL**:
-   - `net_cost = deposit_amount - deposit_returned`
-   - `realized_price = net_cost / paired_returned`
-   - `binance_proceeds = paired_returned * binance_price * (1 - taker_fee)`
-   - `pnl = (deposit_returned + binance_proceeds) - deposit_amount`
-   - Converted to USD, subtracts `TradeLogger.last_gas_total_cost`
+Plan-phase method (decision only, no real trade execution).
 
-**Storage slot discovery** (`_discover_vault_slots()`):
-- Brute-force finds `_totalSupply` slot by comparing stored values
-- Assumes OpenZeppelin ERC20 layout: `_balances` at `(supply_slot - 2)`
-- Verified via test simulation at bot startup
+### 1) Market snapshot
+- `pool_spot_price = rpc.get_price()`
+- `binance_price = cex.get_price()`
+- `binance_net_sell = binance_price * (1 - taker_fee)`
+- `signed_discrepancy_vs_spot = (binance_net_sell / pool_spot - 1) * 100`
 
-## real_trade(deposit_token_amount) → (TradeInfo, dict)
+### 2) Entry gate
+- Gate condition: `signed_discrepancy_vs_spot > discrepancy_global_threshold`
+- Negative discrepancy is preserved and logged (not clamped to zero).
 
-1. Calls `rpcClient.trade(amount)` — on-chain deposit+withdraw cycle
-2. Uses `plan_orders()` to decide order strategy:
-   - **single**: enough Binance inventory, one market sell
-   - **split**: partial inventory, sell what's available + rebalance + sell rest
-   - **wait_then_single**: insufficient for either leg, rebalance first then sell all
-3. Calls `BinanceClient.market_sell(quantity)`
-4. Returns `TradeInfo` (amounts, receipts) and sell order details
+### 3) Simulation (v2)
+- Simulation amount is `config.test_deposit_token_amount` (converted to base units).
+- Calls `simulate_trade(sim_amount_with_decimals)`.
+- Uses returned values to compute simulation percent PnL:
+  `sim_pnl_pct = (deposit_returned + paired_returned * binance_net_sell) / sim_amount - 1`
 
-## run_forever()
+### 4) Scale to wallet target
+- `wallet_target_amount` = full wallet deposit balance (decimals-aware conversion).
+- USD scaling:
+  - `gross_usd = sim_pnl_pct * wallet_target_amount * deposit_price_usd`
+  - `after_gas_usd = gross_usd - TradeLogger.last_gas_total_cost`
 
-```python
-def run_forever(self):
-    while not self.stop_event.is_set():
-        step()
-        scheduler.regular_delay(no_wait, long_wait, short_wait, stop_event)
-        # Reset wait flags
-```
+### 5) PnL gate
+- Accept iff `after_gas_usd >= min_expected_pnl`.
 
-## Key State Variables
+### 6) Plan output
+Returns `TradePlanDecision` with:
+- `accepted`
+- `skip_reason` (`below_discrepancy_threshold`, `simulation_failed`, `below_min_expected_pnl`, ...)
+- `market: MarketSnapshot`
+- `simulation: SimulationResult | None`
 
-| Variable | Type | Purpose |
-|----------|------|---------|
-| `stop_event` | threading.Event | Graceful shutdown signal |
-| `balance_state` | str/bool | 'ok', 'changed', or False (error) |
-| `zero_discrep_counter` | int | Consecutive zero-discrepancy steps |
-| `long_wait` / `short_wait` / `no_wait` | bool | Scheduler delay flags |
-| `first_step` | bool | First iteration (triggers initial wait) |
-| `last_vol` / `last_twap` | float | Cached volatility/TWAP values |
-| `max_deposit_amnt` | property | From capital policy (runtime-updatable) |
+## Plan Log Contract
 
-## Discrepancy Calculation
+`build_trade_plan()` logs readable blocks:
+- `[MARKET]`
+- `[ENTRY GATE]`
+- `[SIMULATION]`
+- `[PLAN PNL]`
+- `[PLAN RESULT]`
 
-Via `core.calculators.calculate_discrepancy()`:
-```
-net_binance_price = binance_price * (1 - taker_fee)
-tradeable = net_binance_price > pool_price
-discrepancy = (net_binance_price / pool_price - 1) * 100  # percentage
-```
+This avoids raw/net ambiguity in decision logs.
 
-## Deposit Ratio Check
+## simulate_trade(deposit_amount_with_decimals)
 
-```python
-deposit_ratio = deposit_amount / (paired_amount * price + deposit_amount)
-```
-High ratio (>= threshold) correlates with losses — vault is imbalanced, skip trading.
+Pure simulation of vault cycle via `eth_call` and state overrides.
+
+Returns:
+- `realized_price`
+- `deposit_returned_h`
+- `paired_returned_h`
+
+No scaling and no gating in this method; those are plan-phase responsibilities.
+
+## execute_trade(plan)
+
+Action-phase execution only:
+1. Select amount:
+   - `'full'` -> full wallet base units
+   - fixed amount -> convert to base units
+2. Run `real_trade(amount_with_decimals)`
+3. Log via `TradeLogger.log_trade(...)` using expected discrepancy from plan
+
+No plan math is recomputed here.
+
+## real_trade(deposit_token_amount_with_decimals)
+
+Executes deposit->withdraw->Binance sell path with balance-aware order handling:
+- single sell
+- split sell with interim rebalance
+- wait-for-rebalance then single sell
+
+Returns `(TradeInfo, deal_result)`.
+
+## State & Delay Flags
+
+| Variable | Purpose |
+|----------|---------|
+| `balance_state` | reserve state (`ok`, `changed`, `False`) |
+| `long_wait` / `short_wait` / `no_wait` | scheduler delays |
+| `first_step` | warmup gating for volatility window |
+| `last_vol` / `last_twap` | cached market metrics |
+
+## Helper: check_trading_possibility()
+
+Uses `core.calculators.calculate_discrepancy()` and returns signed discrepancy percent.

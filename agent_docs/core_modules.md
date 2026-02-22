@@ -1,99 +1,110 @@
 # Core Modules
 
-## core/calculators.py — Pure Functions
+## core/calculators.py — Pure Utility Calculations
 
-Four stateless, side-effect-free functions used by bot.py:
+Stateless helper functions used across bot components.
 
-### calculate_discrepancy(pool_price, binance_price, taker_fee) → DiscrepancyResult
-```
+### calculate_discrepancy(pool_price, binance_price, taker_fee) -> DiscrepancyResult
+
+```python
 net_binance = binance_price * (1 - taker_fee)
-tradeable = net_binance > pool_price
-discrepancy = (net_binance / pool_price - 1) * 100
+discrepancy = (net_binance / pool_price - 1) * 100  # signed
+is_tradeable = discrepancy > 0
 ```
 
-### evaluate_volatility_conditions(volatility, vol_threshold, price, twap, twap_drawdown_limit) → VolatilityCheck
-- Skip if `volatility == 0` (no data)
-- Skip if `volatility >= vol_threshold` (too volatile)
-- Skip if `(price - twap) / price < twap_drawdown_limit` (downtrend)
-- Otherwise: ok to trade
+Notes:
+- `discrepancy_pct` is signed (`<0`, `=0`, `>0`), not clamped.
+- If `pool_price <= 0`, returns non-tradeable with `0.0` discrepancy.
 
-### calculate_expected_pnl(deposit_amount, deposit_returned, paired_returned, binance_price, taker_fee, gas_cost, total_value_in_bot) → PnLResult
-- Computes pnl, pnl_with_gas, pnl_pct, realized_discrepancy_pct
+### evaluate_volatility_conditions(...)
+- Skip on no data (`volatility == 0`)
+- Skip on high volatility (`volatility >= threshold`)
+- Skip on downtrend (`(price - twap) / price < twap_drawdown_limit`)
+- Otherwise OK
 
-### plan_orders(paired_needed, paired_available, taker_fee, min_notional, price) → OrderPlan
-- `single`: enough Binance inventory
-- `split`: partial inventory, two orders
-- `wait_then_single`: rebalance first, then single order
+### calculate_expected_pnl(...)
+Legacy pure PnL helper kept for compatibility/tests.
 
-## core/types.py — Data Classes
+### plan_orders(...)
+Order execution planning helper (`single`, `split`, `wait_then_single`).
 
-Frozen (immutable) dataclasses:
+## core/plan_logic.py — Plan Math (Pure)
+
+Dedicated pure functions for plan-phase decisioning:
+- `compute_net_sell_price(binance_price, taker_fee)`
+- `compute_signed_discrepancy(base_price, compare_price)`
+- `compute_sim_pnl_pct(deposit_returned, paired_returned, sim_amount, net_sell_price)`
+- `scale_pnl_usd(pnl_pct, target_amount, deposit_price_usd, gas_usd)`
+- `passes_discrepancy_gate(discrepancy, threshold)`
+- `passes_pnl_gate(pnl_usd_after_gas, min_expected_pnl)`
+
+All functions are deterministic and side-effect-free.
+
+## core/plan_types.py — Plan Data Contracts
+
+Immutable dataclasses used by `ArbBot.build_trade_plan()`:
+
+| Class | Purpose |
+|-------|---------|
+| `MarketSnapshot` | Captures plan-time market metrics (spot, twap, binance raw/net, signed discrepancy, threshold) |
+| `SimulationResult` | Captures simulation outputs and scaled PnL metrics |
+| `TradePlanDecision` | Final plan decision (`accepted`, `skip_reason`, market/simulation payload) |
+
+## core/types.py — Shared Value Objects
+
+Frozen dataclasses used across infra/core:
 
 | Class | Fields | Used By |
 |-------|--------|---------|
-| `TradeInfo` | deposit_returned, paired_returned, realized_price, receipts | bot.py, TradeLogger |
-| `DiscrepancyResult` | is_tradeable, discrepancy_pct | bot.py pre-trade checks |
-| `VolatilityCheck` | should_skip, volatility, twap, reason | bot.py pre-trade checks |
-| `PnLResult` | pnl, pnl_with_gas, pnl_pct, realized_discrepancy_pct | bot.py simulation |
-| `OrderPlan` | order_type, quantities, needs_rebalance_first | bot.py real_trade |
+| `TradeInfo` | deposit_returned, paired_returned, realized_price, receipts | `rpcClient`, `bot`, `TradeLogger` |
+| `DiscrepancyResult` | is_tradeable, discrepancy_pct (signed) | discrepancy checks |
+| `VolatilityCheck` | should_skip, volatility, twap, reason | pre-trade volatility gate |
+| `PnLResult` | pnl, pnl_with_gas, pnl_pct, realized_discrepancy_pct | legacy pure pnl flow |
+| `OrderPlan` | order_type, quantities, needs_rebalance_first | order split planning |
 
-## core/price_stream.py — WebSocket Feed
+## core/price_stream.py — Binance WebSocket Feed
 
 ### PriceWindow
-- Thread-safe deque (max 5000 ticks)
-- Stores `(timestamp, price)` tuples
-- `snapshot()` returns list copy for safe iteration
+- Thread-safe deque of `(timestamp, price)`
+- `snapshot()` returns a safe copy for calculations
 
 ### BinancePriceStream
-- Subscribes to Binance aggTrade WebSocket stream
-- Architecture: WebSocket callback → queue → consumer thread → PriceWindow
-- `ensure_running()` health-checks and restarts if needed
-- Note: Low-volume pairs (e.g., THEUSDT) may have 30-70s between trades
+- aggTrade WebSocket consumer with restart/health checks
+- queue -> consumer thread -> `PriceWindow`
 
-## core/volatility.py — Market Analysis
+## core/volatility.py — Volatility/TWAP Service
 
-### VolatilityService.compute(window_seconds, twap_period, interval=1)
-1. Gets price window snapshot
-2. Filters to recent `window_seconds`
-3. Interpolates to 1-second grid (forward-fill gaps)
-4. Computes log returns: `diff(log(prices))`
-5. Annualized volatility: `std(logrets) * sqrt(365 * 24 * 3600)`
-6. TWAP over `twap_period` seconds
-7. Returns `(volatility, twap)` or `(0, 0)` if insufficient data
+`VolatilityService.compute(window_seconds, twap_period, interval=1)`:
+1. Read recent ticks
+2. Interpolate to 1-second grid
+3. Compute log returns
+4. Annualize volatility
+5. Compute TWAP
+6. Return `(volatility, twap)` or `(0, 0)` if insufficient data
 
 ## core/scheduler.py — Delay Management
 
-### Scheduler.regular_delay(no_wait, long_wait, short_wait, stop_event)
-| Flag | Delay | When |
-|------|-------|------|
-| `no_wait` | 2s | After profitable trade |
-| `long_wait` | `config.long_interval` (600s) | Bad conditions (high vol, no discrepancy) |
-| `short_wait` | `config.short_interval` (50s) | Moderate conditions |
-| normal | `config.interval` (60s) | Default |
+`Scheduler.regular_delay(no_wait, long_wait, short_wait, stop_event)`:
+- `no_wait`: 2s
+- `long_wait`: `config.long_interval`
+- `short_wait`: `config.short_interval`
+- default: `config.interval`
 
-`sleep_steped()` chunks sleep into 0.1s steps, exits early on `stop_event`.
+`sleep_steped()` chunks sleep and exits early on `stop_event`.
 
-## core/capital_policy.py — Runtime Limits
+## core/capital_policy.py — Runtime Capital Limits
 
-### CapitalPolicyReader
-- Reads `/shared/capital_targets.json` (or `CAPITAL_TARGETS_PATH` env var)
-- Format: `{"THEUSDC": 1500, "THEUSDT": 1000, "SUSDC": 0}`
-- Checks file every 60s for changes
-- Target = 0: immediate disable (trading halted)
-- Target > 0: only update if change > 10%
-- `max_deposit_amnt` property reflects current limit
+`CapitalPolicyReader` loads pair targets from JSON and updates `max_deposit_amnt` dynamically:
+- target `0` -> trading disabled
+- non-zero updates applied when materially changed
+- file checked on a timer during bot runtime
 
-## infra/TradeLogger.py — PnL & Logging
+## infra/TradeLogger.py — Execution Metrics & CSV
 
-### TradeLogger.log_trade() → no_wait: bool
+`TradeLogger.log_trade(...)` calculates realized execution metrics and writes CSV logs:
+- gas cost in USD
+- realized buy/sell prices
+- expected vs realized discrepancy
+- pnl before/after gas
 
-Calculates comprehensive trade metrics:
-- Gas cost: `(gasUsed * gasPrice) / 10^18 * gas_token_price_usd`
-- Realized buy/sell prices
-- Expected vs realized discrepancy
-- PnL with and without gas, in USD and percentage
-- Total portfolio value across wallet + Binance
-
-Writes to `trade_logs/trades_{pair}.csv` (20 columns).
-
-`last_gas_total_cost` is cached and used by simulate_trade() to predict next trade's gas impact.
+`last_gas_total_cost` is cached and reused by plan-phase scaling as gas baseline.

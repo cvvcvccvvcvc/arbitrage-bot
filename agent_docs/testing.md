@@ -3,71 +3,64 @@
 ## Running Tests
 
 ```bash
-pytest tests/                         # All tests
-pytest tests/test_calculators.py      # Pure calculation tests (fast, no deps)
-pytest tests/test_nonce_retry.py      # Nonce retry logic (mocked, no deps)
-pytest tests/test_price_stream.py     # Price stream (requires Binance WebSocket)
-pytest tests/test_volatility.py       # Volatility computation (requires price stream)
+pytest tests/
+pytest tests/test_plan_logic.py
+pytest tests/test_calculators.py
+pytest tests/test_bot_pretrade_and_simulation_guards.py
+pytest tests/test_bot_amount_handling.py
+pytest tests/test_nonce_retry.py
 ```
 
-## Test Coverage
+## Current Automated Coverage
 
-### tests/test_calculators.py (323 lines, 22 tests)
+### `tests/test_plan_logic.py`
+Pure plan math tests (fast, deterministic):
+- net sell price calculation
+- signed discrepancy (+/-) behavior
+- simulation PnL percent math
+- USD scaling with gas subtraction
+- discrepancy and PnL gates
 
-Pure function tests, no external dependencies. Fast and deterministic.
+### `tests/test_calculators.py`
+Pure utility calculators:
+- signed discrepancy semantics in `calculate_discrepancy`
+- volatility/TWAP gate behavior
+- order planning (`single/split/wait_then_single`)
+- legacy expected PnL helper
 
-- **TestCalculateDiscrepancy** (8 tests): profitable/unprofitable trades, fee impact, edge cases
-- **TestEvaluateVolatilityConditions** (6 tests): high vol, downtrend, no data, threshold edges
-- **TestPlanOrders** (4 tests): single, split, wait_then_single strategies
-- **TestCalculateExpectedPnl** (4 tests): positive/negative PnL, gas cost impact
+### `tests/test_bot_pretrade_and_simulation_guards.py`
+Bot planning guards/orchestration behavior:
+- skip-vol mode behavior
+- slot rediscovery retry path
+- negative/below-threshold discrepancy rejects without simulation
+- below-min-expected-pnl rejects
+- simulation scaling uses full wallet target amount
 
-### tests/test_nonce_retry.py (157 lines, 13 tests)
+### `tests/test_bot_amount_handling.py`
+Execution amount handling:
+- `step()` does not execute action when action toggle is disabled
+- `execute_trade()` full mode uses exact wallet base units
+- fixed amount mode converts correctly to integer base units
 
-Mocked tests for `_send_with_nonce_retry()`. Critical for preventing double-spending.
+### `tests/test_nonce_retry.py`
+Mocked retry logic for nonce conflict/duplicate-broadcast handling.
 
-- Normal send success
-- "Already known/exists" handling (don't retry)
-- Nonce error with TX in mempool (don't retry)
-- Nonce error without TX (retry with incremented nonce)
-- Non-nonce errors (raise immediately)
-- Sonic RPC -32000 error handling
-- Duplicate TX prevention scenario
+### `tests/test_price_stream.py` and `tests/test_volatility.py`
+Manual/live-style tests that rely on running market data stream.
 
-### tests/test_price_stream.py (20 lines)
-
-Manual integration test — requires live Binance WebSocket connection.
-Tests `ensure_running()` and snapshot behavior.
-
-### tests/test_volatility.py (25 lines)
-
-Manual integration test — requires running price stream with data.
-Tests 100 iterations of vol/TWAP computation.
-
-## Manual Testing
-
-### fast_test.py
-
-Runs the bot without `initial_reset` (skips first rebalance cycle). Useful for quick iteration.
-
-```bash
-python fast_test.py
-```
-
-### discrepancy_checker_runner.py
-
-Standalone discrepancy monitoring without trading. Useful for observing market conditions.
-
-## Utility Scripts (scripts/)
+## Manual Scripts
 
 | Script | Purpose |
 |--------|---------|
-| `capital_manager.py` | Multi-bot capital allocation, stablecoin conversion |
-| `simulate_price_v2.py` | Simulate vault deposit/withdraw, compare with Binance price |
-| `simulate_price.py` | Earlier version of vault simulation |
-| `test_predictions.py` | Prediction accuracy testing |
-| `test_volume_dep.py` | Volume dependency analysis |
+| `scripts/simulate_price_v2.py` | Simulate vault deposit/withdraw and compare with Binance |
+| `scripts/test_predictions.py` | Prediction/simulation validation against market snapshots |
+| `scripts/capital_manager.py` | Multi-bot capital allocation / conversion utility |
+| `discrepancy_checker_runner.py` | Standalone discrepancy monitor without trading |
+
+Example commands:
 
 ```bash
-python scripts/capital_manager.py --total-capital 4000 --dry-run
 python scripts/simulate_price_v2.py --loop --interval 30
+python scripts/test_predictions.py
+python discrepancy_checker_runner.py
 ```
