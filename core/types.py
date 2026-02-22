@@ -9,15 +9,6 @@ from typing import Any
 
 
 @dataclass(frozen=True)
-class TradeDecision:
-    """Decision output from test_trade() and trade action evaluation."""
-    safe_mode: bool
-    no_wait: bool
-    short_wait: bool
-    long_wait: bool
-
-
-@dataclass(frozen=True)
 class TradeInfo:
     """
     Result of an on-chain trade (deposit + withdraw cycle).
@@ -35,7 +26,7 @@ class TradeInfo:
 class DiscrepancyResult:
     """Result of comparing pool price vs exchange price."""
     is_tradeable: bool           # True if selling on exchange is profitable
-    discrepancy_pct: float       # Percentage difference (0 if not tradeable)
+    discrepancy_pct: float       # Signed percent difference: >0 profitable, <0 unprofitable
 
 
 @dataclass(frozen=True)

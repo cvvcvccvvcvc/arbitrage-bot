@@ -1,0 +1,159 @@
+import time
+import os
+import sys
+from types import SimpleNamespace
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from infra.bot import ArbBot
+
+
+def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
+    bot = ArbBot.__new__(ArbBot)
+    bot.price_stream = SimpleNamespace(ensure_running=lambda: None)
+    bot.capital_policy = SimpleNamespace(check_for_updates=lambda: False)
+    bot.scheduler = SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None)
+    bot.stop_event = object()
+
+    # Volatility compute must never be called when skip_vol_check is enabled.
+    bot.vol_service = SimpleNamespace(
+        compute=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("vol_service.compute should not be called")
+        )
+    )
+
+    bot.config = SimpleNamespace(
+        skip_vol_check=True,
+        deposit_ratio_thershold=0.98,
+        test_deposit_token_amount=0.01,
+        zero_discrep_counter_need=3,
+        discrepancy_global_threshold=0.4,
+    )
+
+    bot.first_step = True
+    bot.last_vol = 123.0
+    bot.last_twap = 456.0
+    bot.balance_state = "ok"
+    bot.zero_discrep_counter = 0
+    bot.long_wait = False
+
+    bot.get_current_deposit_ratio = lambda: 0.5
+    bot.reset_state = lambda: "ok"
+    bot.rpcClient = SimpleNamespace(
+        deposit_token_decimals=18,
+        get_balance=lambda asset: 2 * 10**18 if asset == "deposit" else 0,
+        get_price=lambda: 1.0,
+    )
+    bot.BinanceClient = SimpleNamespace(
+        deposit_token_name="USDC",
+        symbol="THEUSDC",
+        get_price=lambda *_args, **_kwargs: 1.01,
+    )
+
+    stop = bot.pre_trade_things()
+
+    assert stop is False
+    assert bot.first_step is False
+    assert bot.last_vol == 0.0
+    assert bot.last_twap == 0.0
+
+
+def test_ensure_vault_slots_ready_retries_discovery_after_interval():
+    bot = ArbBot.__new__(ArbBot)
+    bot._supply_slot = None
+    bot._balance_slot = None
+    bot._slot_rediscovery_interval_sec = 300
+    bot._last_slot_discovery_attempt = time.time() - 600
+
+    calls = {"discover": 0}
+
+    def _discover():
+        calls["discover"] += 1
+        bot._supply_slot = 2
+        bot._balance_slot = 0
+        bot._last_slot_discovery_attempt = time.time()
+
+    bot._discover_vault_slots = _discover
+
+    assert bot._ensure_vault_slots_ready() is True
+    assert calls["discover"] == 1
+
+
+def _build_bot_for_plan_test():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(
+        discrepancy_global_threshold=0.4,
+        min_expected_pnl=0.1,
+        test_deposit_token_amount=0.01,
+    )
+    bot.rpcClient = SimpleNamespace(
+        deposit_token_decimals=18,
+        get_price=lambda: 1.0,
+    )
+    bot.BinanceClient = SimpleNamespace(
+        taker_fee=0.001,
+        deposit_token_name="USDC",
+        get_price=lambda specific_symbol=None: 1.01 if specific_symbol is None else 1.0,
+    )
+    bot.TradeLogger = SimpleNamespace(last_gas_total_cost=0.0)
+    bot.last_twap = 0.0
+    return bot
+
+
+def test_build_trade_plan_rejects_negative_discrepancy_without_simulation():
+    bot = _build_bot_for_plan_test()
+    bot.BinanceClient.get_price = lambda specific_symbol=None: 0.99 if specific_symbol is None else 1.0
+
+    called = {"simulate": False}
+
+    def fake_simulate_trade(_amount):
+        called["simulate"] = True
+        return 1.0, 0.0, 0.0
+
+    bot.simulate_trade = fake_simulate_trade
+
+    decision = bot.build_trade_plan(wallet_deposit_with_decimals=10 * 10**18)
+
+    assert decision.accepted is False
+    assert decision.skip_reason == "below_discrepancy_threshold"
+    assert decision.market.signed_discrepancy_vs_spot < 0
+    assert called["simulate"] is False
+
+
+def test_build_trade_plan_rejects_when_scaled_pnl_below_min():
+    bot = _build_bot_for_plan_test()
+
+    # Positive entry discrepancy so we reach simulation.
+    bot.BinanceClient.get_price = lambda specific_symbol=None: 1.01 if specific_symbol is None else 1.0
+    # Very poor simulation outcome -> negative pnl_pct.
+    bot.simulate_trade = lambda _amount: (1.0, 0.0099, 0.00001)
+
+    decision = bot.build_trade_plan(wallet_deposit_with_decimals=10 * 10**18)
+
+    assert decision.accepted is False
+    assert decision.skip_reason == "below_min_expected_pnl"
+    assert decision.simulation is not None
+
+
+def test_build_trade_plan_scales_on_full_wallet_balance():
+    bot = _build_bot_for_plan_test()
+    bot.config.min_expected_pnl = 0.0
+    bot.BinanceClient.get_price = lambda specific_symbol=None: 1.01 if specific_symbol is None else 1.0
+
+    captured = {}
+
+    def fake_simulate_trade(amount_with_decimals):
+        captured["sim_amount_with_decimals"] = amount_with_decimals
+        # Nice outcome: almost all returned in deposit + enough paired for profit.
+        return 1.0, 0.009, 0.001
+
+    bot.simulate_trade = fake_simulate_trade
+
+    wallet_balance_with_decimals = 20 * 10**18
+    decision = bot.build_trade_plan(wallet_deposit_with_decimals=wallet_balance_with_decimals)
+
+    assert decision.accepted is True
+    assert captured["sim_amount_with_decimals"] == int(0.01 * 10**18)
+    assert decision.simulation is not None
+    assert decision.simulation.wallet_target_amount == 20.0

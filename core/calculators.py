@@ -4,7 +4,7 @@ Pure calculation functions for the arbitrage bot.
 All functions in this module are deterministic and side-effect-free.
 They can be unit tested without touching real APIs or moving money.
 """
-from .types import DiscrepancyResult, VolatilityCheck, TradeDecision, PnLResult, OrderPlan
+from .types import DiscrepancyResult, VolatilityCheck, PnLResult, OrderPlan
 
 
 def calculate_discrepancy(
@@ -26,13 +26,12 @@ def calculate_discrepancy(
     # Price we'd receive on Binance after fees
     net_binance_price = binance_price * (1 - taker_fee)
 
-    # Profitable if we can sell on Binance for more than pool price
-    tradeable = net_binance_price > pool_price
+    if pool_price <= 0:
+        return DiscrepancyResult(is_tradeable=False, discrepancy_pct=0.0)
 
-    if tradeable:
-        discrepancy = abs(net_binance_price / pool_price - 1) * 100
-    else:
-        discrepancy = 0.0
+    # Signed discrepancy: positive means Binance (net) is better than pool.
+    discrepancy = (net_binance_price / pool_price - 1) * 100
+    tradeable = discrepancy > 0
 
     return DiscrepancyResult(is_tradeable=tradeable, discrepancy_pct=discrepancy)
 
@@ -91,60 +90,6 @@ def evaluate_volatility_conditions(
         volatility=volatility,
         twap=twap,
         reason="ok"
-    )
-
-
-def decide_trade_action(
-    pnl_with_gas: float,
-    min_expected_pnl: float,
-    realized_discrepancy: float,
-    suspicious_threshold: float
-) -> TradeDecision:
-    """
-    Decide whether to exit safe mode and how long to wait.
-
-    Args:
-        pnl_with_gas: Expected P&L after gas costs
-        min_expected_pnl: Minimum acceptable P&L to exit safe mode
-        realized_discrepancy: Actual discrepancy achieved in test trade
-        suspicious_threshold: Discrepancy above this is considered suspicious
-
-    Returns:
-        TradeDecision with safe_mode, no_wait, short_wait, long_wait flags
-    """
-    # Suspicious discrepancy - something's wrong, wait long
-    if realized_discrepancy > suspicious_threshold:
-        return TradeDecision(
-            safe_mode=True,
-            no_wait=False,
-            short_wait=False,
-            long_wait=True
-        )
-
-    # Profitable trade - exit safe mode immediately
-    if pnl_with_gas >= min_expected_pnl:
-        return TradeDecision(
-            safe_mode=False,
-            no_wait=True,
-            short_wait=False,
-            long_wait=False
-        )
-
-    # Marginally profitable - stay safe, wait long
-    if 0 < pnl_with_gas < min_expected_pnl:
-        return TradeDecision(
-            safe_mode=True,
-            no_wait=False,
-            short_wait=False,
-            long_wait=True
-        )
-
-    # Negative P&L - stay safe, wait long
-    return TradeDecision(
-        safe_mode=True,
-        no_wait=False,
-        short_wait=False,
-        long_wait=True
     )
 
 

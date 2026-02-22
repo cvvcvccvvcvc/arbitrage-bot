@@ -34,7 +34,7 @@ class TradeLogger:
         get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
         get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info.realized_price)
-        realized_sell_price = get_deposit_binance / sell_paired_binance
+        realized_sell_price = get_deposit_binance / sell_paired_binance if sell_paired_binance > 0 else 0.0
 
         deposit_left = get_deposit_wallet + get_deposit_binance
         paired_left = get_paired_wallet - sell_paired_binance
@@ -57,7 +57,7 @@ class TradeLogger:
         gas_total_cost = gas_fee_total * gas_token_price
         self.last_gas_total_cost = gas_total_cost
         
-        realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100
+        realized_discrepancy_pct = (realized_sell_price / realized_buy_price - 1) * 100 if realized_buy_price > 0 else 0.0
         
         paired_futures_last = self.binanceClient.paired_futures_last
         paired_spot_last = self.binanceClient.paired_spot_last
@@ -77,11 +77,12 @@ class TradeLogger:
         pnl = total_value_left - deposit_amount  # in deposit token units
         pnl_usd = pnl * deposit_token_price_usd
         total_value_in_bot_usd = total_value_in_bot * deposit_token_price_usd
-        pnl_pct = (pnl_usd / total_value_in_bot_usd) * 100
+        pnl_pct = (pnl_usd / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
         pnl_with_gas = pnl_usd - gas_total_cost  # both in USD now
-        PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100
+        PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
 
-        ts = sell_order['raw'].get("transactTime", int(time.time()))
+        raw_order = sell_order.get('raw') if isinstance(sell_order, dict) else None
+        ts = raw_order.get("transactTime", int(time.time())) if isinstance(raw_order, dict) else int(time.time())
         if ts > 1e12:
             ts /= 1000
         timestamp_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
@@ -94,18 +95,13 @@ class TradeLogger:
             volatility, twap
         ]
 
-        safe_mode = False
         no_wait = False
-        if pnl_usd < 0:
-            safe_mode = True
-            logger.warning(f"Сделка с убытком! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
-        elif pnl_with_gas < 0:
-            safe_mode = True
-            logger.warning(f"Сделка с убытком! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}. Переходим в safe_mode")
+        if pnl_with_gas < 0:
+            logger.warning(f"Сделка с убытком! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}")
         else:
             logger.success(f"Прибыльная сделка! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}")
             no_wait = True
-        return trade_details, safe_mode, no_wait
+        return trade_details, no_wait
     
     def write_row(self, trade_details): # not tested
         log_dir = os.path.dirname(self.log_dir_path)
@@ -133,8 +129,8 @@ class TradeLogger:
             logger.error(f"Ошибка при записи в файл {self.log_dir_path}: {e}")
     
     def log_trade(self, deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=0.0, twap=0.0):
-        trade_details, safe_mode, no_wait = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=volatility, twap=twap)
-        
+        trade_details, no_wait = self.prepare_data(deposit_amount, sell_order, trade_info, expected_discrepancy_pct, volatility=volatility, twap=twap)
+
         self.write_row(trade_details)
-        
-        return safe_mode, no_wait
+
+        return no_wait

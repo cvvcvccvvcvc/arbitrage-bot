@@ -69,5 +69,9 @@ def run_bot():
     # print(cex.determine_side(symbol='ETHUSDT', asset_to_sell='USDT'))
     # print(cex.get_price(), rpc.get_price())
 
-    bot.get_more_gas_if_needed()
-run_bot()
+    # bot.get_more_gas_if_needed()
+    bot.run_forever()
+
+
+if __name__ == "__main__":
+    run_bot()
