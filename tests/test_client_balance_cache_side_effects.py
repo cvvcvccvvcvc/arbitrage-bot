@@ -41,6 +41,21 @@ class _Gateway:
         return [{"symbol": "THEUSDT", "positionAmt": "-1.5"}]
 
 
+class _Eth:
+    def __init__(self, balance):
+        self._balance = balance
+        self.last_address = None
+
+    def get_balance(self, address):
+        self.last_address = address
+        return self._balance
+
+
+class _Web3:
+    def __init__(self, balance):
+        self.eth = _Eth(balance)
+
+
 def test_binance_get_balance_has_no_cache_side_effects():
     client = BinanceTradingService.__new__(BinanceTradingService)
     client.gateway = _Gateway()
@@ -88,3 +103,45 @@ def test_rpc_get_balance_has_no_paired_cache_side_effect():
 
     rpc.refresh_paired_cache()
     assert rpc.paired_last == 5.0
+
+
+def test_rpc_get_secondary_paired_balance_uses_second_address():
+    rpc = rpcClient.__new__(rpcClient)
+    rpc.SECOND_ADDRESS = "0xdef"
+    rpc.paired_token_contract = _Contract(7 * 10**18)
+
+    assert rpc.get_secondary_paired_balance() == 7 * 10**18
+
+
+def test_rpc_get_secondary_paired_balance_returns_zero_when_not_configured():
+    rpc = rpcClient.__new__(rpcClient)
+    rpc.SECOND_ADDRESS = None
+    rpc.paired_token_contract = _Contract(7 * 10**18)
+
+    assert rpc.get_secondary_paired_balance() == 0
+
+
+def test_rpc_get_native_gas_balance_reads_wallet_balance():
+    rpc = rpcClient.__new__(rpcClient)
+    rpc.MY_ADDRESS = "0xabc"
+    rpc.w3 = _Web3(balance=123456789)
+
+    value = rpc.get_native_gas_balance()
+
+    assert value == 123456789
+    assert rpc.w3.eth.last_address == "0xabc"
+
+
+def test_rpc_wrapped_native_pair_flag():
+    rpc = rpcClient.__new__(rpcClient)
+    rpc.paired_token_adress = "0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38"
+    assert rpc.is_wrapped_native_paired_token() is True
+
+    rpc.paired_token_adress = "0x" + "00" * 20
+    assert rpc.is_wrapped_native_paired_token() is False
+
+
+def test_rpc_wrapped_native_pair_flag_is_case_insensitive():
+    rpc = rpcClient.__new__(rpcClient)
+    rpc.paired_token_adress = "0x039e2fb66102314ce7b64ce5ce3e5183bc94ad38"
+    assert rpc.is_wrapped_native_paired_token() is True
