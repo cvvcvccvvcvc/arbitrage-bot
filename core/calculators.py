@@ -26,13 +26,12 @@ def calculate_discrepancy(
     # Price we'd receive on Binance after fees
     net_binance_price = binance_price * (1 - taker_fee)
 
-    # Profitable if we can sell on Binance for more than pool price
-    tradeable = net_binance_price > pool_price
+    if pool_price <= 0:
+        return DiscrepancyResult(is_tradeable=False, discrepancy_pct=0.0)
 
-    if tradeable:
-        discrepancy = abs(net_binance_price / pool_price - 1) * 100
-    else:
-        discrepancy = 0.0
+    # Signed discrepancy: positive means Binance (net) is better than pool.
+    discrepancy = (net_binance_price / pool_price - 1) * 100
+    tradeable = discrepancy > 0
 
     return DiscrepancyResult(is_tradeable=tradeable, discrepancy_pct=discrepancy)
 

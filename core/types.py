@@ -26,7 +26,7 @@ class TradeInfo:
 class DiscrepancyResult:
     """Result of comparing pool price vs exchange price."""
     is_tradeable: bool           # True if selling on exchange is profitable
-    discrepancy_pct: float       # Percentage difference (0 if not tradeable)
+    discrepancy_pct: float       # Signed percent difference: >0 profitable, <0 unprofitable
 
 
 @dataclass(frozen=True)
