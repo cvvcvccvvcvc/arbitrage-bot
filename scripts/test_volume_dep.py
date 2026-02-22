@@ -16,8 +16,8 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import load_bot_config
-from infra.rpcClient import rpcClient
+from settings.bot_config import load_bot_config
+from adapters.chain.evm.rpcClient import rpcClient
 from loguru import logger
 
 logger.remove()

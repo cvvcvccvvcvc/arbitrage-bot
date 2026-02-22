@@ -19,8 +19,8 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import load_bot_config
-from infra.rpcClient import rpcClient
+from settings.bot_config import load_bot_config
+from adapters.chain.evm.rpcClient import rpcClient
 from loguru import logger
 
 logger.remove()
@@ -149,8 +149,8 @@ def main():
     cex = None
     if not args.no_binance:
         try:
-            from infra.BinanceClient import BinanceClient
-            cex = BinanceClient(config, timeout=10)
+            from adapters.exchange.binance.binance_trading_service import BinanceTradingService
+            cex = BinanceTradingService(config, timeout=10)
             binance_price = cex.get_price()
         except Exception as e:
             print(f"  [warn] Binance init failed: {e}", file=sys.stderr)

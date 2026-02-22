@@ -63,13 +63,13 @@ PROJECT_ROOT = Path(__file__).parent.parent
 ENV_PATH = PROJECT_ROOT / ".env"
 load_dotenv(ENV_PATH)
 
-# Add project root to path so we can import infra modules
+# Add project root to path so we can import project modules
 sys.path.insert(0, str(PROJECT_ROOT))
-from infra.BinanceClient import BinanceClient
+from adapters.exchange.binance.binance_trading_service import BinanceTradingService
 
 
 class MinimalBinanceConfig:
-    """Wrapper to expose config dict as attributes for BinanceClient."""
+    """Wrapper to expose config dict as attributes for BinanceTradingService."""
     def __init__(self, config: dict):
         self._config = config
 
@@ -126,7 +126,7 @@ def get_deposit_ratio_for_symbol(symbol: str) -> float | None:
         paired_amt = raw_paired / 10 ** paired_decimals
 
         # Get price from Binance instead of vault tick
-        bc = BinanceClient(MinimalBinanceConfig(config))
+        bc = BinanceTradingService(MinimalBinanceConfig(config))
         price = bc.get_price()
 
         denom = paired_amt * price + deposit_amt

@@ -1,14 +1,13 @@
 import signal
 from loguru import logger
-from config import load_bot_config
-from infra.bot import ArbBot
-from infra.BinanceClient import BinanceClient
-from infra.rpcClient import rpcClient
+from settings.bot_config import load_bot_config
+from app.bot import ArbBot
+from adapters.exchange.binance.exchange_trading_service import ExchangeTradingService
+from adapters.chain.evm.rpcClient import rpcClient
 from core.price_stream import PriceWindow, BinancePriceStream
 from core.volatility import VolatilityService
 from core.scheduler import Scheduler
-from infra.TradeLogger import TradeLogger
-from loguru import logger
+from adapters.observability.TradeLogger import TradeLogger
 
 def install_signal_handlers(bot):
     def _handler(signum, frame):
@@ -29,14 +28,14 @@ def run_bot():
     )
     vol_service = VolatilityService(price_window=price_window)
     scheduler = Scheduler(config=config)
-    cex = BinanceClient(config=config)
+    cex = ExchangeTradingService(config=config)
     rpc = rpcClient(config=config)
     trade_logger = TradeLogger(cex, rpc, config)
 
     bot = ArbBot(
         config=config,
         rpcClient=rpc,
-        BinanceClient=cex,
+        exchange_service=cex,
         price_stream=price_stream,
         vol_service=vol_service,
         TradeLogger=trade_logger,
