@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 
-from core.plan_logic import (
+from domain.planners.trade import (
     compute_net_sell_price,
     compute_signed_discrepancy,
     compute_sim_pnl_pct,

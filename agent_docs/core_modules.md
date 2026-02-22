@@ -28,7 +28,7 @@ Legacy pure PnL helper kept for compatibility/tests.
 ### plan_orders(...)
 Order execution planning helper (`single`, `split`, `wait_then_single`).
 
-## core/plan_logic.py — Plan Math (Pure)
+## domain/planners/trade.py — Plan Math (Pure)
 
 Dedicated pure functions for plan-phase decisioning:
 - `compute_net_sell_price(binance_price, taker_fee)`
@@ -40,7 +40,7 @@ Dedicated pure functions for plan-phase decisioning:
 
 All functions are deterministic and side-effect-free.
 
-## core/plan_types.py — Plan Data Contracts
+## domain/models/trade_plan.py — Plan Data Contracts
 
 Immutable dataclasses used by `ArbBot.build_trade_plan()`:
 

@@ -1,5 +1,5 @@
 """
-Value objects for Binance plan-phase logic.
+Exchange-facing value objects used across planning and execution.
 """
 
 from dataclasses import dataclass

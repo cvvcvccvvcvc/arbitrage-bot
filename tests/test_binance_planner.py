@@ -7,14 +7,14 @@ import pytest
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.binance_planner import (
+from adapters.exchange.binance.planner import (
     build_market_order_request,
     plan_market_sell_route,
     plan_spot_hedge_sell,
     plan_withdraw_for_rebalance,
     plan_withdraw_for_policy_sync,
 )
-from core.binance_types import SymbolMeta
+from domain.models.exchange import SymbolMeta
 
 
 def test_build_market_order_request_sell_base_rounds_and_floors():

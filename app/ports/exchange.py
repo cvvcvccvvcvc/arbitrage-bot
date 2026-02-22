@@ -4,7 +4,7 @@ Exchange capability contracts (ports) for dependency inversion.
 
 from typing import Any, Protocol, runtime_checkable
 
-from core.binance_types import (
+from domain.models.exchange import (
     OrderFill,
     RebalanceWithdrawExecutionResult,
     SellExecutionResult,

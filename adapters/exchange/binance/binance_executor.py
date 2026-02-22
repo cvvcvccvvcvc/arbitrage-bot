@@ -2,7 +2,7 @@
 Effectful execution helpers for Binance orders.
 """
 
-from core.binance_types import OrderFill, OrderRequest
+from domain.models.exchange import OrderFill, OrderRequest
 
 
 class BinanceOrderExecutor:

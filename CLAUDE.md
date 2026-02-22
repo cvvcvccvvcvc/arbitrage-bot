@@ -16,7 +16,7 @@ The bot is organized around a strict trading-decision contract:
 2. **Action phase** executes capital-moving operations only after plan acceptance.
 
 This separation is used for correctness and testability:
-- Plan formulas live in pure modules (`core/plan_logic.py`) and typed plan outputs (`core/plan_types.py`).
+- Plan formulas live in pure modules (`domain/planners/trade.py`) and typed plan outputs (`domain/models/trade_plan.py`).
 - Action code (`execute_trade`, `real_trade`) does not re-implement plan math.
 - `step()` is thin orchestration: pre-checks -> build plan -> optional execute.
 
@@ -32,8 +32,8 @@ infra/rpcClient.py           # On-chain vault interactions (Web3)
 infra/BinanceClient.py       # Binance spot & futures operations
 infra/TradeLogger.py         # Trade logging, PnL calculation
 core/calculators.py          # Pure functions: discrepancy, volatility, legacy PnL/order helpers
-core/plan_logic.py           # Pure plan math (net sell, signed discrepancy, sim PnL scaling, gates)
-core/plan_types.py           # Dataclasses for plan outputs (MarketSnapshot, SimulationResult, TradePlanDecision)
+domain/planners/trade.py     # Pure plan math (net sell, signed discrepancy, sim PnL scaling, gates)
+domain/models/trade_plan.py  # Dataclasses for plan outputs (MarketSnapshot, SimulationResult, TradePlanDecision)
 core/types.py                # Frozen dataclasses: TradeInfo, DiscrepancyResult, etc.
 core/price_stream.py         # Binance WebSocket aggTrade stream
 core/volatility.py           # Annualized volatility & TWAP

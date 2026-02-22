@@ -12,8 +12,8 @@ Goal: improve testability and predictability without changing trading behavior d
 ## What Is Good Already
 
 The repository already has a good first seam:
-- pure planning math in `core/plan_logic.py`,
-- immutable plan dataclasses in `core/plan_types.py`,
+- pure planning math in `domain/planners/trade.py`,
+- immutable plan dataclasses in `domain/models/trade_plan.py`,
 - orchestration split in `ArbBot.step()` into `build_trade_plan()` and `execute_trade()`.
 
 This is the right direction, but currently only covers entry decisioning (pre-trade), not execution planning.
@@ -75,7 +75,7 @@ For each integration boundary:
 
 ### Binance target split
 
-1. **Pure planning layer** (`core/binance_planner.py`)
+1. **Pure planning layer** (`adapters/exchange/binance/planner.py`)
 - order side determination,
 - qty/quoteOrderQty shaping from filters,
 - multi-leg route plan (`direct` or `main+additional`),
@@ -113,8 +113,8 @@ These objects replace implicit dict contracts and isolate decision math for test
 
 Without a big-bang move, add modules first:
 
-- `core/binance_types.py`
-- `core/binance_planner.py`
+- `domain/models/exchange.py`
+- `adapters/exchange/binance/planner.py`
 - `infra/binance_gateway.py`
 - `infra/binance_executor.py`
 - `tests/test_binance_planner.py`
@@ -188,8 +188,8 @@ Why this slice:
 ## Current Progress
 
 - Done: extracted pure Binance planner + typed value objects:
-  - `core/binance_planner.py`
-  - `core/binance_types.py`
+  - `adapters/exchange/binance/planner.py`
+  - `domain/models/exchange.py`
 - Done: `BinanceClient.deal_on_binance()` now builds `OrderRequest` via planner.
 - Done: `BinanceClient.withdraw_token_for_policy_sync()` now uses pure `WithdrawDecision`.
 - Done: `ArbBot.real_trade()` now delegates sell planning/execution to `infra/sell_executor.py` (which uses `plan_orders`).

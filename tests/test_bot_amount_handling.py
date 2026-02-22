@@ -6,8 +6,8 @@ from types import SimpleNamespace
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.plan_types import MarketSnapshot, TradePlanDecision
-from core.binance_types import SellExecutionResult
+from domain.models.trade_plan import MarketSnapshot, TradePlanDecision
+from domain.models.exchange import SellExecutionResult
 from core.types import TradeInfo
 from app.bot import ArbBot
 

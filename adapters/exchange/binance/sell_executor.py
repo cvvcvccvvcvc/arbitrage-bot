@@ -6,9 +6,9 @@ import time
 
 from loguru import logger
 
-from core.binance_types import SellExecutionResult
+from domain.models.exchange import SellExecutionResult
 from core.calculators import plan_orders
-from core.exchange_ports import ExchangeSellExecutionPort
+from app.ports.exchange import ExchangeSellExecutionPort
 
 
 class ExchangeSellPlanExecutor:

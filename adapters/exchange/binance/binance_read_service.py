@@ -4,7 +4,7 @@ Read-only Binance service: prices, balances, and symbol metadata.
 
 from decimal import Decimal
 
-from core.binance_types import SymbolMeta
+from domain.models.exchange import SymbolMeta
 
 
 class BinanceReadService:
