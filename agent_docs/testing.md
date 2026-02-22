@@ -45,9 +45,6 @@ Execution amount handling:
 ### `tests/test_nonce_retry.py`
 Mocked retry logic for nonce conflict/duplicate-broadcast handling.
 
-### `tests/test_price_stream.py` and `tests/test_volatility.py`
-Manual/live-style tests that rely on running market data stream.
-
 ## Manual Scripts
 
 | Script | Purpose |
@@ -56,6 +53,7 @@ Manual/live-style tests that rely on running market data stream.
 | `scripts/test_predictions.py` | Prediction/simulation validation against market snapshots |
 | `scripts/capital_manager.py` | Multi-bot capital allocation / conversion utility |
 | `discrepancy_checker_runner.py` | Standalone discrepancy monitor without trading |
+| `scripts/test_volume_dep.py` | Live volatility/TWAP checks on real stream (manual run) |
 
 Example commands:
 
