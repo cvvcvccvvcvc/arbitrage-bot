@@ -34,6 +34,64 @@ class TradeLogger:
         received = float(getattr(sell_order, "received"))
         raw = getattr(sell_order, "raw", None)
         return sold, received, raw
+
+    @staticmethod
+    def _extract_receipt_gas(receipt) -> tuple[float, float]:
+        """
+        Return (gas_used, gas_price_wei) from receipt-like dict.
+
+        Missing fields are treated as zero to keep logging robust across RPC variants.
+        """
+        if not isinstance(receipt, dict):
+            return 0.0, 0.0
+
+        gas_used = float(receipt.get("gasUsed", 0) or 0)
+        gas_price = receipt.get("effectiveGasPrice")
+        if gas_price is None:
+            gas_price = receipt.get("gasPrice")
+        gas_price = float(gas_price or 0)
+        return gas_used, gas_price
+
+    def _resolve_sell_valuation_price(
+        self,
+        *,
+        sold_amount: float,
+        received_amount: float,
+        realized_buy_price: float,
+    ) -> float:
+        """
+        Resolve valuation price for paired remainder after trade.
+
+        Normal path: use realized execution price from sell order.
+        Edge path (sold==0): mark to market via exchange price; if unavailable,
+        fall back to realized_buy_price to avoid zeroing residual value.
+        """
+        if sold_amount > 0:
+            return received_amount / sold_amount
+
+        try:
+            mark_price = float(self.binanceClient.get_price())
+            if mark_price > 0:
+                logger.warning(
+                    "Sell quantity is zero; using exchange mark price for valuation "
+                    f"({mark_price:.6f})"
+                )
+                return mark_price
+        except Exception as e:
+            logger.warning(f"Failed to fetch exchange mark price for valuation: {e}")
+
+        if realized_buy_price > 0:
+            logger.warning(
+                "Sell quantity is zero and mark price unavailable; "
+                "falling back to realized buy price for valuation"
+            )
+            return realized_buy_price
+
+        logger.warning(
+            "Sell quantity is zero and no valuation fallback is available; "
+            "using 0.0 valuation price"
+        )
+        return 0.0
     
     def prepare_data(
         self,
@@ -59,16 +117,25 @@ class TradeLogger:
         get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
         get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info.realized_price)
-        realized_sell_price = get_deposit_binance / sell_paired_binance if sell_paired_binance > 0 else 0.0
+        realized_sell_price = self._resolve_sell_valuation_price(
+            sold_amount=sell_paired_binance,
+            received_amount=get_deposit_binance,
+            realized_buy_price=realized_buy_price,
+        )
 
         deposit_left = get_deposit_wallet + get_deposit_binance
         paired_left = get_paired_wallet - sell_paired_binance
         total_value_left = deposit_left + paired_left * realized_sell_price
 
-        gas_deposit_used = trade_info.deposit_receipt["gasUsed"]
-        gas_deposit_price = trade_info.deposit_receipt.get("effectiveGasPrice", trade_info.deposit_receipt.get("gasPrice"))
-        gas_withdraw_used = trade_info.withdraw_receipt["gasUsed"]
-        gas_withdraw_price = trade_info.withdraw_receipt.get("effectiveGasPrice", trade_info.withdraw_receipt.get("gasPrice"))
+        gas_deposit_used, gas_deposit_price = self._extract_receipt_gas(trade_info.deposit_receipt)
+        gas_withdraw_used, gas_withdraw_price = self._extract_receipt_gas(trade_info.withdraw_receipt)
+        if (gas_deposit_used > 0 and gas_deposit_price == 0) or (
+            gas_withdraw_used > 0 and gas_withdraw_price == 0
+        ):
+            logger.warning(
+                "Missing gas price fields in tx receipt. "
+                "Gas cost may be underestimated in trade log."
+            )
 
         if self.network == 'BSC':
             gas_token_price = self.binanceClient.get_price(specific_symbol='BNBUSDT')

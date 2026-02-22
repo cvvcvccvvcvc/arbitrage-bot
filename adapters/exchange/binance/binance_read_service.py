@@ -4,8 +4,6 @@ Read-only Binance service: prices, balances, and symbol metadata.
 
 from decimal import Decimal
 
-from loguru import logger
-
 from core.binance_types import SymbolMeta
 
 
@@ -60,7 +58,7 @@ class BinanceReadService:
             return float(self.gateway.get_asset_balance(asset=specific_symbol)["free"])
 
         if deposit_or_paired not in ["deposit", "paired"]:
-            logger.warning("wrong call binance_client.get_balance. should be deposit or paired")
+            raise ValueError("deposit_or_paired должен быть 'deposit' или 'paired'")
 
         asset_name = (
             self.deposit_token_name if deposit_or_paired == "deposit" else self.paired_token_name

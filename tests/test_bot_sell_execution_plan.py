@@ -127,7 +127,7 @@ def test_wait_for_binance_paired_balance_times_out_after_configured_limit():
             deposit_token_name="USDC",
         ),
         scheduler=SimpleNamespace(sleep_steped=_sleep_steped),
-        stop_event=object(),
+        stop_event=SimpleNamespace(is_set=lambda: False),
         rebalance_fn=lambda *_args, **_kwargs: True,
         balance_poll_sec=10,
         balance_wait_timeout_sec=30,
@@ -138,3 +138,56 @@ def test_wait_for_binance_paired_balance_times_out_after_configured_limit():
         executor._wait_for_binance_paired_balance(needed_amount=1.0)
 
     assert sleep_calls == [10, 10, 10]
+
+
+def test_wait_for_exchange_balance_stops_immediately_when_stop_event_is_set():
+    sleep_calls = []
+    stop_event = SimpleNamespace(is_set=lambda: True)
+    executor = BinanceSellPlanExecutor(
+        binance_client=SimpleNamespace(
+            taker_fee=0.001,
+            get_price=lambda: 100.0,
+            get_balance=lambda _asset: 0.0,
+            paired_token_name="THE",
+            deposit_token_name="USDC",
+        ),
+        scheduler=SimpleNamespace(
+            sleep_steped=lambda seconds, stop_event: sleep_calls.append(seconds)
+        ),
+        stop_event=stop_event,
+        rebalance_fn=lambda *_args, **_kwargs: True,
+        time_fn=lambda: 0.0,
+    )
+
+    with pytest.raises(RuntimeError, match="Stop requested while waiting"):
+        executor._wait_for_exchange_paired_balance(needed_amount=1.0)
+
+    assert sleep_calls == []
+
+
+def test_execute_sell_plan_raises_on_unknown_order_type():
+    executor = BinanceSellPlanExecutor(
+        binance_client=SimpleNamespace(
+            taker_fee=0.001,
+            get_price=lambda: 100.0,
+            get_balance=lambda _asset: 0.0,
+            paired_token_name="THE",
+            deposit_token_name="USDC",
+            market_sell=lambda quantity: (_ for _ in ()).throw(
+                AssertionError("market_sell should not be called")
+            ),
+        ),
+        scheduler=SimpleNamespace(
+            sleep_steped=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("sleep should not be called")
+            )
+        ),
+        stop_event=SimpleNamespace(is_set=lambda: False),
+        rebalance_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("rebalance should not be called")
+        ),
+    )
+
+    bad_plan = SimpleNamespace(order_type="broken", quantities=(1.0,))
+    with pytest.raises(ValueError, match="Unknown sell plan order_type"):
+        executor.execute_sell_plan(paired_amnt_returned=1.0, sell_plan=bad_plan)

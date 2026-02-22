@@ -1,6 +1,8 @@
 import os
 import sys
 
+import pytest
+
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -60,6 +62,17 @@ def test_binance_get_balance_has_no_cache_side_effects():
     assert client.paired_spot_last == 10.0
     assert client.paired_futures_last == -1.5
     assert client.deposit_spot_last == 20.0
+
+
+def test_binance_get_balance_rejects_invalid_balance_kind():
+    client = BinanceTradingService.__new__(BinanceTradingService)
+    client.gateway = _Gateway()
+    client.deposit_token_name = "USDC"
+    client.paired_token_name = "THE"
+    client.futures_symbol = "THEUSDT"
+
+    with pytest.raises(ValueError, match="deposit_or_paired"):
+        client.get_balance("unexpected", spot_or_futures="spot")
 
 
 def test_rpc_get_balance_has_no_paired_cache_side_effect():

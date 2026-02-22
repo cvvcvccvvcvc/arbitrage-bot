@@ -64,6 +64,10 @@ class ExchangeSellPlanExecutor:
         start_ts = self.time_fn()
         paired_amount_exchange = 0.0
         while needed_amount > paired_amount_exchange:
+            if self.stop_event.is_set():
+                raise RuntimeError(
+                    "Stop requested while waiting for exchange paired balance"
+                )
             paired_amount_exchange = self.exchange_client.get_balance("paired")
             elapsed_sec = self.time_fn() - start_ts
             logger.info(
@@ -172,8 +176,11 @@ class ExchangeSellPlanExecutor:
             logger.debug("Обе сделки больше минимального объема. Сделаем")
             return self._execute_split_sell(paired_amnt_returned, first_trade_amount)
 
-        logger.debug("Одна из сделок меньше мин объема. Делаем ребаланс и продаем все")
-        return self._sell_with_rebalance_and_wait(paired_amnt_returned)
+        if sell_plan.order_type == "wait_then_single":
+            logger.debug("Одна из сделок меньше мин объема. Делаем ребаланс и продаем все")
+            return self._sell_with_rebalance_and_wait(paired_amnt_returned)
+
+        raise ValueError(f"Unknown sell plan order_type: {sell_plan.order_type}")
 
 
 # Canonical class name.
