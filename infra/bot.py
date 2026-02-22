@@ -14,6 +14,15 @@ from core.calculators import (
     calculate_expected_pnl,
     plan_orders,
 )
+from core.plan_logic import (
+    compute_net_sell_price,
+    compute_signed_discrepancy,
+    compute_sim_pnl_pct,
+    scale_pnl_usd,
+    passes_discrepancy_gate,
+    passes_pnl_gate,
+)
+from core.plan_types import MarketSnapshot, SimulationResult, TradePlanDecision
 from core.capital_policy import CapitalPolicyReader
 
 VAULT_SLOT_SCAN_MAX = 200
@@ -86,7 +95,7 @@ class ArbBot:
 
     def step(self):
         """
-        Execute one trading iteration: check conditions, simulate, then trade or skip.
+        Execute one trading iteration: pre-checks -> build plan -> optional action.
 
         Runtime assertions verify invariants that should never be violated.
         """
@@ -107,86 +116,205 @@ class ArbBot:
         stop = self.pre_trade_things()
         if stop:
             return
-    
-        # Determine deposit amount
+
         wallet_deposit_with_decimals = int(self.rpcClient.get_balance('deposit'))
+        try:
+            plan = self.build_trade_plan(wallet_deposit_with_decimals)
+        except Exception as e:
+            logger.warning(f'Planning failed: {e}')
+            self.long_wait = True
+            return
+
+        if not plan.accepted:
+            self.long_wait = True
+            return
+
+        self.long_wait = False
+
+        if not getattr(self.config, "enable_action_execution", False):
+            logger.info("[PLAN RESULT]\n  accepted=true\n  reason=action_disabled")
+            return
+
+        self.execute_trade(plan)
+
+    def build_trade_plan(self, wallet_deposit_with_decimals: int) -> TradePlanDecision:
+        """
+        Build a pre-trade decision using pure plan logic and v2 simulation.
+        """
+        pool_spot_price = self.rpcClient.get_price()
+        pool_twap_price = self.last_twap
+        binance_price = self.BinanceClient.get_price()
+        taker_fee = self.BinanceClient.taker_fee
+        binance_net_sell_price = compute_net_sell_price(binance_price, taker_fee)
+
+        threshold = self.config.discrepancy_global_threshold
+        signed_discrepancy = compute_signed_discrepancy(pool_spot_price, binance_net_sell_price)
+
+        market = MarketSnapshot(
+            pool_spot_price=pool_spot_price,
+            pool_twap_price=pool_twap_price,
+            binance_price=binance_price,
+            binance_net_sell_price=binance_net_sell_price,
+            taker_fee=taker_fee,
+            signed_discrepancy_vs_spot=signed_discrepancy,
+            threshold=threshold,
+        )
+
+        logger.info(
+            "[MARKET]\n"
+            f"  spot={pool_spot_price:.6f}\n"
+            f"  twap={pool_twap_price:.6f}\n"
+            f"  binance_net_sell={binance_net_sell_price:.6f}\n"
+            f"  taker_fee={taker_fee:.6%}"
+        )
+
+        gate_pass = passes_discrepancy_gate(signed_discrepancy, threshold)
+        logger.info(
+            "[ENTRY GATE]\n"
+            f"  signed_discrepancy_vs_spot={signed_discrepancy:+.4f}%\n"
+            f"  threshold={threshold:.4f}%\n"
+            f"  pass={gate_pass}"
+        )
+        if not gate_pass:
+            logger.info("[PLAN RESULT]\n  accepted=false\n  reason=below_discrepancy_threshold")
+            return TradePlanDecision(
+                accepted=False,
+                skip_reason="below_discrepancy_threshold",
+                market=market,
+                simulation=None,
+            )
+
+        sim_amount_with_decimals = self._to_base_units(
+            self.config.test_deposit_token_amount,
+            self.rpcClient.deposit_token_decimals
+        )
+        sim_amount = self._from_base_units(sim_amount_with_decimals, self.rpcClient.deposit_token_decimals)
+
+        try:
+            realized_price, deposit_returned_h, paired_returned_h = self.simulate_trade(sim_amount_with_decimals)
+        except Exception as e:
+            logger.warning(f"[SIMULATION]\n  failed={e}")
+            logger.info("[PLAN RESULT]\n  accepted=false\n  reason=simulation_failed")
+            return TradePlanDecision(
+                accepted=False,
+                skip_reason="simulation_failed",
+                market=market,
+                simulation=None,
+            )
+
+        sim_pnl_pct = compute_sim_pnl_pct(
+            deposit_returned=deposit_returned_h,
+            paired_returned=paired_returned_h,
+            sim_amount=sim_amount,
+            net_sell_price=binance_net_sell_price,
+        )
+        wallet_target_amount = self._from_base_units(
+            wallet_deposit_with_decimals,
+            self.rpcClient.deposit_token_decimals
+        )
+        deposit_price_usd = self._get_deposit_token_price_usd()
+        scaled_pnl_gross_usd, scaled_pnl_after_gas_usd = scale_pnl_usd(
+            pnl_pct=sim_pnl_pct,
+            target_amount=wallet_target_amount,
+            deposit_price_usd=deposit_price_usd,
+            gas_usd=self.TradeLogger.last_gas_total_cost,
+        )
+
+        simulation = SimulationResult(
+            sim_amount=sim_amount,
+            realized_price=realized_price,
+            deposit_returned=deposit_returned_h,
+            paired_returned=paired_returned_h,
+            sim_pnl_pct=sim_pnl_pct,
+            scaled_pnl_gross_usd=scaled_pnl_gross_usd,
+            scaled_pnl_after_gas_usd=scaled_pnl_after_gas_usd,
+            wallet_target_amount=wallet_target_amount,
+        )
+
+        logger.info(
+            "[SIMULATION]\n"
+            f"  sim_amount={sim_amount:.6f}\n"
+            f"  realized_price={realized_price:.6f}\n"
+            f"  deposit_returned={deposit_returned_h:.6f}\n"
+            f"  paired_returned={paired_returned_h:.6f}"
+        )
+        logger.info(
+            "[PLAN PNL]\n"
+            f"  sim_pnl_pct={sim_pnl_pct:+.6%}\n"
+            f"  scaled_pnl_gross_usd={scaled_pnl_gross_usd:+.6f}\n"
+            f"  scaled_pnl_after_gas_usd={scaled_pnl_after_gas_usd:+.6f}\n"
+            f"  wallet_target_amount={wallet_target_amount:.6f}"
+        )
+
+        pnl_pass = passes_pnl_gate(scaled_pnl_after_gas_usd, self.config.min_expected_pnl)
+        if not pnl_pass:
+            logger.info(
+                "[PLAN RESULT]\n"
+                "  accepted=false\n"
+                "  reason=below_min_expected_pnl\n"
+                f"  min_expected_pnl={self.config.min_expected_pnl:.6f}"
+            )
+            return TradePlanDecision(
+                accepted=False,
+                skip_reason="below_min_expected_pnl",
+                market=market,
+                simulation=simulation,
+            )
+
+        logger.info("[PLAN RESULT]\n  accepted=true\n  reason=ok")
+        return TradePlanDecision(
+            accepted=True,
+            skip_reason=None,
+            market=market,
+            simulation=simulation,
+        )
+
+    def execute_trade(self, plan: TradePlanDecision):
+        """Action-phase execution (kept separate from plan logic)."""
         if self.config.deposit_token_amount == 'full':
-            # Use exact integer base units to avoid float->int overshoot in simulation.
-            deposit_token_amount_with_decimal = wallet_deposit_with_decimals
+            deposit_token_amount_with_decimal = int(self.rpcClient.get_balance('deposit'))
         else:
             deposit_token_amount_with_decimal = self._to_base_units(
                 self.config.deposit_token_amount,
                 self.rpcClient.deposit_token_decimals
             )
-            if wallet_deposit_with_decimals < deposit_token_amount_with_decimal:
-                wallet_h = self._from_base_units(wallet_deposit_with_decimals, self.rpcClient.deposit_token_decimals)
-                need_h = self._from_base_units(deposit_token_amount_with_decimal, self.rpcClient.deposit_token_decimals)
-                logger.info(
-                    f'Wallet deposit too low for configured trade amount: '
-                    f'{wallet_h:.6f} < {need_h:.6f} {self.BinanceClient.deposit_token_name}'
-                )
-                self.long_wait = True
-                return
+
+        if deposit_token_amount_with_decimal <= 0:
+            logger.warning("[ACTION]\n  skipped=true\n  reason=non_positive_amount")
+            return
 
         deposit_token_amount = self._from_base_units(
             deposit_token_amount_with_decimal,
             self.rpcClient.deposit_token_decimals
         )
 
-        # Runtime assertion: must have enough balance to trade
-        assert deposit_token_amount_with_decimal > 0, "Invariant violation: deposit amount must be positive"
-
-        binance_price = self.BinanceClient.get_price()
+        logger.info(
+            "[ACTION]\n"
+            f"  executing_trade_amount={deposit_token_amount:.6f} {self.BinanceClient.deposit_token_name}"
+        )
         try:
-            sim_pnl_usd, realized_price = self.simulate_trade(deposit_token_amount_with_decimal, binance_price)
-            discrepancy = self.check_trading_possibility(realized_price, binance_price)
-            logger.info(f'Simulation: realized={realized_price:.6f} binance={binance_price:.6f} pnl=${sim_pnl_usd:.3f}')
+            trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
+
+            # Runtime assertions: trade results must be valid
+            assert trade_info.paired_returned >= 0, (
+                f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
+            )
+
+            self.balance_state = 'changed'
+            self.no_wait = self.TradeLogger.log_trade(
+                deposit_amount=deposit_token_amount,
+                sell_order=trade_result,
+                trade_info=trade_info,
+                expected_discrepancy_pct=plan.market.signed_discrepancy_vs_spot,
+                volatility=self.last_vol,
+                twap=self.last_twap
+            )
+        except AssertionError:
+            raise
         except Exception as e:
-            logger.warning(f'Simulation failed: {e}')
-            self.long_wait = True
-            return
-
-        if sim_pnl_usd < self.config.min_expected_pnl:
-            logger.info(f'Simulation P&L ${sim_pnl_usd:.3f} < min ${self.config.min_expected_pnl:.2f}. Skip.')
-            self.long_wait = True
-            return
-
-        # # if disc = 0 often -> long wait
-        # if discrepancy == 0:
-        #     self.zero_discrep_counter += 1
-        #     if self.zero_discrep_counter >= self.config.zero_discrep_counter_need:
-        #         self.long_wait = True
-        # else:
-        #     self.zero_discrep_counter = 0
-        #     self.long_wait = False
-        # # check global thr
-        # if discrepancy <= self.config.discrepancy_global_threshold:
-        #     return True, 0 # # stop, discrepancy
-        
-        if discrepancy <= 0:
-            logger.info(f"Zero/negative discrepancy after pre-trade checks ({discrepancy:.6f}). Skip this step.")
-            self.long_wait = True
-            return
-
-
-        # # 6) trade block
-        # try:
-        #     logger.info(f"---СДЕЛКА---")
-
-        #     trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
-
-        #     # Runtime assertions: trade results must be valid
-        #     assert trade_info.paired_returned >= 0, f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
-
-        #     self.balance_state = 'changed'
-        #     self.no_wait = self.TradeLogger.log_trade(deposit_amount=deposit_token_amount, sell_order=trade_result, trade_info=trade_info, expected_discrepancy_pct=discrepancy, volatility=self.last_vol, twap=self.last_twap)
-        # except AssertionError:
-        #     # Re-raise assertion errors - these are bugs we want to catch
-        #     raise
-        # except Exception as e:
-        #     logger.info(f'Error in trade block {e}')
-        #     self.balance_state = 'changed'
-        #     self.no_wait = True
+            logger.info(f'Error in trade block {e}')
+            self.balance_state = 'changed'
+            self.no_wait = True
     
     @property
     def max_deposit_amnt(self) -> float:
@@ -203,6 +331,13 @@ class ArbBot:
     def _from_base_units(amount_with_decimals: int, decimals: int) -> float:
         """Convert integer base units to human-readable amount."""
         return float(Decimal(amount_with_decimals) / (Decimal(10) ** decimals))
+
+    def _get_deposit_token_price_usd(self) -> float:
+        if self.BinanceClient.deposit_token_name not in ['USDT', 'USDC']:
+            return self.BinanceClient.get_price(
+                specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT'
+            )
+        return 1.0
 
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
@@ -251,7 +386,7 @@ class ArbBot:
                     f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
                     f"twap={twap:.4f} price={current_price:.4f} | SKIP trade"
                 )
-                return True, 0  # stop, discrepancy
+                return True
 
         # CHECK DEPOSIT RATIO (PNL -CORRELATED)
         # ЛУЧШЕ РЕЖЕ
@@ -259,7 +394,7 @@ class ArbBot:
         if deposit_ratio > self.config.deposit_ratio_thershold:
             logger.info(f'deposit ratio {deposit_ratio*100:.4f} %') # OR // HUGE BREAK 30 MIN // 1 HOUR // MORE
             self.scheduler.sleep_steped(3600, self.stop_event)
-            return True, 0
+            return True
         
         # 3) RESET STATE IF NEEDED
         if self.balance_state is None or self.balance_state == 'changed':
@@ -270,7 +405,7 @@ class ArbBot:
         if wallet_deposit < self.config.test_deposit_token_amount:
             logger.info(f'Wallet deposit too low to trade: {wallet_deposit:.2f} {self.BinanceClient.deposit_token_name}')
             self.long_wait = True
-            return True, 0
+            return True
 
         # 5) STOP DEALING
         if self.balance_state is False:
@@ -280,12 +415,12 @@ class ArbBot:
                 res = self.rebalance()
                 if res:
                     self.balance_state = 'ok'
-                    return False, 0
+                    return False
                 else:
-                    return True, 0
+                    return True
             except Exception as e:
                 logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
-                return True, 0
+                return True
         
         return False
 
@@ -526,12 +661,12 @@ class ArbBot:
 
         return self._supply_slot is not None and self._balance_slot is not None
 
-    def simulate_trade(self, deposit_amount_with_decimals: int, binance_price: float) -> float:
+    def simulate_trade(self, deposit_amount_with_decimals: int) -> tuple[float, float, float]:
         """
-        Simulate deposit→withdraw via eth_call and compute predicted PnL in USD.
+        Simulate deposit→withdraw via eth_call and return realized trade components.
 
         Returns:
-            sim_pnl_usd: Predicted P&L in USD after gas costs
+            tuple(realized_price, deposit_returned_h, paired_returned_h)
         """
         if not self._ensure_vault_slots_ready():
             raise RuntimeError('Vault storage slots not discovered. Cannot simulate.')
@@ -588,20 +723,7 @@ class ArbBot:
         net_cost = deposit_amount - deposit_returned_h
         realized_price = net_cost / paired_returned_h if paired_returned_h > 0 else float('inf')
 
-        # Compute PnL
-        sell_proceeds = paired_returned_h * binance_price * (1 - self.BinanceClient.taker_fee)
-        total_back = deposit_returned_h + sell_proceeds
-        pnl_pct = (total_back / deposit_amount - 1) if deposit_amount > 0 else 0
-
-        # Scale to USD
-        if self.BinanceClient.deposit_token_name not in ['USDT', 'USDC']:
-            deposit_price_usd = self.BinanceClient.get_price(specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT')
-        else:
-            deposit_price_usd = 1.0
-
-        pnl_usd = pnl_pct * deposit_amount * deposit_price_usd - self.TradeLogger.last_gas_total_cost
-
-        return pnl_usd, realized_price
+        return realized_price, deposit_returned_h, paired_returned_h
 
     def rebalance(self, only_deposit=False):
         if only_deposit:
