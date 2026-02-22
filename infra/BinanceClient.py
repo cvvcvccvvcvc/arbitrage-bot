@@ -262,6 +262,115 @@ class BinanceClient:
             )
         else:
             logger.info(f'Нет токенов. Нечего выводить c Binance')
+
+    def withdraw_token_for_policy_sync(
+        self,
+        deposit_or_paired,
+        wallet_balance,
+        target_usd,
+        deadband_usd=100,
+        min_withdraw_usd=100
+    ):
+        """
+        Hourly capital-policy withdraw helper (isolated from legacy withdraw logic).
+
+        Returns:
+            dict: {
+                "action": "withdraw" | "skip",
+                "reason": str,
+                "token_amount": float,
+                "usd_amount": float
+            }
+        """
+        if deposit_or_paired != 'deposit':
+            return {
+                "action": "skip",
+                "reason": "unsupported_asset",
+                "token_amount": 0.0,
+                "usd_amount": 0.0
+            }
+
+        precision = 6
+        balance_binance = self.get_balance(deposit_or_paired)
+        balance_binance = math.floor(max(balance_binance, 0.0) * 10**precision) / 10**precision
+
+        deposit_is_not_stable = self.deposit_token_name not in ['USDT', 'USDC']
+        if deposit_is_not_stable:
+            price = self.get_price(specific_symbol=f'{self.deposit_token_name}USDT')
+            if price <= 0:
+                return {
+                    "action": "skip",
+                    "reason": "invalid_price",
+                    "token_amount": 0.0,
+                    "usd_amount": 0.0
+                }
+            effective_target_token = target_usd / price
+        else:
+            price = 1.0
+            effective_target_token = target_usd
+
+        need_withdraw_token = effective_target_token - wallet_balance
+        if need_withdraw_token <= 0:
+            return {
+                "action": "skip",
+                "reason": "target_reached",
+                "token_amount": 0.0,
+                "usd_amount": 0.0
+            }
+
+        need_withdraw_usd = need_withdraw_token * price
+        if need_withdraw_usd < deadband_usd:
+            return {
+                "action": "skip",
+                "reason": "below_deadband",
+                "token_amount": 0.0,
+                "usd_amount": need_withdraw_usd
+            }
+
+        token_amount = min(need_withdraw_token, balance_binance)
+        token_amount = math.floor(max(token_amount, 0.0) * 10**precision) / 10**precision
+        if token_amount <= 0:
+            return {
+                "action": "skip",
+                "reason": "insufficient_binance_balance",
+                "token_amount": 0.0,
+                "usd_amount": 0.0
+            }
+
+        usd_amount = token_amount * price
+        if usd_amount < min_withdraw_usd:
+            return {
+                "action": "skip",
+                "reason": "below_min_withdraw",
+                "token_amount": token_amount,
+                "usd_amount": usd_amount
+            }
+
+        try:
+            logger.info(
+                f"[Capital Sync] Withdraw {token_amount:.6f} {self.deposit_token_name} "
+                f"(~${usd_amount:.2f}) from Binance"
+            )
+            self.client.withdraw(
+                coin=self.deposit_token_name,
+                address=self.MY_ADDRESS,
+                amount=token_amount,
+                network=self.network
+            )
+            return {
+                "action": "withdraw",
+                "reason": "ok",
+                "token_amount": token_amount,
+                "usd_amount": usd_amount
+            }
+        except Exception as e:
+            logger.warning(f"[Capital Sync] Withdraw failed: {e}")
+            return {
+                "action": "skip",
+                "reason": f"withdraw_failed:{e}",
+                "token_amount": token_amount,
+                "usd_amount": usd_amount
+            }
     
     def sell_spot_if_needed(self, wallet_paired_balance): 
         # [wallet + binance > futures]
@@ -276,4 +385,3 @@ class BinanceClient:
         if position_diff_usdt > 6: # better to check min lot size            
             logger.debug(f"{position_diff_usdt:.2f} {self.deposit_token_name} > 6")
             self.market_sell(quantity=position_diff)
-
