@@ -1,0 +1,124 @@
+"""
+Read-only Binance service: prices, balances, and symbol metadata.
+"""
+
+from decimal import Decimal
+
+from loguru import logger
+
+from core.binance_types import SymbolMeta
+
+
+class BinanceReadService:
+    def _init_read_service(self, *, config, gateway) -> None:
+        self.config = config
+        self.gateway = gateway
+
+        self.deposit_token_name = config.deposit_token_name
+        self.paired_token_name = config.paired_token_name
+        self.network = config.network
+        self.symbol = config.symbol
+        self.futures_symbol = config.futures_symbol
+
+        additional_pair = getattr(config, "additional_pair", False)
+        if additional_pair:
+            # if no direct pair on Binance (e.g. THEUSDC), use two legs
+            self.additional_pair = additional_pair
+            self.main_pair = config.main_pair
+            self.additional_token_name = config.additional_token_name
+            self.taker_fee_additional = float(
+                self.gateway.get_trade_fee(symbol=self.additional_pair)[0]["takerCommission"]
+            )
+            self.taker_fee_main = float(
+                self.gateway.get_trade_fee(symbol=self.main_pair)[0]["takerCommission"]
+            )
+            self.taker_fee = self.taker_fee_main + self.taker_fee_additional
+        else:
+            self.additional_pair = False
+            self.main_pair = False
+            self.taker_fee = float(
+                self.gateway.get_trade_fee(symbol=self.symbol)[0]["takerCommission"]
+            )
+
+        self.refresh_balance_cache()
+
+    def get_price(self, specific_symbol=None):
+        if specific_symbol:
+            ticker = self.gateway.get_symbol_ticker(symbol=specific_symbol)
+            return float(ticker["price"])
+
+        if self.additional_pair:
+            main_price = float(self.gateway.get_symbol_ticker(symbol=self.main_pair)["price"])
+            bridge_price = float(self.gateway.get_symbol_ticker(symbol=self.additional_pair)["price"])
+            return main_price / bridge_price
+
+        ticker = self.gateway.get_symbol_ticker(symbol=self.symbol)
+        return float(ticker["price"])
+
+    def get_balance(self, deposit_or_paired, spot_or_futures="spot", specific_symbol=None):
+        if specific_symbol:
+            return float(self.gateway.get_asset_balance(asset=specific_symbol)["free"])
+
+        if deposit_or_paired not in ["deposit", "paired"]:
+            logger.warning("wrong call binance_client.get_balance. should be deposit or paired")
+
+        asset_name = (
+            self.deposit_token_name if deposit_or_paired == "deposit" else self.paired_token_name
+        )
+
+        if spot_or_futures == "spot":
+            return float(self.gateway.get_asset_balance(asset=asset_name)["free"])
+
+        if spot_or_futures == "futures":
+            futures_positions = self.gateway.futures_position_information()
+            for pos in futures_positions:
+                if pos["symbol"] == self.futures_symbol:
+                    return float(pos["positionAmt"])
+            return 0.0
+
+        raise ValueError("spot_or_futures должен быть 'spot' или 'futures'")
+
+    def refresh_balance_cache(self):
+        self.paired_spot_last = self.get_balance("paired", spot_or_futures="spot")
+        self.paired_futures_last = self.get_balance("paired", spot_or_futures="futures")
+        self.deposit_spot_last = self.get_balance("deposit", spot_or_futures="spot")
+
+    def _get_lot_filters(self, symbol):
+        info = self.gateway.get_symbol_info(symbol)
+        if not info:
+            raise ValueError(f"Symbol info not found: {symbol}")
+
+        result = {}
+        for flt in info["filters"]:
+            if flt["filterType"] == "LOT_SIZE":
+                result["stepSize"] = Decimal(flt["stepSize"])
+                result["minQty"] = Decimal(flt["minQty"])
+                result["maxQty"] = Decimal(flt["maxQty"])
+            if flt["filterType"] == "NOTIONAL":
+                result["minNotional"] = Decimal(flt["minNotional"])
+                result["maxNotional"] = Decimal(flt["maxNotional"])
+        return result
+
+    def get_symbol_meta(self, symbol: str) -> SymbolMeta:
+        info = self.gateway.get_symbol_info(symbol)
+        if not info:
+            raise ValueError(f"Symbol info not found: {symbol}")
+        lot_filters = self._get_lot_filters(symbol)
+        return SymbolMeta(
+            symbol=symbol,
+            base_asset=info["baseAsset"],
+            quote_asset=info["quoteAsset"],
+            step_size=lot_filters["stepSize"],
+            quote_precision=info["quoteAssetPrecision"],
+        )
+
+    def determine_side(self, symbol, asset_to_sell):
+        info = self.gateway.get_symbol_info(symbol)
+        base = info["baseAsset"]
+        quote = info["quoteAsset"]
+
+        if asset_to_sell == base:
+            return "SELL"
+        if asset_to_sell == quote:
+            return "BUY"
+        raise ValueError(f"Asset {asset_to_sell} not in trading pair {symbol}")

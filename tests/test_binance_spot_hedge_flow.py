@@ -1,0 +1,69 @@
+import os
+import sys
+
+import pytest
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.binance_types import SellExecutionResult
+from adapters.exchange.binance.binance_trading_service import BinanceTradingService
+
+
+def test_spot_hedge_plan_and_execute_sell_flow():
+    client = BinanceTradingService.__new__(BinanceTradingService)
+    client.deposit_token_name = "USDC"
+    client.paired_token_name = "THE"
+
+    def _get_balance(deposit_or_paired, spot_or_futures="spot", specific_symbol=None):
+        if deposit_or_paired == "paired" and spot_or_futures == "spot":
+            return 5.0
+        if deposit_or_paired == "paired" and spot_or_futures == "futures":
+            return -6.5
+        raise AssertionError("unexpected get_balance call")
+
+    sell_calls = []
+
+    client.get_balance = _get_balance
+    client.get_price = lambda specific_symbol=None: 10.0
+    client.market_sell = lambda quantity: sell_calls.append(quantity) or SellExecutionResult(
+        sold=quantity,
+        received=quantity * 10.0,
+        sold_asset="THE",
+        received_asset="USDC",
+        raw={"id": 1},
+    )
+
+    decision = client.plan_spot_hedge_sell_if_needed(wallet_paired_balance=3.0)
+    assert decision.action == "sell"
+    assert decision.quantity == pytest.approx(1.5)
+    assert decision.notional_usd == pytest.approx(15.0)
+
+    result = client.execute_spot_hedge_sell(decision)
+    assert result.submitted is True
+    assert result.action == "sell"
+    assert len(sell_calls) == 1
+    assert sell_calls[0] == pytest.approx(1.5)
+    assert result.sell_result is not None
+    assert result.sell_result.sold == pytest.approx(1.5)
+
+
+def test_spot_hedge_wrapper_skips_when_no_positive_diff():
+    client = BinanceTradingService.__new__(BinanceTradingService)
+    client.deposit_token_name = "USDC"
+    client.paired_token_name = "THE"
+    client.get_balance = (
+        lambda deposit_or_paired, spot_or_futures="spot", specific_symbol=None: 0.0
+        if deposit_or_paired == "paired"
+        else (_ for _ in ()).throw(AssertionError("unexpected asset"))
+    )
+    client.get_price = lambda specific_symbol=None: 10.0
+    client.market_sell = lambda quantity: (_ for _ in ()).throw(
+        AssertionError("market_sell should not be called for skip path")
+    )
+
+    result = client.sell_spot_if_needed(wallet_paired_balance=0.0)
+    assert result.action == "skip"
+    assert result.reason == "non_positive_diff"
+    assert result.submitted is False
+    assert result.sell_result is None

@@ -1,0 +1,140 @@
+import os
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.binance_types import SellExecutionResult
+from adapters.exchange.binance.binance_sell_plan_executor import BinanceSellPlanExecutor
+
+
+def test_plan_sell_execution_single_when_balance_is_enough():
+    executor = BinanceSellPlanExecutor(
+        binance_client=SimpleNamespace(
+            taker_fee=0.001,
+            get_price=lambda: (_ for _ in ()).throw(
+                AssertionError("get_price should not be called for single-order path")
+            ),
+        ),
+        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        stop_event=object(),
+        rebalance_fn=lambda *_args, **_kwargs: True,
+    )
+
+    plan = executor.plan_sell_execution(
+        paired_needed=10.0,
+        paired_available=15.0,
+    )
+
+    assert plan.order_type == "single"
+    assert plan.quantities == pytest.approx((10.0,))
+
+
+def test_plan_sell_execution_split_when_both_legs_above_min_notional():
+    executor = BinanceSellPlanExecutor(
+        binance_client=SimpleNamespace(
+            taker_fee=0.001,
+            get_price=lambda: 100.0,
+        ),
+        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        stop_event=object(),
+        rebalance_fn=lambda *_args, **_kwargs: True,
+    )
+
+    plan = executor.plan_sell_execution(
+        paired_needed=10.0,
+        paired_available=6.0,
+    )
+
+    assert plan.order_type == "split"
+    assert plan.needs_rebalance_first is False
+    assert plan.quantities[0] == pytest.approx(5.994)
+    assert plan.quantities[1] == pytest.approx(4.006)
+
+
+def test_plan_sell_execution_wait_then_single_when_split_below_min_notional():
+    executor = BinanceSellPlanExecutor(
+        binance_client=SimpleNamespace(
+            taker_fee=0.001,
+            get_price=lambda: 100.0,
+        ),
+        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        stop_event=object(),
+        rebalance_fn=lambda *_args, **_kwargs: True,
+    )
+
+    plan = executor.plan_sell_execution(
+        paired_needed=0.1,
+        paired_available=0.06,
+    )
+
+    assert plan.order_type == "wait_then_single"
+    assert plan.needs_rebalance_first is True
+    assert plan.quantities == pytest.approx((0.1,))
+
+
+def test_execute_sell_plan_single_sends_market_sell_once():
+    calls = {"sell": []}
+
+    cex = SimpleNamespace(
+        taker_fee=0.001,
+        paired_token_name="THE",
+        deposit_token_name="USDC",
+        get_price=lambda: 100.0,
+        market_sell=lambda quantity: calls["sell"].append(quantity) or SellExecutionResult(
+            sold=quantity,
+            received=quantity * 100.0,
+            sold_asset="THE",
+            received_asset="USDC",
+            raw={"id": 1},
+        ),
+        get_balance=lambda _asset: 0.0,
+    )
+    executor = BinanceSellPlanExecutor(
+        binance_client=cex,
+        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        stop_event=object(),
+        rebalance_fn=lambda *_args, **_kwargs: True,
+    )
+    plan = executor.plan_sell_execution(paired_needed=2.0, paired_available=10.0)
+    result = executor.execute_sell_plan(paired_amnt_returned=2.0, sell_plan=plan)
+
+    assert calls["sell"] == [2.0]
+    assert result.sold == pytest.approx(2.0)
+
+
+def test_wait_for_binance_paired_balance_times_out_after_configured_limit():
+    class _Clock:
+        def __init__(self):
+            self.now = 0.0
+
+    clock = _Clock()
+    sleep_calls = []
+
+    def _sleep_steped(seconds, stop_event):
+        sleep_calls.append(seconds)
+        clock.now += seconds
+
+    executor = BinanceSellPlanExecutor(
+        binance_client=SimpleNamespace(
+            taker_fee=0.001,
+            get_price=lambda: 100.0,
+            get_balance=lambda _asset: 0.0,
+            paired_token_name="THE",
+            deposit_token_name="USDC",
+        ),
+        scheduler=SimpleNamespace(sleep_steped=_sleep_steped),
+        stop_event=object(),
+        rebalance_fn=lambda *_args, **_kwargs: True,
+        balance_poll_sec=10,
+        balance_wait_timeout_sec=30,
+        time_fn=lambda: clock.now,
+    )
+
+    with pytest.raises(TimeoutError):
+        executor._wait_for_binance_paired_balance(needed_amount=1.0)
+
+    assert sleep_calls == [10, 10, 10]
