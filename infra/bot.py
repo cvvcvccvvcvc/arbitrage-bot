@@ -69,12 +69,7 @@ class ArbBot:
         if now - self._last_reserve_adjustment_time >= 3600:  # 1 hour
             self._last_reserve_adjustment_time = now
             try:
-                # Get deposit token USD price for non-stablecoins (e.g., ETH/USDT)
-                if self.BinanceClient.deposit_token_name not in ['USDT', 'USDC']:
-                    deposit_price_usd = self.BinanceClient.get_price(specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT')
-                else:
-                    deposit_price_usd = None
-                self.rpcClient.send_excess_deposit_to_binance(self.max_deposit_amnt, deposit_price_usd)
+                self._run_hourly_capital_sync()
             except Exception as e:
                 logger.warning(f'Error in periodic reserve adjustment: {e}')
 
@@ -124,6 +119,69 @@ class ArbBot:
     def max_deposit_amnt(self) -> float:
         """Current max deposit amount from capital policy."""
         return self.capital_policy.max_deposit_amnt
+
+    def _get_deposit_token_price_usd(self) -> float:
+        if self.BinanceClient.deposit_token_name in ['USDT', 'USDC']:
+            return 1.0
+        return self.BinanceClient.get_price(
+            specific_symbol=f'{self.BinanceClient.deposit_token_name}USDT'
+        )
+
+    def _run_hourly_capital_sync(self) -> None:
+        """
+        Sync wallet<->Binance deposit capital around policy target once per hour.
+
+        One-way per cycle:
+        - if wallet is above target by deadband -> send excess to Binance
+        - if wallet is below target by deadband -> withdraw from Binance
+        - else skip
+        """
+        deadband_usd = 100.0
+        deposit_price_usd = self._get_deposit_token_price_usd()
+        wallet_balance = (
+            self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
+        )
+        wallet_usd = wallet_balance * deposit_price_usd
+        target_usd = self.max_deposit_amnt
+        delta_usd = wallet_usd - target_usd
+
+        action = "skip"
+        reason = "within_deadband"
+        extra = ""
+
+        if delta_usd > deadband_usd or (target_usd == 0 and wallet_usd > 0):
+            deposit_price_for_send = (
+                None if self.BinanceClient.deposit_token_name in ['USDT', 'USDC']
+                else deposit_price_usd
+            )
+            sent = self.rpcClient.send_excess_deposit_to_binance(
+                max_deposit_amnt=target_usd,
+                deposit_token_price_usd=deposit_price_for_send,
+                threshold_usd=deadband_usd,
+                flush_tail_below_threshold=True
+            )
+            action = "send" if sent else "skip"
+            reason = "sent_excess" if sent else "send_not_needed"
+        elif delta_usd < -deadband_usd:
+            sync_result = self.BinanceClient.withdraw_token_for_policy_sync(
+                deposit_or_paired='deposit',
+                wallet_balance=wallet_balance,
+                target_usd=target_usd,
+                deadband_usd=deadband_usd,
+                min_withdraw_usd=deadband_usd
+            )
+            action = sync_result.get("action", "skip")
+            reason = sync_result.get("reason", "unknown")
+            extra = (
+                f" token_amount={sync_result.get('token_amount', 0.0):.6f}"
+                f" usd_amount={sync_result.get('usd_amount', 0.0):.2f}"
+            )
+
+        logger.info(
+            f"[Capital Sync] target={target_usd:.2f} wallet={wallet_usd:.2f} "
+            f"delta={delta_usd:+.2f} deadband={deadband_usd:.2f} "
+            f"action={action} reason={reason}{extra}"
+        )
 
     def pre_trade_things(self):
         # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
