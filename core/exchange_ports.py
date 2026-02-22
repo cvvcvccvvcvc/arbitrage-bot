@@ -1,0 +1,84 @@
+"""
+Exchange capability contracts (ports) for dependency inversion.
+"""
+
+from typing import Any, Protocol, runtime_checkable
+
+from core.binance_types import (
+    OrderFill,
+    RebalanceWithdrawExecutionResult,
+    SellExecutionResult,
+    SpotHedgeSellExecutionResult,
+)
+
+
+@runtime_checkable
+class ExchangeReadPort(Protocol):
+    taker_fee: float
+    deposit_token_name: str
+    paired_token_name: str
+    symbol: str
+    paired_futures_last: float
+    paired_spot_last: float
+    deposit_spot_last: float
+
+    def get_price(self, specific_symbol: str | None = None) -> float: ...
+
+    def get_balance(
+        self,
+        deposit_or_paired,
+        spot_or_futures: str = "spot",
+        specific_symbol=None,
+    ) -> float: ...
+
+    def refresh_balance_cache(self) -> None: ...
+
+
+@runtime_checkable
+class ExchangeActionPort(Protocol):
+    def market_sell(self, quantity: float) -> SellExecutionResult: ...
+
+    def deal_on_exchange(self, symbol: str, quantity: float, asset_to_sell: str) -> OrderFill: ...
+
+    def withdraw_for_rebalance(
+        self,
+        deposit_or_paired,
+        wallet_balance,
+        max_deposit_amnt=None,
+    ) -> RebalanceWithdrawExecutionResult: ...
+
+    def withdraw_for_policy_sync(
+        self,
+        deposit_or_paired,
+        wallet_balance,
+        target_usd,
+        deadband_usd=100,
+        min_withdraw_usd=100,
+    ) -> dict[str, Any]: ...
+
+    def hedge_spot_if_needed(self, wallet_paired_balance) -> SpotHedgeSellExecutionResult: ...
+
+    def withdraw_asset(self, coin, amount, address=None, network=None): ...
+
+
+@runtime_checkable
+class ExchangePort(ExchangeReadPort, ExchangeActionPort, Protocol):
+    pass
+
+
+@runtime_checkable
+class ExchangeSellExecutionPort(Protocol):
+    taker_fee: float
+    paired_token_name: str
+    deposit_token_name: str
+
+    def get_price(self, specific_symbol: str | None = None) -> float: ...
+
+    def get_balance(
+        self,
+        deposit_or_paired,
+        spot_or_futures: str = "spot",
+        specific_symbol=None,
+    ) -> float: ...
+
+    def market_sell(self, quantity: float) -> SellExecutionResult: ...

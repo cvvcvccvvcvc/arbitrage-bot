@@ -57,3 +57,16 @@ class OrderPlan:
     order_type: str              # 'single', 'split', 'wait_then_single'
     quantities: tuple            # Quantities to sell in each leg
     needs_rebalance_first: bool  # Whether to trigger rebalance before selling
+
+
+@dataclass(frozen=True)
+class BalanceSnapshot:
+    """
+    Explicit trade-time balance snapshot for logging.
+
+    Values are in human-readable token units.
+    """
+    paired_futures: float
+    paired_spot: float
+    deposit_spot: float
+    wallet_paired: float
