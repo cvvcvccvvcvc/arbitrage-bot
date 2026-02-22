@@ -71,7 +71,9 @@ class TestCalculateDiscrepancy:
             taker_fee=0.001
         )
         assert result.is_tradeable is False
-        assert result.discrepancy_pct == 0.0
+        # Net price = 99 * 0.999 = 98.901
+        # Signed discrepancy = (98.901 / 100 - 1) * 100 = -1.099%
+        assert result.discrepancy_pct < 0
 
     def test_break_even(self):
         """When prices are equal after fees, barely not tradeable."""
@@ -82,6 +84,7 @@ class TestCalculateDiscrepancy:
         )
         # Net = 100 * 0.999 = 99.9 < 100
         assert result.is_tradeable is False
+        assert result.discrepancy_pct == pytest.approx(-0.1)
 
     def test_higher_fee_reduces_opportunity(self):
         """Higher fees should reduce discrepancy."""
