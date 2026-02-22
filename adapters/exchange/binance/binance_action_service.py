@@ -6,14 +6,14 @@ from decimal import Decimal
 
 from loguru import logger
 
-from core.binance_planner import (
+from adapters.exchange.binance.planner import (
     build_market_order_request,
     plan_market_sell_route,
     plan_spot_hedge_sell,
     plan_withdraw_for_rebalance,
     plan_withdraw_for_policy_sync,
 )
-from core.binance_types import (
+from domain.models.exchange import (
     HedgeSellDecision,
     OrderFill,
     RebalanceWithdrawDecision,
@@ -25,9 +25,39 @@ from core.binance_types import (
 
 
 class BinanceActionService:
+    STABLE_DEPOSIT_TOKENS = {"USDT", "USDC"}
+
     def _init_action_service(self, *, gateway, order_executor) -> None:
         self.gateway = gateway
         self.order_executor = order_executor
+
+    @classmethod
+    def _is_stable_token(cls, token_name: str | None) -> bool:
+        return str(token_name or "").upper() in cls.STABLE_DEPOSIT_TOKENS
+
+    def _get_token_price_usd(self, token_name: str) -> float:
+        token = str(token_name or "").upper()
+        if self._is_stable_token(token):
+            return 1.0
+
+        symbols_to_try = (f"{token}USDT", f"{token}USDC")
+        last_error = None
+        for symbol in symbols_to_try:
+            try:
+                price = float(self.get_price(specific_symbol=symbol))
+            except Exception as e:
+                last_error = e
+                logger.warning(f"Failed to fetch {symbol} price: {e}")
+                continue
+
+            if price > 0:
+                return price
+            logger.warning(f"Invalid {symbol} price {price}. Trying fallback pair.")
+
+        raise RuntimeError(
+            f"Unable to resolve USD price for token {token}. "
+            f"Tried pairs: {symbols_to_try[0]}, {symbols_to_try[1]}"
+        ) from last_error
 
     def market_sell(self, quantity) -> SellExecutionResult:
         route_plan = plan_market_sell_route(
@@ -124,12 +154,14 @@ class BinanceActionService:
             max_deposit_amnt if max_deposit_amnt is not None else self.config.max_deposit_amnt
         )
         token_price_usd = 1.0
-        deposit_is_not_stable = (
-            deposit_or_paired == "deposit" and self.deposit_token_name not in ["USDT", "USDC"]
+        deposit_is_not_stable = deposit_or_paired == "deposit" and not self._is_stable_token(
+            self.deposit_token_name
         )
         if deposit_is_not_stable:
-            token_price_usd = self.get_price(specific_symbol=f"{self.deposit_token_name}USDT")
-            if token_price_usd <= 0:
+            try:
+                token_price_usd = self._get_token_price_usd(self.deposit_token_name)
+            except Exception as e:
+                logger.warning(f"Failed to resolve deposit token USD price for rebalance: {e}")
                 return RebalanceWithdrawDecision(
                     action="skip",
                     reason="invalid_price",
@@ -246,8 +278,17 @@ class BinanceActionService:
 
         balance_binance = self.get_balance(deposit_or_paired)
         price = 1.0
-        if self.deposit_token_name not in ["USDT", "USDC"]:
-            price = self.get_price(specific_symbol=f"{self.deposit_token_name}USDT")
+        if not self._is_stable_token(self.deposit_token_name):
+            try:
+                price = self._get_token_price_usd(self.deposit_token_name)
+            except Exception as e:
+                logger.warning(f"Failed to resolve deposit token USD price for policy sync: {e}")
+                return WithdrawDecision(
+                    action="skip",
+                    reason="invalid_price",
+                    token_amount=0.0,
+                    usd_amount=0.0,
+                )
 
         return plan_withdraw_for_policy_sync(
             wallet_balance=wallet_balance,
@@ -328,14 +369,25 @@ class BinanceActionService:
         )
 
     def plan_spot_hedge_sell_if_needed(self, wallet_paired_balance) -> HedgeSellDecision:
-        spot_price = self.get_price()
+        spot_price_in_deposit = self.get_price()
+        try:
+            deposit_token_price_usd = self._get_token_price_usd(self.deposit_token_name)
+        except Exception as e:
+            logger.warning(f"Failed to resolve deposit token USD price for spot hedge: {e}")
+            return HedgeSellDecision(
+                action="skip",
+                reason="invalid_price",
+                quantity=0.0,
+                notional_usd=0.0,
+            )
+        spot_price_usd = spot_price_in_deposit * deposit_token_price_usd
         spot_paired_balance = self.get_balance("paired")
         futures_paired_balance = self.get_balance("paired", spot_or_futures="futures")
         decision = plan_spot_hedge_sell(
             wallet_paired_balance=wallet_paired_balance,
             spot_paired_balance=spot_paired_balance,
             futures_paired_balance=futures_paired_balance,
-            spot_price=spot_price,
+            spot_price=spot_price_usd,
             min_notional_usd=6.0,
             precision=4,
         )
@@ -344,7 +396,7 @@ class BinanceActionService:
             f"spot + wallet {spot_paired_balance + wallet_paired_balance:.2f} "
             f"({spot_paired_balance:.0f} + {wallet_paired_balance:.0f}), "
             f"futures {futures_paired_balance:.2f}. diff {position_diff:.2f}. "
-            f"usdt_diff {decision.notional_usd:2f}"
+            f"usd_diff {decision.notional_usd:2f}"
         )
         return decision
 
@@ -362,7 +414,7 @@ class BinanceActionService:
                 sell_result=None,
             )
 
-        logger.debug(f"{decision.notional_usd:.2f} {self.deposit_token_name} > 6")
+        logger.debug(f"${decision.notional_usd:.2f} > 6")
         try:
             sell_result = self.market_sell(quantity=decision.quantity)
             return SpotHedgeSellExecutionResult(

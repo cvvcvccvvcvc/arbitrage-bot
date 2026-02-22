@@ -3,16 +3,14 @@ import time
 from loguru import logger
 from decimal import Decimal, ROUND_DOWN
 
-from web3 import Web3
-from eth_abi import encode as abi_encode
-
+from adapters.chain.evm.rpc_simulation_service import RpcSimulationService
 from core.types import TradeInfo, BalanceSnapshot
-from core.binance_types import SellExecutionResult
+from domain.models.exchange import SellExecutionResult
 from core.calculators import (
     calculate_discrepancy,
     evaluate_volatility_conditions,
 )
-from core.plan_logic import (
+from domain.planners.trade import (
     compute_net_sell_price,
     compute_signed_discrepancy,
     compute_sim_pnl_pct,
@@ -20,29 +18,15 @@ from core.plan_logic import (
     passes_discrepancy_gate,
     passes_pnl_gate,
 )
-from core.plan_types import MarketSnapshot, SimulationResult, TradePlanDecision
+from domain.models.trade_plan import MarketSnapshot, SimulationResult, TradePlanDecision
 from core.capital_policy import CapitalPolicyReader
-from core.exchange_ports import ExchangePort
+from app.ports.exchange import ExchangePort
+from app.ports.rpc import RpcPort
 from adapters.exchange.binance.exchange_sell_plan_executor import ExchangeSellPlanExecutor
 
 VAULT_SLOT_SCAN_MAX = 200
 VAULT_SLOT_REDISCOVERY_INTERVAL_SEC = 300
 
-
-def find_total_supply_slot(w3, vault_address, known_supply, max_slot=VAULT_SLOT_SCAN_MAX):
-    """Brute-force find which slot totalSupply lives at."""
-    for slot in range(max_slot):
-        value = w3.eth.get_storage_at(vault_address, slot)
-        stored = int.from_bytes(value, 'big')
-        if stored == known_supply and stored > 0:
-            return slot
-    return None
-
-
-def compute_balance_storage_key(address, mapping_slot):
-    """Compute storage key for _balances[address] given the mapping slot."""
-    key = abi_encode(['address', 'uint256'], [address, mapping_slot])
-    return Web3.keccak(key)
 
 class ArbBot:
 
@@ -50,7 +34,7 @@ class ArbBot:
     def __init__(
         self,
         config,
-        rpcClient,
+        rpcClient: RpcPort,
         exchange_service: ExchangePort | None = None,
         binance_service: ExchangePort | None = None,
         price_stream=None,
@@ -72,7 +56,7 @@ class ArbBot:
         )
 
         self.config = config
-        self.rpcClient = rpcClient
+        self.rpcClient: RpcPort = rpcClient
         self.exchange: ExchangePort = exchange_service
         self.price_stream = price_stream
         self.vol_service = vol_service
@@ -104,6 +88,12 @@ class ArbBot:
         self._last_slot_discovery_attempt = 0.0
         self._slot_rediscovery_interval_sec = VAULT_SLOT_REDISCOVERY_INTERVAL_SEC
         self._slot_scan_max = VAULT_SLOT_SCAN_MAX
+        self._supply_slot = None
+        self._balance_slot = None
+        self.rpc_simulation_service = RpcSimulationService(
+            rpc=self.rpcClient,
+            slot_scan_max=self._slot_scan_max,
+        )
 
         # Discover vault storage layout for eth_call simulation
         self._discover_vault_slots()
@@ -370,6 +360,34 @@ class ArbBot:
         return self.capital_policy.max_deposit_amnt
 
     @staticmethod
+    def _is_stable_token(token_name: str | None) -> bool:
+        return str(token_name or "").upper() in {"USDT", "USDC"}
+
+    def _resolve_token_price_usd(self, token_name: str) -> float:
+        token = str(token_name or "").upper()
+        if self._is_stable_token(token):
+            return 1.0
+
+        symbols_to_try = (f"{token}USDT", f"{token}USDC")
+        last_error = None
+        for symbol in symbols_to_try:
+            try:
+                price = float(self.exchange.get_price(specific_symbol=symbol))
+            except Exception as e:
+                last_error = e
+                logger.warning(f"Failed to fetch {symbol} price: {e}")
+                continue
+
+            if price > 0:
+                return price
+            logger.warning(f"Invalid {symbol} price {price}. Trying fallback pair.")
+
+        raise RuntimeError(
+            f"Unable to resolve USD price for token {token}. "
+            f"Tried pairs: {symbols_to_try[0]}, {symbols_to_try[1]}"
+        ) from last_error
+
+    @staticmethod
     def _to_base_units(amount, decimals: int) -> int:
         """Convert token amount to integer base units without float rounding errors."""
         scaled = Decimal(str(amount)) * (Decimal(10) ** decimals)
@@ -386,25 +404,20 @@ class ArbBot:
                 self.exchange.refresh_balance_cache()
             except Exception as e:
                 logger.warning(f"Failed to refresh Binance balance cache before logging: {e}")
-        if hasattr(self.rpcClient, "refresh_paired_cache"):
-            try:
-                self.rpcClient.refresh_paired_cache()
-            except Exception as e:
-                logger.warning(f"Failed to refresh RPC paired cache before logging: {e}")
+        try:
+            self.rpcClient.refresh_paired_cache()
+        except Exception as e:
+            logger.warning(f"Failed to refresh RPC paired cache before logging: {e}")
 
         return BalanceSnapshot(
             paired_futures=float(getattr(self.exchange, "paired_futures_last", 0.0)),
             paired_spot=float(getattr(self.exchange, "paired_spot_last", 0.0)),
             deposit_spot=float(getattr(self.exchange, "deposit_spot_last", 0.0)),
-            wallet_paired=float(getattr(self.rpcClient, "paired_last", 0.0)),
+            wallet_paired=float(self.rpcClient.paired_last),
         )
 
     def _get_deposit_token_price_usd(self) -> float:
-        if self.exchange.deposit_token_name not in ['USDT', 'USDC']:
-            return self.exchange.get_price(
-                specific_symbol=f'{self.exchange.deposit_token_name}USDT'
-            )
-        return 1.0
+        return self._resolve_token_price_usd(self.exchange.deposit_token_name)
 
     def _run_hourly_capital_sync(self) -> None:
         """
@@ -430,17 +443,17 @@ class ArbBot:
 
         if delta_usd > deadband_usd or (target_usd == 0 and wallet_usd > 0):
             deposit_price_for_send = (
-                None if self.exchange.deposit_token_name in ['USDT', 'USDC']
+                None if self._is_stable_token(self.exchange.deposit_token_name)
                 else deposit_price_usd
             )
-            sent = self.rpcClient.send_excess_deposit_to_binance(
+            transfer_result = self.rpcClient.execute_excess_deposit_transfer(
                 max_deposit_amnt=target_usd,
                 deposit_token_price_usd=deposit_price_for_send,
                 threshold_usd=deadband_usd,
-                flush_tail_below_threshold=True
+                flush_tail_below_threshold=True,
             )
-            action = "send" if sent else "skip"
-            reason = "sent_excess" if sent else "send_not_needed"
+            action = "send" if transfer_result.submitted else "skip"
+            reason = transfer_result.reason
         elif delta_usd < -deadband_usd:
             withdraw_for_policy_sync = getattr(
                 self.exchange,
@@ -614,105 +627,28 @@ class ArbBot:
         return trade_info, deal_result
 
     def _discover_vault_slots(self):
-        """Discover vault storage layout for eth_call simulation at startup."""
-        self._last_slot_discovery_attempt = time.time()
-        rpc = self.rpcClient
-        balance_slot = None
-        shares = None
-        supply_slot = None
-        supply_slot_hex = None
-        supply_hex = None
-        try:
-            current_supply = self.rpcClient.vault_contract.functions.totalSupply().call()
-            supply_slot = find_total_supply_slot(
-                self.rpcClient.w3,
-                self.rpcClient.vault_address,
-                current_supply,
-                max_slot=self._slot_scan_max,
+        """Discover vault storage layout for eth_call simulation."""
+        simulation_service = self._get_rpc_simulation_service()
+        test_amount_with_decimals = self._to_base_units(
+            self.config.test_deposit_token_amount,
+            self.rpcClient.deposit_token_decimals,
+        )
+        simulation_service.discover_vault_slots(
+            test_deposit_amount_with_decimals=test_amount_with_decimals
+        )
+        self._supply_slot = simulation_service.supply_slot
+        self._balance_slot = simulation_service.balance_slot
+        self._last_slot_discovery_attempt = simulation_service.last_slot_discovery_attempt
+
+    def _get_rpc_simulation_service(self) -> RpcSimulationService:
+        service = getattr(self, "rpc_simulation_service", None)
+        if service is None:
+            service = RpcSimulationService(
+                rpc=self.rpcClient,
+                slot_scan_max=getattr(self, "_slot_scan_max", VAULT_SLOT_SCAN_MAX),
             )
-            if supply_slot is None:
-                logger.warning('Could not find totalSupply storage slot. Simulation disabled.')
-                self._supply_slot = None
-                self._balance_slot = None
-                return
-
-            # Common OZ ERC20 layout: _balances is at (supply_slot - 2)
-            balance_slot = supply_slot - 2
-
-            # Verify by running a test simulation
-            amount_wei = self._to_base_units(
-                self.config.test_deposit_token_amount,
-                self.rpcClient.deposit_token_decimals
-            )
-            if rpc.t0_deposit:
-                shares = rpc.vault_contract.functions.deposit(
-                    amount_wei, 0, rpc.MY_ADDRESS
-                ).call({'from': rpc.MY_ADDRESS})
-            else:
-                shares = rpc.vault_contract.functions.deposit(
-                    0, amount_wei, rpc.MY_ADDRESS
-                ).call({'from': rpc.MY_ADDRESS})
-
-            new_supply = current_supply + shares
-            balance_key = compute_balance_storage_key(rpc.MY_ADDRESS, balance_slot)
-            balance_key_hex = '0x' + balance_key.hex()
-            shares_hex = '0x' + shares.to_bytes(32, 'big').hex()
-            supply_slot_hex = '0x' + supply_slot.to_bytes(32, 'big').hex()
-            supply_hex = '0x' + new_supply.to_bytes(32, 'big').hex()
-
-            state_override = {
-                rpc.vault_address: {
-                    'stateDiff': {
-                        balance_key_hex: shares_hex,
-                        supply_slot_hex: supply_hex,
-                    }
-                }
-            }
-            rpc.vault_contract.functions.withdraw(
-                shares, rpc.MY_ADDRESS
-            ).call({'from': rpc.MY_ADDRESS}, state_override=state_override)
-
-            self._supply_slot = supply_slot
-            self._balance_slot = balance_slot
-            logger.info(f'Vault slots discovered: supply={supply_slot}, balance={balance_slot}')
-        except Exception as e:
-            logger.warning(f'Vault slot discovery failed: {e}. Trying other balance slots...')
-            # Fallback: try all slots
-            try:
-                if shares is None or supply_slot is None or supply_slot_hex is None or supply_hex is None:
-                    logger.warning('Slot discovery fallback lacks prerequisite data. Simulation disabled.')
-                    self._supply_slot = None
-                    self._balance_slot = None
-                    return
-                for try_slot in range(self._slot_scan_max):
-                    if balance_slot is not None and try_slot == balance_slot:
-                        continue
-                    try:
-                        balance_key = compute_balance_storage_key(rpc.MY_ADDRESS, try_slot)
-                        balance_key_hex = '0x' + balance_key.hex()
-                        state_override = {
-                            rpc.vault_address: {
-                                'stateDiff': {
-                                    balance_key_hex: shares_hex,
-                                    supply_slot_hex: supply_hex,
-                                }
-                            }
-                        }
-                        rpc.vault_contract.functions.withdraw(
-                            shares, rpc.MY_ADDRESS
-                        ).call({'from': rpc.MY_ADDRESS}, state_override=state_override)
-                        self._supply_slot = supply_slot
-                        self._balance_slot = try_slot
-                        logger.info(f'Vault slots discovered (fallback): supply={supply_slot}, balance={try_slot}')
-                        return
-                    except Exception:
-                        continue
-                logger.warning('Could not find working storage layout. Simulation disabled.')
-                self._supply_slot = None
-                self._balance_slot = None
-            except Exception:
-                self._supply_slot = None
-                self._balance_slot = None
+            self.rpc_simulation_service = service
+        return service
 
     def _ensure_vault_slots_ready(self) -> bool:
         """Ensure simulation slots are known; retry discovery periodically if needed."""
@@ -739,70 +675,33 @@ class ArbBot:
         """
         if not self._ensure_vault_slots_ready():
             raise RuntimeError('Vault storage slots not discovered. Cannot simulate.')
-
-        rpc = self.rpcClient
-        amount_wei = int(deposit_amount_with_decimals)
-        if amount_wei <= 0:
-            raise ValueError(f'deposit_amount_with_decimals must be positive, got {amount_wei}')
-        deposit_amount = self._from_base_units(amount_wei, rpc.deposit_token_decimals)
-
-        # Step 1: simulate deposit → shares
-        if rpc.t0_deposit:
-            shares = rpc.vault_contract.functions.deposit(
-                amount_wei, 0, rpc.MY_ADDRESS
-            ).call({'from': rpc.MY_ADDRESS})
-        else:
-            shares = rpc.vault_contract.functions.deposit(
-                0, amount_wei, rpc.MY_ADDRESS
-            ).call({'from': rpc.MY_ADDRESS})
-
-        # Step 2: simulate withdraw with state overrides
-        current_supply = rpc.vault_contract.functions.totalSupply().call()
-        new_supply = current_supply + shares
-
-        balance_key = compute_balance_storage_key(rpc.MY_ADDRESS, self._balance_slot)
-        balance_key_hex = '0x' + balance_key.hex()
-        shares_hex = '0x' + shares.to_bytes(32, 'big').hex()
-        supply_slot_hex = '0x' + self._supply_slot.to_bytes(32, 'big').hex()
-        supply_hex = '0x' + new_supply.to_bytes(32, 'big').hex()
-
-        state_override = {
-            rpc.vault_address: {
-                'stateDiff': {
-                    balance_key_hex: shares_hex,
-                    supply_slot_hex: supply_hex,
-                }
-            }
-        }
-
-        amount0, amount1 = rpc.vault_contract.functions.withdraw(
-            shares, rpc.MY_ADDRESS
-        ).call({'from': rpc.MY_ADDRESS}, state_override=state_override)
-
-        if rpc.t0_deposit:
-            deposit_returned = amount0
-            paired_returned = amount1
-        else:
-            deposit_returned = amount1
-            paired_returned = amount0
-
-        deposit_returned_h = deposit_returned / 10 ** rpc.deposit_token_decimals
-        paired_returned_h = paired_returned / 10 ** rpc.paired_token_decimals
-
-        net_cost = deposit_amount - deposit_returned_h
-        realized_price = net_cost / paired_returned_h if paired_returned_h > 0 else float('inf')
-
-        return realized_price, deposit_returned_h, paired_returned_h
+        simulation_service = self._get_rpc_simulation_service()
+        return simulation_service.simulate_trade(
+            deposit_amount_with_decimals,
+            supply_slot=self._supply_slot,
+            balance_slot=self._balance_slot,
+        )
 
     def rebalance(self, only_deposit=False):
+        deposit_token_price_usd = (
+            None
+            if self._is_stable_token(self.exchange.deposit_token_name)
+            else self._get_deposit_token_price_usd()
+        )
         if only_deposit:
             # всю тену на биржу заводим
             wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
-            self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
+            self.rpcClient.deposit_to_binance(
+                deposit_or_paired='paired',
+                deposit_token_price_usd=deposit_token_price_usd,
+            )
         else:
             # всю тену на биржу заводим
             wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
-            self.rpcClient.deposit_to_binance(deposit_or_paired='paired')
+            self.rpcClient.deposit_to_binance(
+                deposit_or_paired='paired',
+                deposit_token_price_usd=deposit_token_price_usd,
+            )
             # весь usdt выводим с биржи
             withdraw_for_rebalance = getattr(
                 self.exchange,
@@ -821,7 +720,7 @@ class ArbBot:
         
     def reset_state(self):
         # gas 
-        if self.rpcClient.paired_token_adress == '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38':
+        if self.rpcClient.is_wrapped_native_paired_token():
             # sonic autogas buy
             pass
         else:
@@ -833,7 +732,7 @@ class ArbBot:
         if lp_balance > 0.01:
             logger.info(f'LP balance {lp_balance/10**self.rpcClient.lp_token_decimals:.4f} exists. Withdrawing first.')
             try:
-                receipt = self.rpcClient._withdraw(lp_balance)
+                receipt = self.rpcClient.withdraw_lp(lp_balance)
                 amounts_dict = self.rpcClient.fetch_output(receipt)
                 paired_returned  = amounts_dict.get(self.rpcClient.paired_token_adress, 0)
                 try:
@@ -848,7 +747,10 @@ class ArbBot:
             wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
             # check another wallet:
             if 'THE' in self.exchange.symbol:
-                wallet_paired_balance_second = self.rpcClient.paired_token_contract.functions.balanceOf(self.rpcClient.SECOND_ADDRESS).call() / 10 ** self.rpcClient.paired_token_decimals
+                wallet_paired_balance_second_with_decimals = self.rpcClient.get_secondary_paired_balance()
+                wallet_paired_balance_second = (
+                    wallet_paired_balance_second_with_decimals / 10**self.rpcClient.paired_token_decimals
+                )
                 wallet_paired_balance += wallet_paired_balance_second
             try:
                 hedge_spot_if_needed = getattr(
@@ -990,7 +892,8 @@ class ArbBot:
         return result.discrepancy_pct
     
     def get_more_gas_if_needed(self): # not tested
-        gas_balance = self.rpcClient.w3.eth.get_balance(self.rpcClient.MY_ADDRESS) / 10**18
+        gas_balance_wei = self.rpcClient.get_native_gas_balance()
+        gas_balance = gas_balance_wei / 10**18
         if self.config.network == 'BSC':
             gas_token = 'BNB' 
         elif self.config.network == 'SONIC':
