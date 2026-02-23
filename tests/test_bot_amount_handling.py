@@ -101,6 +101,36 @@ def test_step_does_not_execute_action_when_disabled():
     bot.step()
 
 
+def test_step_executes_action_when_enabled():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(
+        deposit_token_amount="full",
+        enable_action_execution=True,
+    )
+    bot.rpcClient = SimpleNamespace(
+        get_balance=lambda asset: 10 * 10**18 if asset == "deposit" else 0,
+    )
+    bot.pre_trade_things = lambda: False
+    bot.build_trade_plan = lambda _wallet: _accepted_plan()
+    bot.long_wait = False
+    bot._last_reserve_adjustment_time = time.time()
+    bot.capital_policy = SimpleNamespace(max_deposit_amnt=0)
+    bot.BinanceClient = SimpleNamespace(
+        deposit_token_name="USDC",
+    )
+
+    called = {"execute": False}
+
+    def _execute_trade(_plan):
+        called["execute"] = True
+
+    bot.execute_trade = _execute_trade
+
+    bot.step()
+
+    assert called["execute"] is True
+
+
 def test_execute_trade_full_uses_exact_wallet_base_units():
     wallet_wei = 225394050583372959104
     bot = _build_bot_for_execution(wallet_wei, deposit_token_amount="full")

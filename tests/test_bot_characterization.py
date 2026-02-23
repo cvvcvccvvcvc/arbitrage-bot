@@ -1,0 +1,242 @@
+import os
+import sys
+import time
+import threading
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.bot import ArbBot
+from app.ports.rpc_models import ExcessDepositTransferExecutionResult
+
+
+def _make_sleep_scheduler():
+    sleep_mock = MagicMock()
+    scheduler = SimpleNamespace(sleep_steped=sleep_mock)
+    return scheduler, sleep_mock
+
+
+def test_step_sets_long_wait_when_planning_raises():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(enable_action_execution=True)
+    bot._last_reserve_adjustment_time = time.time()
+    bot.capital_policy = SimpleNamespace(max_deposit_amnt=0.0)
+    bot.long_wait = False
+    bot.pre_trade_things = lambda: False
+    bot.rpcClient = SimpleNamespace(get_balance=lambda asset: 10 if asset == "deposit" else 0)
+    bot.build_trade_plan = lambda _amount: (_ for _ in ()).throw(RuntimeError("planner failed"))
+    bot.execute_trade = lambda _plan: (_ for _ in ()).throw(AssertionError("must not execute"))
+    bot.BinanceClient = SimpleNamespace(deposit_token_name="USDC")
+
+    bot.step()
+
+    assert bot.long_wait is True
+
+
+def test_pre_trade_recovers_from_failed_balance_state_via_rebalance():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(deposit_ratio_thershold=0.98)
+    bot.capital_policy = SimpleNamespace(check_for_updates=lambda: False)
+    bot._run_volatility_gate = lambda: False
+    bot.get_current_deposit_ratio = lambda: 0.5
+    bot._ensure_wallet_deposit_minimum = lambda: False
+    bot.balance_state = False
+    bot.long_wait = False
+    bot.rebalance = MagicMock(return_value=True)
+
+    should_stop = bot.pre_trade_things()
+
+    assert should_stop is False
+    assert bot.long_wait is True
+    assert bot.balance_state == "ok"
+    bot.rebalance.assert_called_once_with()
+
+
+def test_try_recover_unhealthy_balance_state_stops_when_rebalance_returns_false():
+    bot = ArbBot.__new__(ArbBot)
+    bot.balance_state = False
+    bot.long_wait = False
+    bot.rebalance = MagicMock(return_value=False)
+
+    should_stop = bot._try_recover_unhealthy_balance_state()
+
+    assert should_stop is True
+    assert bot.long_wait is True
+    assert bot.balance_state is False
+    bot.rebalance.assert_called_once_with()
+
+
+def test_try_recover_unhealthy_balance_state_stops_when_rebalance_raises():
+    bot = ArbBot.__new__(ArbBot)
+    bot.balance_state = False
+    bot.long_wait = False
+    bot.rebalance = MagicMock(side_effect=RuntimeError("boom"))
+
+    should_stop = bot._try_recover_unhealthy_balance_state()
+
+    assert should_stop is True
+    assert bot.long_wait is True
+    assert bot.balance_state is False
+    bot.rebalance.assert_called_once_with()
+
+
+def test_ensure_wallet_deposit_minimum_forces_reset_retry_when_lp_exists():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(test_deposit_token_amount=1.0)
+    bot.exchange = SimpleNamespace(deposit_token_name="USDC")
+    bot.rpcClient = SimpleNamespace(
+        deposit_token_decimals=18,
+        get_balance=lambda asset: int(0.2 * 10**18) if asset == "deposit" else int(1 * 10**18),
+    )
+    bot.balance_state = "ok"
+    bot.no_wait = False
+    bot.long_wait = True
+
+    should_stop = bot._ensure_wallet_deposit_minimum()
+
+    assert should_stop is True
+    assert bot.balance_state == "changed"
+    assert bot.no_wait is True
+    assert bot.long_wait is False
+
+
+def test_ensure_wallet_deposit_minimum_sets_long_wait_when_no_lp():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(test_deposit_token_amount=1.0)
+    bot.exchange = SimpleNamespace(deposit_token_name="USDC")
+    bot.rpcClient = SimpleNamespace(
+        deposit_token_decimals=18,
+        get_balance=lambda asset: int(0.2 * 10**18) if asset == "deposit" else 0,
+    )
+    bot.balance_state = "ok"
+    bot.no_wait = False
+    bot.long_wait = False
+
+    should_stop = bot._ensure_wallet_deposit_minimum()
+
+    assert should_stop is True
+    assert bot.balance_state == "ok"
+    assert bot.no_wait is False
+    assert bot.long_wait is True
+
+
+def test_hourly_capital_sync_sends_excess_with_none_price_for_stable_deposit():
+    bot = ArbBot.__new__(ArbBot)
+    bot.capital_policy = SimpleNamespace(max_deposit_amnt=1000.0)
+    bot.exchange = SimpleNamespace(
+        deposit_token_name="USDC",
+        withdraw_for_policy_sync=MagicMock(),
+    )
+    transfer_result = ExcessDepositTransferExecutionResult(
+        action="send",
+        reason="ok",
+        submitted=True,
+        amount_with_decimals=200 * 10**6,
+        sent_usd=200.0,
+        wallet_usd=1200.0,
+        effective_max_usd=1000.0,
+        threshold_usd=100.0,
+        token_price_usd=1.0,
+    )
+    execute_excess = MagicMock(return_value=transfer_result)
+    bot.rpcClient = SimpleNamespace(
+        deposit_token_decimals=6,
+        get_balance=lambda asset: 1200 * 10**6 if asset == "deposit" else 0,
+        execute_excess_deposit_transfer=execute_excess,
+    )
+
+    bot._run_hourly_capital_sync()
+
+    execute_excess.assert_called_once_with(
+        max_deposit_amnt=1000.0,
+        deposit_token_price_usd=None,
+        threshold_usd=100.0,
+        flush_tail_below_threshold=True,
+    )
+    bot.exchange.withdraw_for_policy_sync.assert_not_called()
+
+
+def test_hourly_capital_sync_withdraws_when_wallet_below_target():
+    bot = ArbBot.__new__(ArbBot)
+    bot.capital_policy = SimpleNamespace(max_deposit_amnt=1000.0)
+    withdraw_for_policy_sync = MagicMock(
+        return_value={
+            "action": "withdraw",
+            "reason": "ok",
+            "token_amount": 300.0,
+            "usd_amount": 300.0,
+        }
+    )
+    bot.exchange = SimpleNamespace(
+        deposit_token_name="USDT",
+        withdraw_for_policy_sync=withdraw_for_policy_sync,
+    )
+    bot.rpcClient = SimpleNamespace(
+        deposit_token_decimals=6,
+        get_balance=lambda asset: 600 * 10**6 if asset == "deposit" else 0,
+        execute_excess_deposit_transfer=MagicMock(),
+    )
+
+    bot._run_hourly_capital_sync()
+
+    withdraw_for_policy_sync.assert_called_once_with(
+        deposit_or_paired="deposit",
+        wallet_balance=600.0,
+        target_usd=1000.0,
+        deadband_usd=100.0,
+        min_withdraw_usd=100.0,
+    )
+    bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
+
+
+def test_get_more_gas_if_needed_withdraws_existing_exchange_gas_without_buy():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(network="BSC")
+    scheduler, sleep_mock = _make_sleep_scheduler()
+    bot.scheduler = scheduler
+    bot.stop_event = object()
+    bot.rpcClient = SimpleNamespace(get_native_gas_balance=lambda: int(0.0001 * 10**18))
+
+    deal_on_exchange = MagicMock()
+    withdraw_asset = MagicMock()
+
+    def _get_balance(deposit_or_paired=None, spot_or_futures="spot", specific_symbol=None):
+        if specific_symbol == "BNB":
+            return 0.05
+        if specific_symbol == "USDT":
+            return 0.0
+        if specific_symbol == "USDC":
+            return 0.0
+        return 0.0
+
+    bot.exchange = SimpleNamespace(
+        get_price=lambda specific_symbol=None: 300.0 if specific_symbol == "BNBUSDT" else 1.0,
+        get_balance=_get_balance,
+        deal_on_exchange=deal_on_exchange,
+        withdraw_asset=withdraw_asset,
+    )
+
+    bot.get_more_gas_if_needed()
+
+    deal_on_exchange.assert_not_called()
+    withdraw_asset.assert_called_once_with(coin="BNB", amount=0.035)
+    sleep_mock.assert_called_once_with(120, bot.stop_event)
+
+
+def test_run_forever_stops_price_stream_when_stop_event_already_set():
+    bot = ArbBot.__new__(ArbBot)
+    bot.stop_event = threading.Event()
+    bot.stop_event.set()
+    bot.price_stream = SimpleNamespace(stop=MagicMock())
+    bot.scheduler = SimpleNamespace(
+        regular_delay=MagicMock(side_effect=AssertionError("regular_delay should not run"))
+    )
+    bot.no_wait = False
+    bot.long_wait = False
+    bot.short_wait = False
+    bot.step = MagicMock(side_effect=AssertionError("step should not run"))
+
+    bot.run_forever()
+
+    bot.price_stream.stop.assert_called_once_with()

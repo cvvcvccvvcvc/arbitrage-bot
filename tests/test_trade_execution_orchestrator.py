@@ -1,0 +1,109 @@
+import os
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.services.trade_execution_orchestrator import (
+    TradeExecutionInput,
+    TradeExecutionOrchestrator,
+)
+
+
+def _input(**overrides) -> TradeExecutionInput:
+    base = dict(
+        configured_amount="full",
+        wallet_deposit_with_decimals=10 * 10**18,
+        deposit_token_decimals=18,
+        deposit_token_name="USDC",
+        expected_discrepancy_pct=0.5,
+        volatility=1.2,
+        twap=1.0,
+    )
+    base.update(overrides)
+    return TradeExecutionInput(**base)
+
+
+def test_run_skips_when_trade_amount_is_non_positive():
+    execute_chain_and_sell = MagicMock()
+    collect_snapshot = MagicMock()
+    log_trade = MagicMock()
+    orchestrator = TradeExecutionOrchestrator(
+        execute_chain_and_sell_fn=execute_chain_and_sell,
+        collect_balance_snapshot_fn=collect_snapshot,
+        log_trade_fn=log_trade,
+    )
+
+    result = orchestrator.run(_input(configured_amount="0"))
+
+    assert result.action == "skip"
+    assert result.new_balance_state is None
+    assert result.new_no_wait is None
+    execute_chain_and_sell.assert_not_called()
+    collect_snapshot.assert_not_called()
+    log_trade.assert_not_called()
+
+
+def test_run_success_sets_changed_state_and_uses_log_trade_result():
+    execute_chain_and_sell = MagicMock(
+        return_value=(
+            SimpleNamespace(paired_returned=1 * 10**18),
+            SimpleNamespace(),
+        )
+    )
+    collect_snapshot = MagicMock(return_value=SimpleNamespace())
+    log_trade = MagicMock(return_value=True)
+    orchestrator = TradeExecutionOrchestrator(
+        execute_chain_and_sell_fn=execute_chain_and_sell,
+        collect_balance_snapshot_fn=collect_snapshot,
+        log_trade_fn=log_trade,
+    )
+
+    result = orchestrator.run(_input())
+
+    assert result.action == "success"
+    assert result.new_balance_state == "changed"
+    assert result.new_no_wait is True
+    execute_chain_and_sell.assert_called_once_with(10 * 10**18)
+    collect_snapshot.assert_called_once_with()
+    log_trade.assert_called_once()
+
+
+def test_run_failure_sets_changed_state_and_no_wait_true():
+    execute_chain_and_sell = MagicMock(side_effect=RuntimeError("rpc down"))
+    collect_snapshot = MagicMock()
+    log_trade = MagicMock()
+    orchestrator = TradeExecutionOrchestrator(
+        execute_chain_and_sell_fn=execute_chain_and_sell,
+        collect_balance_snapshot_fn=collect_snapshot,
+        log_trade_fn=log_trade,
+    )
+
+    result = orchestrator.run(_input())
+
+    assert result.action == "failed"
+    assert result.reason.startswith("trade_exception:")
+    assert result.new_balance_state == "changed"
+    assert result.new_no_wait is True
+    collect_snapshot.assert_not_called()
+    log_trade.assert_not_called()
+
+
+def test_run_raises_on_negative_paired_returned_invariant():
+    execute_chain_and_sell = MagicMock(
+        return_value=(
+            SimpleNamespace(paired_returned=-1),
+            SimpleNamespace(),
+        )
+    )
+    orchestrator = TradeExecutionOrchestrator(
+        execute_chain_and_sell_fn=execute_chain_and_sell,
+        collect_balance_snapshot_fn=MagicMock(),
+        log_trade_fn=MagicMock(),
+    )
+
+    with pytest.raises(AssertionError):
+        orchestrator.run(_input())
