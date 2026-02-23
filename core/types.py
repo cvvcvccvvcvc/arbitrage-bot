@@ -1,71 +1,63 @@
-"""
-Value objects for the arbitrage bot.
+"""Shared value objects used across app/adapters/core layers."""
 
-These dataclasses replace tuple returns and magic indexes with named, typed structures.
-All are frozen (immutable) to prevent accidental mutation.
-"""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Any
 
 
 @dataclass(frozen=True)
 class TradeInfo:
-    """
-    Result of an on-chain trade (deposit + withdraw cycle).
+    """Result of on-chain trade cycle (deposit + withdraw)."""
 
-    Amounts are in raw form (with decimals applied by the caller as needed).
-    """
-    deposit_returned: float      # Amount of deposit token returned from vault
-    paired_returned: float       # Amount of paired token received
-    realized_price: float        # Effective buy price = (deposit_in - deposit_returned) / paired_returned
-    deposit_receipt: dict        # Transaction receipt from deposit
-    withdraw_receipt: dict       # Transaction receipt from withdraw
+    deposit_returned: float
+    paired_returned: float
+    realized_price: float
+    deposit_receipt: dict[str, Any]
+    withdraw_receipt: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class DiscrepancyResult:
-    """Result of comparing pool price vs exchange price."""
-    is_tradeable: bool           # True if selling on exchange is profitable
-    discrepancy_pct: float       # Signed percent difference: >0 profitable, <0 unprofitable
+    """Result of pool-vs-exchange discrepancy calculation."""
+
+    is_tradeable: bool
+    discrepancy_pct: float
 
 
 @dataclass(frozen=True)
 class VolatilityCheck:
-    """Result of evaluating market conditions for trading."""
-    should_skip: bool            # True if conditions are unfavorable
-    volatility: float            # Annualized volatility
-    twap: float                  # Time-weighted average price
-    reason: str                  # "ok", "high_vol", "downtrend", "no_data"
+    """Result of pre-trade volatility/TWAP condition evaluation."""
+
+    should_skip: bool
+    volatility: float
+    twap: float
+    reason: str
 
 
 @dataclass(frozen=True)
 class PnLResult:
-    """Profit/loss calculation result."""
-    pnl: float                   # Raw P&L before gas
-    pnl_with_gas: float          # P&L after gas costs
-    pnl_pct: float               # P&L as percentage of total value
-    realized_discrepancy_pct: float  # Actual discrepancy achieved
+    """Legacy expected-PnL result contract."""
+
+    pnl: float
+    pnl_with_gas: float
+    pnl_pct: float
+    realized_discrepancy_pct: float
 
 
 @dataclass(frozen=True)
 class OrderPlan:
-    """
-    Plan for executing sell orders on exchange.
+    """Sell execution plan produced by pure order planner."""
 
-    Separates "what to do" from "doing it" for testability.
-    """
-    order_type: str              # 'single', 'split', 'wait_then_single'
-    quantities: tuple            # Quantities to sell in each leg
-    needs_rebalance_first: bool  # Whether to trigger rebalance before selling
+    order_type: str
+    quantities: tuple[float, ...]
+    needs_rebalance_first: bool
 
 
 @dataclass(frozen=True)
 class BalanceSnapshot:
-    """
-    Explicit trade-time balance snapshot for logging.
+    """Explicit snapshot for trade logging to avoid hidden cache coupling."""
 
-    Values are in human-readable token units.
-    """
     paired_futures: float
     paired_spot: float
     deposit_spot: float
