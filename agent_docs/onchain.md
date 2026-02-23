@@ -1,94 +1,142 @@
-# On-Chain Integration — infra/rpcClient.py
+# On-Chain Integration (`adapters/chain/evm`)
 
-The `rpcClient` class (~420 lines) handles all blockchain interactions via web3.py.
+The EVM adapter is split into read, planning, and action executors while preserving legacy `rpcClient` entrypoint compatibility.
 
-## Initialization
+## Module Map
 
-- Connects to RPC via `{NETWORK}_RPC` env var (e.g., `BSC_RPC`, `SONIC_RPC`)
-- Loads ABIs for vault, deposit token, paired token, pool
-- Special case: Separate ABI for wS (wrapped S) on Sonic network
-- Detects `t0_deposit` flag from `vault.allowToken0()` — determines parameter ordering
+- `rpcClient.py`
+  - Composition root / facade (`class rpcClient`)
+  - Initializes Web3, contracts, ABIs, token decimals, addresses
+  - Mixes in read + action services
+- `rpc_read_service.py`
+  - Read-only RPC calls (balances, pool price, event decoding, vault totals)
+- `planner.py`
+  - Pure planning and amount-resolution helpers
+- `models.py`
+  - RPC planner value objects
+- `rpc_trade_executor.py`
+  - Deposit/withdraw trade flow (effectful)
+- `rpc_wallet_transfer_executor.py`
+  - Wallet->exchange transfer flows (effectful)
+- `rpc_approval_executor.py`
+  - ERC20 approve flow (effectful)
+- `tx_sender.py`
+  - Generic EVM tx send flow (nonce retry, inclusion wait, gas handling)
+- `rpc_simulation_service.py`
+  - `eth_call` simulation and vault storage-slot discovery
+- `rpc_action_service.py`
+  - Thin composition class combining executors
 
-## Core Methods
+## Read Side (`RpcReadService`)
 
-### trade(deposit_token_amount) → TradeInfo
+### Key methods
 
-The main deposit → withdraw cycle:
+- `get_balance(deposit_or_paired)` for `deposit`, `paired`, `lp`, `gas`
+- `refresh_paired_cache()`
+- `get_secondary_paired_balance()`
+- `get_native_gas_balance()`
+- `is_wrapped_native_paired_token()`
+- `get_price()` from pool `globalState()`
+- `fetch_output(receipt)` transfer event decoding
+- `get_total_amounts_in_vault()`
 
-1. `_deposit(amount)` — calls vault's `deposit(token0_amt, token1_amt)` (order depends on `t0_deposit`)
-2. Wait 4s for block confirmation
-3. Check LP balance (retry up to 5x with 2s delays — handles slow RPC)
-4. `_withdraw(lp_amount)` — calls vault's `withdraw(shares, to_address)`
-5. Parse Transfer event logs via `fetch_output()` to get returned amounts
-6. Fallback: check balance deltas if event parsing returns empty (retry 5x)
-7. Calculate realized price
-8. Return `TradeInfo(deposit_returned, paired_returned, realized_price, receipts)`
+## Pure Planning (`planner.py`)
 
-### get_price() → float
+### Amount normalization and transfer plans
 
-Reads pool's `globalState()` to get `sqrtPriceX96` (Algebra/Uniswap V3 style):
-- If `t0_deposit`: `price = (sqrtPrice / 2^96)^2 * 10^(deposit_decimals - paired_decimals)`
-- If not: `price = (2^96 / sqrtPrice)^2 * 10^(paired_decimals - deposit_decimals)`
+- `normalize_trade_deposit_amount(...)`
+- `plan_excess_deposit_transfer(...)`
+- `plan_wallet_token_transfer_to_exchange(...)`
+- `plan_native_token_transfer_to_exchange(...)`
 
-### deposit_to_binance(deposit_or_paired)
+### Withdraw output and metrics
 
-Transfers tokens from wallet to Binance deposit address.
+- `resolve_withdraw_amounts(...)`
+  - prefers event outputs
+  - falls back to post-withdraw balance deltas
+- `compute_trade_outcome_metrics(...)`
+  - realized buy price
+  - paired return share
 
-**Special wS (wrapped S) handling on Sonic:**
-1. Check if token is wS
-2. Unwrap wS → S (native token) via `wS.withdraw()`
-3. Keep ~$3 worth of S for gas
-4. Send excess S as native transfer to Binance
+## Action Side
 
-**Regular tokens:** Check balance > $2, transfer entire balance.
+### Trade Execution (`RpcTradeExecutor`)
 
-### send_excess_deposit_to_binance(max_deposit_amnt, deposit_token_price_usd)
+`trade(deposit_token_amount, with_decimal=False)`:
 
-Capital policy enforcement:
-- For non-stable deposits (ETH, wS): convert to USD for comparison
-- Only sends if excess > $50 (avoid wasting gas on small amounts)
+1. Normalize amount to base units (pure planner)
+2. Submit deposit tx
+3. Wait for LP receipt/balance availability
+4. Submit withdraw tx
+5. Resolve returned amounts (`events` -> `balance deltas` fallback)
+6. Compute metrics via planner
+7. Return typed `TradeInfo`
 
-### get_balance(deposit_or_paired) → int
+Safety checks:
 
-Returns raw token balance (with decimals). Supports: `'deposit'`, `'paired'`, `'lp'`, `'gas'`.
+- Raises if LP remains zero after retries
+- Raises if withdraw outputs cannot be resolved
 
-### get_total_amounts_in_vault() → (float, float)
+### Wallet Transfer Execution (`RpcWalletTransferExecutor`)
 
-Calls vault's `getTotalAmounts()` → returns (total_deposit, total_paired) with decimals removed.
+#### `execute_deposit_to_binance(...)`
 
-## Transaction Handling
+- Supports `deposit` and `paired` paths.
+- Special wrapped-native flow for Sonic wS:
+  - unwrap wS -> S
+  - keep reserve
+  - transfer native token
+- Uses pure transfer planners and returns typed `DepositToBinanceExecutionResult`.
 
-### _build_sign_send(func_tx) → receipt
+#### Non-stable deposit threshold handling
 
-1. Build tx dict (nonce, gasPrice, chainId)
-2. Estimate gas — **if estimation reverts, re-raise immediately** (don't send doomed tx)
-3. If estimation times out (RPC issue): use fallback gas (600k)
-4. Multiply gas estimate by 1.5 for safety buffer
-5. Sign with private key
-6. Send via `_send_with_nonce_retry()`
-7. Wait for inclusion (up to 10 min)
-8. Verify receipt `status == 1`
+For non-stable deposit token, `deposit_token_price_usd` is required and used to convert USD threshold to deposit-token units.
 
-### _send_with_nonce_retry(tx, max_retries=3)
+#### `execute_excess_deposit_transfer(...)`
 
-Handles nonce conflicts and duplicate broadcasts (critical for Sonic RPC bug):
+- Applies pure capital transfer plan
+- Sends only when plan action is `send`
+- Returns typed `ExcessDepositTransferExecutionResult`
 
-- **"already known" / "already exists"**: TX was broadcast despite error → return hash, don't retry
-- **"nonce too low"**:
-  - Check if TX is in mempool via `get_transaction()`
-  - If found: return hash (already submitted)
-  - If not found: retry with incremented nonce (up to 3x)
-- **Other errors**: raise immediately
+### Approval Execution (`RpcApprovalExecutor`)
 
-This prevents double-spending when RPC reports error but actually broadcast the transaction.
+- `execute_approve_deposit_token(amount=None)`
+- Approves vault spender and returns `ApproveDepositTokenExecutionResult`
 
-## Storage Slot Discovery
+## Transaction Transport (`EvmTxSender`)
 
-`_discover_vault_slots()` — auto-detects vault's ERC20 storage layout for simulation:
+`tx_sender.py` centralizes tx transport behavior:
 
-1. Read vault's `totalSupply()` — the known value to search for
-2. Iterate storage slots 0-20, find slot where stored value matches
-3. Assume OpenZeppelin ERC20 pattern: `_balances` mapping at `(supply_slot - 2)`
-4. Compute storage key: `keccak256(abi_encode(address, mapping_slot))`
-5. Verify by running a test simulation
-6. Fallback: try all slot combinations if primary method fails
+- Build tx (nonce, gasPrice, chainId)
+- Estimate gas
+  - re-raise on explicit contract reverts
+  - fallback gas on non-revert estimation failures
+- Sign and broadcast
+- Retry nonce conflicts with mempool-aware duplicate handling
+- Wait for inclusion with timeout
+- Enforce `receipt.status == 1`
+
+This keeps transaction semantics consistent across RPC actions.
+
+## Simulation Service (`RpcSimulationService`)
+
+Used by `ArbBot.build_trade_plan()` via `simulate_trade()` wrapper.
+
+### Responsibilities
+
+- Discover vault storage slots (`totalSupply`, balances mapping)
+- Build state override for synthetic LP ownership
+- Simulate `deposit -> withdraw` via `eth_call`
+- Return simulated realized price and returned token amounts
+
+If slot discovery fails, simulation is disabled until rediscovery succeeds.
+
+## Port Contract Alignment
+
+`rpcClient` is consumed through `RpcPort` in `app/ports/rpc.py`.
+
+Action results used by orchestrator are typed in `app/ports/rpc_models.py`:
+
+- `DepositToBinanceExecutionResult`
+- `ExcessDepositTransferExecutionResult`
+- `ApproveDepositTokenExecutionResult`

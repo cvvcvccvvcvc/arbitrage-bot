@@ -1,75 +1,163 @@
-# Exchange Integration — infra/BinanceClient.py
+# Exchange Integration (`adapters/exchange/binance`)
 
-The `BinanceClient` class (~280 lines) handles all Binance spot and futures operations.
+Current runtime exchange adapter is Binance-based and exposed via `ExchangeTradingService`.
 
-## Initialization
+## Module Map
 
-- Loads `BINANCE_API_KEY` / `BINANCE_API_SECRET` from env
-- Supports `additional_pair` for indirect trading routes (e.g., THE → USDT → USDC)
-- Caches taker fees for main pair and additional pair via `get_trade_fee()`
+- `BinanceClient.py`
+  - Defines `BinanceTradingService`
+  - Exports backward-compatible alias `BinanceClient`
+  - Composes read + action services, gateway, order executor
+- `binance_read_service.py`
+  - Price/balance/symbol metadata reads
+- `binance_action_service.py`
+  - Sell execution, withdraw flows, hedge flows
+- `planner.py`
+  - Pure Binance planning helpers (no API calls)
+- `binance_executor.py`
+  - Effectful order placement (`create_order`)
+- `binance_gateway.py`
+  - Thin python-binance transport wrapper
+- `sell_executor.py`
+  - Action executor for `single/split/wait_then_single` sell plans
+- Alias/shim modules:
+  - `binance_trading_service.py`
+  - `exchange_trading_service.py`
+  - `binance_sell_plan_executor.py`
+  - `exchange_sell_plan_executor.py`
 
-## Price Queries
+## Read Side (`BinanceReadService`)
 
-### get_price(specific_symbol=None) → float
+### Responsibilities
 
-- **Direct pair** (e.g., THEUSDC): returns ticker price
-- **Indirect pair** (e.g., THEUSDC via THEUSDT + USDCUSDT): `main_pair_price / additional_pair_price`
-- **Specific symbol**: returns price for any Binance symbol
+- Initialize pair metadata and taker fee(s)
+- Resolve direct vs additional-pair routing setup
+- Read current market prices
+- Read spot/futures balances
+- Build `SymbolMeta` for order planning
+- Refresh explicit balance cache fields used by logger snapshot
 
-## Market Orders
+### Key Methods
 
-### market_sell(quantity) → dict
+- `get_price(specific_symbol=None)`
+  - direct pair: `symbol`
+  - additional route: `main_pair / additional_pair`
+  - explicit symbol pass-through when `specific_symbol` is provided
+- `get_balance(deposit_or_paired, spot_or_futures='spot', specific_symbol=None)`
+- `refresh_balance_cache()`
+- `get_symbol_meta(symbol)`
 
-Handles single or two-leg trades:
+## Pure Planning (`planner.py`)
 
-**Direct pair:**
-- Calls `deal_on_binance(symbol, quantity, paired_token)` directly
+### Order Request Planning
 
-**Indirect pair (additional_pair set):**
-1. Sell paired → additional token (e.g., THE → USDT) — main pair fee
-2. Sell additional → deposit token (e.g., USDT → USDC) — additional pair fee
-3. Aggregates results into single response
+- `build_market_order_request(symbol_meta, amount_to_sell, asset_to_sell)`
+- Handles:
+  - `SELL` when selling base asset (floors quantity to step)
+  - `BUY` when selling quote asset (uses `quoteOrderQty`)
 
-### deal_on_binance(symbol, quantity, asset_to_sell) → dict
+### Sell Route Planning
 
-Core market order execution:
-1. Get lot size filters (minQty, stepSize, minNotional)
-2. Determine side: SELL (selling base) or BUY (selling quote / buying base)
-3. Floor quantity to step size
-4. Create market order
-5. Return normalized: `{sold, received, symbol, side, price, fee}`
+- `plan_market_sell_route(...)`
+- Direct pair -> one leg
+- Additional-pair mode -> two legs:
+  1. paired -> additional token
+  2. additional token -> deposit token
 
-## Balance Queries
+### Withdraw / Hedge Planning
 
-### get_balance(deposit_or_paired, spot_or_futures='spot') → float
+- `plan_withdraw_for_policy_sync(...)`
+- `plan_withdraw_for_rebalance(...)`
+- `plan_spot_hedge_sell(...)`
 
-- **Spot**: queries account balances
-- **Futures**: iterates position info to find matching symbol
-- Caches last values for logging
+All are deterministic and unit-tested without Binance API.
 
-## Futures Hedging
+## Action Side (`BinanceActionService`)
 
-### sell_spot_if_needed(wallet_paired_balance)
+### Market Sell
 
-Maintains futures short position balance:
-```
-position_diff = spot_balance + wallet_balance + futures_position
-```
-If `position_diff_usd > $6`: sell excess on spot to rebalance.
+`market_sell(quantity)`:
 
-`futures_share` config controls allocation (e.g., 0.5 = 50% spot / 50% futures).
+1. Builds route plan via `plan_market_sell_route(...)`
+2. Executes each leg through `deal_on_exchange(...)`
+3. Aggregates into `SellExecutionResult`
 
-## Withdrawals
+`deal_on_exchange(...)`:
 
-### withdraw_token_from_binance(deposit_or_paired, wallet_balance, max_deposit_amnt=None)
+1. Reads `SymbolMeta`
+2. Builds `OrderRequest` via planner
+3. Executes market order through `BinanceOrderExecutor`
+4. Returns typed `OrderFill`
 
-- Calculates amount needed based on capital policy
-- For non-stable deposits: converts to USD
-- Only withdraws if amount > $11 (avoid small withdrawal fees)
-- Uses Binance withdrawal API
+### Withdraw Flows
 
-## Key Details
+- Rebalance path:
+  - `plan_rebalance_withdraw(...)`
+  - `execute_rebalance_withdraw(...)`
+  - wrapper: `withdraw_token_from_binance(...)` / `withdraw_for_rebalance(...)`
+- Policy-sync path:
+  - `plan_policy_sync_withdraw(...)`
+  - `execute_policy_sync_withdraw(...)`
+  - wrapper: `withdraw_token_for_policy_sync(...)` / `withdraw_for_policy_sync(...)`
 
-- Uses `Decimal` for quantity precision (floored to step size)
-- Lot size filters queried per-symbol
-- Fee structure: taker_fee cached at init, applied to PnL calculations
+### Spot Hedge Flow
+
+- Decision: `plan_spot_hedge_sell_if_needed(wallet_paired_balance)`
+- Execution: `execute_spot_hedge_sell(decision)`
+- Public wrapper: `sell_spot_if_needed(...)` / `hedge_spot_if_needed(...)`
+
+### USD Price Resolution for Non-Stable Deposit Tokens
+
+`_get_token_price_usd(token_name)` uses fallback chain:
+
+1. `{TOKEN}USDT`
+2. `{TOKEN}USDC`
+
+Used in withdraw and hedge logic to avoid false decisions on non-stable deposit tokens.
+
+## Order Executor (`BinanceOrderExecutor`)
+
+- Sends `create_order` with either:
+  - `quantity` (SELL)
+  - `quoteOrderQty` (BUY)
+- Normalizes response into `OrderFill`.
+
+## Gateway (`BinanceGateway`)
+
+Minimal wrapper over python-binance methods:
+
+- `get_trade_fee`
+- `get_symbol_ticker`
+- `get_asset_balance`
+- `futures_position_information`
+- `get_symbol_info`
+- `create_order`
+- `withdraw`
+
+This isolates transport API from planning logic.
+
+## Sell-Plan Executor (`ExchangeSellPlanExecutor`)
+
+Used by `ArbBot.real_trade()` after on-chain trade returns paired token amount.
+
+### Plan stage
+
+`plan_sell_execution(paired_needed, paired_available)` calls `core.calculators.plan_orders(...)`.
+
+### Execute stage
+
+`execute_sell_plan(paired_amnt_returned, sell_plan)`:
+
+- `single`: one market sell
+- `split`: first sell available balance, rebalance, wait, second sell
+- `wait_then_single`: rebalance + wait for top-up, then one sell
+
+`_wait_for_exchange_paired_balance(...)` enforces timeout (`balance_wait_timeout_sec`, default 3600s).
+
+## Public Runtime Entry
+
+`app/runners/runner.py` imports:
+
+- `ExchangeTradingService` from `adapters/exchange/binance/exchange_trading_service.py`
+
+Today this alias maps to `BinanceTradingService`, but the import path keeps room for future non-Binance implementations.

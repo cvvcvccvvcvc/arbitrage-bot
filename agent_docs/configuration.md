@@ -1,125 +1,126 @@
 # Configuration
 
-## Environment Variables (.env)
+## Loading Flow
 
-| Variable | Example | Purpose |
-|----------|---------|---------|
-| `pair` | `THEUSDC` | Trading pair (maps to config file) |
-| `BINANCE_API_KEY` | | Binance API key |
-| `BINANCE_API_SECRET` | | Binance API secret |
-| `PRIVATE_KEY` | `0x...` | Wallet private key for on-chain txs |
-| `BSC_RPC` | `https://...` | BSC RPC endpoint |
-| `SONIC_RPC` | `https://...` | Sonic RPC endpoint |
-| `CAPITAL_TARGETS_PATH` | `/shared/capital_targets.json` | Capital policy file (optional) |
+- `settings/bot_config.py:load_bot_config()` reads `pair` from `.env`.
+- It loads `configs/params_{pair}.json` into `BotConfig`.
+- It injects `log_dir_path = trade_logs/trades_{pair}.csv`.
 
-## Pair Config — configs/params_{pair}.json
+If a field is missing or extra fields are present, dataclass construction fails.
 
-### Trading Parameters
+## Environment Variables (`.env`)
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `deposit_token_amount` | str/float | `"full"` (use all wallet balance) or fixed amount |
-| `test_deposit_token_amount` | float | Simulation amount used in plan-phase v2 simulation |
-| `min_expected_pnl` | float | Minimum simulated PnL (USD) to execute trade |
-| `discrepancy_global_threshold` | float | Entry gate threshold for signed discrepancy (`signed_discrepancy > threshold`) |
-| `deposit_ratio_thershold` | float | Max vault deposit ratio (note: typo in field name) |
-| `max_deposit_amnt` | int | Initial max deposit amount (USD), overridden by capital policy |
+| Variable | Purpose |
+|----------|---------|
+| `pair` | Selects `configs/params_{pair}.json` |
+| `BINANCE_API_KEY` / `BINANCE_API_SECRET` | Binance API credentials |
+| `PRIVATE_KEY` | Wallet private key for EVM tx signing |
+| `{NETWORK}_RPC` | RPC URL (for example `BSC_RPC`, `SONIC_RPC`, `BASE_RPC`) |
+| `CAPITAL_TARGETS_PATH` (optional) | Runtime capital policy JSON override |
 
-### Timing
+## Pair Config Schema (`configs/params_{pair}.json`)
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `short_interval` | int | Seconds: fast recheck delay |
-| `interval` | int | Seconds: normal delay between steps |
-| `long_interval` | int | Seconds: long delay for bad conditions |
-| `vol_window_seconds` | int | Volatility calculation window |
-| `twap_period` | int | TWAP calculation period |
-| `zero_discrep_counter_need` | int | Zero-discrepancy steps before long wait |
+The dataclass in `settings/bot_config.py` is the source of truth.
 
-### Market Conditions
+### Trading and PnL
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `vol_threshold` | float | Max annualized volatility to trade |
-| `twap_drawdown_limit` | float | Max drawdown from TWAP (negative, e.g., -0.005) |
-| `skip_vol_check` | bool | Skip volatility check entirely (default: false) |
+| Field | Meaning |
+|------|---------|
+| `deposit_token_amount` | `'full'` or fixed amount for execution phase |
+| `test_deposit_token_amount` | Simulation amount used in plan phase |
+| `min_expected_pnl` | Minimum scaled PnL after gas (USD) |
+| `discrepancy_global_threshold` | Signed discrepancy threshold for simulation entry |
+| `max_deposit_amnt` | Capital target used by policy sync/rebalance |
 
-### Rebalancing
+### Timing and Scheduling
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `min_paired_pct_binance` | float | Min paired token % on Binance before rebalance |
-| `min_deposit_wallet_to_rebalance` | float | Min wallet balance before Binance withdrawal |
-| `futures_share` | float | Spot/futures capital allocation (0.5 = 50/50) |
-| `futures_symbol` | str | Binance futures symbol for hedging |
-| `gas_amount_buy` | float | USD amount to buy when gas is low |
+| Field | Meaning |
+|------|---------|
+| `short_interval` | Fast retry delay (seconds) |
+| `interval` | Normal loop delay (seconds) |
+| `long_interval` | Long delay on negative conditions (seconds) |
+| `vol_window_seconds` | Volatility lookback window |
+| `twap_period` | TWAP lookback period |
+| `zero_discrep_counter_need` | Legacy discrepancy counter parameter |
 
-### Pair Identity
+### Market Guards
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `symbol` | str | Trading pair name (e.g., "THEUSDC") |
-| `main_pair` | str | Binance spot pair (e.g., "THEUSDC") |
-| `additional_pair` | str | Indirect route pair (empty = direct trading) |
-| `additional_token_name` | str | Intermediate token name for indirect pairs |
-| `deposit_token_name` | str | e.g., "USDC", "USDT", "ETH" |
-| `paired_token_name` | str | e.g., "THE", "AVNT", "S" |
+| Field | Meaning |
+|------|---------|
+| `vol_threshold` | Max allowed annualized volatility |
+| `twap_drawdown_limit` | Max tolerated drawdown vs TWAP |
+| `skip_vol_check` | Disable volatility gate for the pair |
+| `deposit_ratio_thershold` | Max vault deposit ratio (legacy typo in key) |
 
-### Contract Addresses
+### Rebalance / Hedge
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `vault_address` | str | ICHI vault contract |
-| `pool_id` | str | AMM pool contract (Algebra/Uniswap V3) |
-| `deposit_token_adress` | str | Deposit token ERC20 (note: typo in field name) |
-| `paired_token_adress` | str | Paired token ERC20 (note: typo in field name) |
-| `gas_token_adress` | str | Gas/native token address |
-| `vault_abi_path` | str | Path to vault ABI JSON |
-| `token_abi_path` | str | Path to ERC20 ABI JSON |
-| `pool_abi_path` | str | Path to pool ABI JSON |
+| Field | Meaning |
+|------|---------|
+| `min_paired_pct_binance` | Minimum paired reserve ratio on Binance |
+| `min_deposit_wallet_to_rebalance` | Wallet minimum before reserve considered healthy |
+| `futures_share` | Spot/futures capital split hint |
+| `futures_symbol` | Futures symbol used by hedge checks |
+| `gas_amount_buy` | Gas top-up nominal amount hint |
+| `min_diff_for_rebalance_spot_futures` | Legacy parameter for disabled path |
 
-### Network & Accounts
+### Pair Identity / Routing
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `network` | str | "BSC" or "SONIC" |
-| `CHAIN_ID` | int | Chain ID (56 for BSC) |
-| `MY_ADDRESS` | str | Bot's wallet address |
-| `SECOND_ADDRESS` | str | Secondary address (monitoring) |
-| `DEPOSIT_ADDRESS` | str | Binance deposit address |
-| `deposit_token_decimals` | int | Deposit token decimal places |
-| `paired_token_decimals` | int | Paired token decimal places |
+| Field | Meaning |
+|------|---------|
+| `symbol` | Strategy pair id |
+| `main_pair` | Main Binance route symbol |
+| `additional_pair` | Optional bridge symbol for two-leg sell |
+| `additional_token_name` | Intermediate token name for additional route |
+| `deposit_token_name` | Deposit token symbol |
+| `paired_token_name` | Paired token symbol |
 
-## Active Pairs
+### Network / Contracts / Wallets
 
-| Pair | Network | Direct? | Notes |
-|------|---------|---------|-------|
-| THEUSDC | BSC | Yes | Primary pair |
-| THEUSDT | BSC | Yes | skip_vol_check=true |
-| AVNTUSDC | BSC/SONIC | Yes | |
-| SUSDC | SONIC | Yes | wS token handling |
-| THEETH | BSC | Indirect | Uses additional_pair |
-| ~~ETHUSDC~~ | — | — | Disabled (NO_ prefix in filename) |
+| Field | Meaning |
+|------|---------|
+| `network` | Network name (`BSC`, `SONIC`, `BASE`, etc.) |
+| `CHAIN_ID` | EVM chain id |
+| `MY_ADDRESS` | Bot wallet |
+| `SECOND_ADDRESS` | Optional second wallet for paired-token checks |
+| `DEPOSIT_ADDRESS` | Exchange deposit address |
+| `vault_address`, `pool_id` | Main protocol contracts |
+| `deposit_token_adress`, `paired_token_adress`, `gas_token_adress` | Token addresses (legacy `adress` spelling kept for compatibility) |
+| `vault_abi_path`, `token_abi_path`, `pool_abi_path` | ABI JSON file paths |
+| `deposit_token_decimals`, `paired_token_decimals` | Config decimals (runtime reads on-chain decimals too) |
 
-## Adding a New Pair
+## Capital Policy Runtime Override
 
-1. Create `configs/params_{PAIR}.json` with all fields from BotConfig
-2. Set addresses: vault, pool, tokens, deposit address
-3. Ensure ABIs exist in `abis/` (use `abis/get_abi.py` to fetch)
-4. Set `pair={PAIR}` in `.env`
-5. Run `python main.py` — bot auto-discovers vault storage slots on startup
+`core/capital_policy.py` reads JSON from:
 
-## Capital Policy File
+- `CAPITAL_TARGETS_PATH` if set
+- otherwise `/shared/capital_targets.json`
 
-Runtime-updatable JSON at `CAPITAL_TARGETS_PATH`:
+Example:
+
 ```json
 {
-    "THEUSDC": 1500,
-    "THEUSDT": 1000,
-    "SUSDC": 0
+  "THEUSDC": 1500,
+  "THEUSDT": 1000,
+  "SUSDC": 0
 }
 ```
-- Values in USD
-- Set to 0 to immediately halt trading for a pair
-- Checked every 60 seconds by running bots
-- Changes > 10% trigger update
+
+Rules:
+
+- `0` applies immediately (effectively disable trading for pair target)
+- non-zero values apply only if change exceeds 10%
+- checked on interval (default 60 seconds)
+
+## Active Pair Files in Repository
+
+- `configs/params_THEUSDC.json`
+- `configs/params_THEUSDT.json`
+- `configs/params_THEETH.json`
+- `configs/params_AVNTUSDC.json`
+- `configs/params_SUSDC.json`
+- `configs/NO_params_ETHUSDC.json` (disabled template)
+
+## Notes
+
+- Action execution toggle in `ArbBot.step()` uses `getattr(config, "enable_action_execution", False)`.
+- `BotConfig` currently does not declare this field; absent field means plan-only mode.
