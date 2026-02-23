@@ -1,36 +1,80 @@
+from __future__ import annotations
+
 import threading
 import time
-from loguru import logger
 from decimal import Decimal, ROUND_DOWN
 
+from loguru import logger
+
 from adapters.chain.evm.rpc_simulation_service import RpcSimulationService
-from core.types import TradeInfo, BalanceSnapshot
-from domain.models.exchange import SellExecutionResult
-from core.calculators import (
-    calculate_discrepancy,
-    evaluate_volatility_conditions,
+from adapters.exchange.binance.exchange_sell_plan_executor import ExchangeSellPlanExecutor
+from app.composition.bot_runtime_wiring import (
+    init_runtime_state,
+    resolve_exchange_service,
+    validate_runtime_dependencies,
+    wire_runtime_services,
 )
-from domain.planners.trade import (
-    compute_net_sell_price,
-    compute_signed_discrepancy,
-    compute_sim_pnl_pct,
-    scale_pnl_usd,
-    passes_discrepancy_gate,
-    passes_pnl_gate,
-)
-from domain.models.trade_plan import MarketSnapshot, SimulationResult, TradePlanDecision
-from core.capital_policy import CapitalPolicyReader
 from app.ports.exchange import ExchangePort
 from app.ports.rpc import RpcPort
-from adapters.exchange.binance.exchange_sell_plan_executor import ExchangeSellPlanExecutor
+from app.services.capital_sync_action_service import CapitalSyncActionService
+from app.services.capital_sync_orchestrator import CapitalSyncOrchestrator
+from app.services.gas_topup_action_service import GasTopUpActionService
+from app.services.gas_topup_orchestrator import GasTopUpOrchestrator
+from app.services.lp_unwind_action_service import LpUnwindActionService
+from app.services.lp_unwind_orchestrator import LpUnwindOrchestrator
+from app.services.pre_trade_orchestrator import PreTradeOrchestrator
+from app.services.rebalance_action_service import RebalanceActionService
+from app.services.run_forever_orchestrator import RunForeverOrchestrator
+from app.services.reset_state_action_service import ResetStateActionService
+from app.services.reserve_recovery_action_service import ReserveRecoveryActionService
+from app.services.reserve_state_orchestrator import ReserveStateOrchestrator
+from app.services.spot_hedge_action_service import SpotHedgeActionService
+from app.services.spot_hedge_orchestrator import SpotHedgeOrchestrator
+from app.services.unhealthy_balance_recovery_action_service import (
+    UnhealthyBalanceRecoveryActionService,
+)
+from app.services.vault_simulation_orchestrator import VaultSimulationOrchestrator
+from app.services.wallet_minimum_action_service import WalletMinimumActionService
+from app.services.trade_plan_orchestrator import TradePlanningInput, TradePlanOrchestrator
+from app.services.trading_step_orchestrator import TradingStepInput, TradingStepOrchestrator
+from app.services.trade_execution_orchestrator import TradeExecutionInput, TradeExecutionOrchestrator
+from app.services.trade_execution_action_service import TradeExecutionActionService
+from app.services.token_price_resolver import TokenPriceResolver
+from app.services.volatility_gate_orchestrator import (
+    VolatilityGateInput,
+    VolatilityGateOrchestrator,
+)
+from core.calculators import calculate_discrepancy
+from core.capital_policy import CapitalPolicyReader
+from core.types import TradeInfo
+from domain.models.exchange import SellExecutionResult
+from domain.models.rebalance import RebalanceSnapshot
+from domain.models.reset_state import ResetStateSnapshot
+from domain.models.trade_plan import TradePlanDecision
+from domain.planners.pre_trade import (
+    plan_unhealthy_balance_recovery,
+    plan_wallet_minimum_guard,
+)
+from domain.planners.rebalance import plan_rebalance
+from domain.planners.reset_state import plan_reset_state
+from domain.planners.vault_slots import plan_vault_slot_readiness
 
 VAULT_SLOT_SCAN_MAX = 200
 VAULT_SLOT_REDISCOVERY_INTERVAL_SEC = 300
+CAPITAL_SYNC_INTERVAL_SEC = 3600
+CAPITAL_SYNC_DEADBAND_USD = 100.0
+DEPOSIT_RATIO_SLEEP_SEC = 3600
+REBALANCE_RETRY_SLEEP_SEC = 120
+MIN_LP_BALANCE_WITH_DECIMALS = 0.01
+
+GAS_THRESHOLD_USD_DEFAULT = 1.5
+GAS_THRESHOLD_USD_SONIC = 0.2
+GAS_PURCHASE_USD = 9.0
+GAS_WITHDRAW_SHARE = 0.7
+GAS_POST_WITHDRAW_SLEEP_SEC = 120
 
 
 class ArbBot:
-
-    
     def __init__(
         self,
         config,
@@ -41,18 +85,19 @@ class ArbBot:
         vol_service=None,
         TradeLogger=None,
         scheduler=None,
-        initial_reset=True,
+        initial_reset: bool = True,
         BinanceClient=None,
     ):
-        if exchange_service is None:
-            exchange_service = binance_service
-        if exchange_service is None:
-            exchange_service = BinanceClient
-        if exchange_service is None:
-            raise ValueError("exchange_service is required")
-        if price_stream is None or vol_service is None or TradeLogger is None or scheduler is None:
-            raise ValueError(
-                "price_stream, vol_service, TradeLogger, and scheduler are required"
+        exchange_service = resolve_exchange_service(
+            exchange_service=exchange_service,
+            binance_service=binance_service,
+            BinanceClient=BinanceClient,
+        )
+        validate_runtime_dependencies(
+            price_stream=price_stream,
+            vol_service=vol_service,
+            TradeLogger=TradeLogger,
+            scheduler=scheduler,
         )
 
         self.config = config
@@ -66,7 +111,7 @@ class ArbBot:
 
         self.capital_policy = CapitalPolicyReader(
             symbol=config.symbol,
-            initial_max_deposit=config.max_deposit_amnt
+            initial_max_deposit=config.max_deposit_amnt,
         )
 
         self.stop_event = threading.Event()
@@ -76,30 +121,28 @@ class ArbBot:
             stop_event=self.stop_event,
             rebalance_fn=self.rebalance,
         )
-        self.balance_state = None
-        self.zero_discrep_counter = 0
-        self.long_wait = False
-        self.short_wait = False
-        self.no_wait = False
-        self.first_step = True
-        self._last_reserve_adjustment_time = 0
-        self.last_vol = 0.0
-        self.last_twap = 0.0
-        self._last_slot_discovery_attempt = 0.0
-        self._slot_rediscovery_interval_sec = VAULT_SLOT_REDISCOVERY_INTERVAL_SEC
-        self._slot_scan_max = VAULT_SLOT_SCAN_MAX
-        self._supply_slot = None
-        self._balance_slot = None
-        self.rpc_simulation_service = RpcSimulationService(
-            rpc=self.rpcClient,
-            slot_scan_max=self._slot_scan_max,
+
+        init_runtime_state(
+            bot=self,
+            slot_rediscovery_interval_sec=VAULT_SLOT_REDISCOVERY_INTERVAL_SEC,
+            slot_scan_max=VAULT_SLOT_SCAN_MAX,
+        )
+        wire_runtime_services(
+            bot=self,
+            capital_sync_deadband_usd=CAPITAL_SYNC_DEADBAND_USD,
+            rebalance_retry_sleep_sec=REBALANCE_RETRY_SLEEP_SEC,
+            min_lp_balance_with_decimals=MIN_LP_BALANCE_WITH_DECIMALS,
+            gas_post_withdraw_sleep_sec=GAS_POST_WITHDRAW_SLEEP_SEC,
+            gas_threshold_default_usd=GAS_THRESHOLD_USD_DEFAULT,
+            gas_threshold_sonic_usd=GAS_THRESHOLD_USD_SONIC,
+            gas_purchase_usd=GAS_PURCHASE_USD,
+            gas_withdraw_share=GAS_WITHDRAW_SHARE,
         )
 
-        # Discover vault storage layout for eth_call simulation
         self._discover_vault_slots()
 
         if initial_reset:
-            logger.info(f'initial reset state')
+            logger.info("Initial reset state")
             self.reset_state()
 
     @property
@@ -112,6 +155,32 @@ class ArbBot:
         self.exchange = value
         if hasattr(self, "sell_plan_executor"):
             self.sell_plan_executor.exchange_client = value
+        if hasattr(self, "capital_sync_action_service"):
+            self.capital_sync_action_service.exchange = value
+        if hasattr(self, "token_price_resolver"):
+            self.token_price_resolver.exchange = value
+        if hasattr(self, "capital_sync_orchestrator"):
+            self.capital_sync_orchestrator.exchange = value
+        if hasattr(self, "reserve_state_orchestrator"):
+            self.reserve_state_orchestrator.exchange = value
+        if hasattr(self, "lp_unwind_action_service"):
+            self.lp_unwind_action_service.exchange = value
+        if hasattr(self, "lp_unwind_orchestrator"):
+            self.lp_unwind_orchestrator.exchange = value
+        if hasattr(self, "spot_hedge_action_service"):
+            self.spot_hedge_action_service.exchange = value
+        if hasattr(self, "spot_hedge_orchestrator"):
+            self.spot_hedge_orchestrator.exchange = value
+        if hasattr(self, "rebalance_action_service"):
+            self.rebalance_action_service.exchange = value
+        if hasattr(self, "trade_plan_orchestrator"):
+            self.trade_plan_orchestrator.exchange = value
+        if hasattr(self, "trade_execution_action_service"):
+            self.trade_execution_action_service.exchange = value
+        if hasattr(self, "gas_topup_action_service"):
+            self.gas_topup_action_service.exchange = value
+        if hasattr(self, "gas_topup_orchestrator"):
+            self.gas_topup_orchestrator.exchange = value
 
     @property
     def binance(self):
@@ -123,6 +192,32 @@ class ArbBot:
         self.exchange = value
         if hasattr(self, "sell_plan_executor"):
             self.sell_plan_executor.exchange_client = value
+        if hasattr(self, "capital_sync_action_service"):
+            self.capital_sync_action_service.exchange = value
+        if hasattr(self, "token_price_resolver"):
+            self.token_price_resolver.exchange = value
+        if hasattr(self, "capital_sync_orchestrator"):
+            self.capital_sync_orchestrator.exchange = value
+        if hasattr(self, "reserve_state_orchestrator"):
+            self.reserve_state_orchestrator.exchange = value
+        if hasattr(self, "lp_unwind_action_service"):
+            self.lp_unwind_action_service.exchange = value
+        if hasattr(self, "lp_unwind_orchestrator"):
+            self.lp_unwind_orchestrator.exchange = value
+        if hasattr(self, "spot_hedge_action_service"):
+            self.spot_hedge_action_service.exchange = value
+        if hasattr(self, "spot_hedge_orchestrator"):
+            self.spot_hedge_orchestrator.exchange = value
+        if hasattr(self, "rebalance_action_service"):
+            self.rebalance_action_service.exchange = value
+        if hasattr(self, "trade_plan_orchestrator"):
+            self.trade_plan_orchestrator.exchange = value
+        if hasattr(self, "trade_execution_action_service"):
+            self.trade_execution_action_service.exchange = value
+        if hasattr(self, "gas_topup_action_service"):
+            self.gas_topup_action_service.exchange = value
+        if hasattr(self, "gas_topup_orchestrator"):
+            self.gas_topup_orchestrator.exchange = value
 
     @property
     def sell_executor(self):
@@ -132,513 +227,522 @@ class ArbBot:
     @sell_executor.setter
     def sell_executor(self, value):
         self.sell_plan_executor = value
+        if hasattr(self, "trade_execution_action_service"):
+            self.trade_execution_action_service.sell_plan_executor = value
 
-    def step(self):
-        """
-        Execute one trading iteration: pre-checks -> build plan -> optional action.
-
-        Runtime assertions verify invariants that should never be violated.
-        """
-        # Periodic reserve adjustment (hourly)
-        now = time.time()
-        if now - self._last_reserve_adjustment_time >= 3600:  # 1 hour
-            self._last_reserve_adjustment_time = now
-            try:
-                self._run_hourly_capital_sync()
-            except Exception as e:
-                logger.warning(f'Error in periodic reserve adjustment: {e}')
-
-        stop = self.pre_trade_things()
-        if stop:
-            return
-
-        wallet_deposit_with_decimals = int(self.rpcClient.get_balance('deposit'))
-        try:
-            plan = self.build_trade_plan(wallet_deposit_with_decimals)
-        except Exception as e:
-            logger.warning(f'Planning failed: {e}')
-            self.long_wait = True
-            return
-
-        if not plan.accepted:
-            self.long_wait = True
-            return
-
-        self.long_wait = False
-
-        if not getattr(self.config, "enable_action_execution", False):
-            logger.info("[PLAN RESULT]\n  accepted=true\n  reason=action_disabled")
-            return
-
-        self.execute_trade(plan)
-
-    def build_trade_plan(self, wallet_deposit_with_decimals: int) -> TradePlanDecision:
-        """
-        Build a pre-trade decision using pure plan logic and v2 simulation.
-        """
-        pool_spot_price = self.rpcClient.get_price()
-        pool_twap_price = self.last_twap
-        binance_price = self.exchange.get_price()
-        taker_fee = self.exchange.taker_fee
-        binance_net_sell_price = compute_net_sell_price(binance_price, taker_fee)
-
-        threshold = self.config.discrepancy_global_threshold
-        signed_discrepancy = compute_signed_discrepancy(pool_spot_price, binance_net_sell_price)
-
-        market = MarketSnapshot(
-            pool_spot_price=pool_spot_price,
-            pool_twap_price=pool_twap_price,
-            binance_price=binance_price,
-            binance_net_sell_price=binance_net_sell_price,
-            taker_fee=taker_fee,
-            signed_discrepancy_vs_spot=signed_discrepancy,
-            threshold=threshold,
-        )
-
-        logger.info(
-            "[MARKET]\n"
-            f"  spot={pool_spot_price:.6f}\n"
-            f"  twap={pool_twap_price:.6f}\n"
-            f"  binance_net_sell={binance_net_sell_price:.6f}\n"
-            f"  taker_fee={taker_fee:.6%}"
-        )
-
-        gate_pass = passes_discrepancy_gate(signed_discrepancy, threshold)
-        logger.info(
-            "[ENTRY GATE]\n"
-            f"  signed_discrepancy_vs_spot={signed_discrepancy:+.4f}%\n"
-            f"  threshold={threshold:.4f}%\n"
-            f"  pass={gate_pass}"
-        )
-        if not gate_pass:
-            logger.info("[PLAN RESULT]\n  accepted=false\n  reason=below_discrepancy_threshold")
-            return TradePlanDecision(
-                accepted=False,
-                skip_reason="below_discrepancy_threshold",
-                market=market,
-                simulation=None,
-            )
-
-        sim_amount_with_decimals = self._to_base_units(
-            self.config.test_deposit_token_amount,
-            self.rpcClient.deposit_token_decimals
-        )
-        sim_amount = self._from_base_units(sim_amount_with_decimals, self.rpcClient.deposit_token_decimals)
-
-        try:
-            realized_price, deposit_returned_h, paired_returned_h = self.simulate_trade(sim_amount_with_decimals)
-        except Exception as e:
-            logger.warning(f"[SIMULATION]\n  failed={e}")
-            logger.info("[PLAN RESULT]\n  accepted=false\n  reason=simulation_failed")
-            return TradePlanDecision(
-                accepted=False,
-                skip_reason="simulation_failed",
-                market=market,
-                simulation=None,
-            )
-
-        sim_pnl_pct = compute_sim_pnl_pct(
-            deposit_returned=deposit_returned_h,
-            paired_returned=paired_returned_h,
-            sim_amount=sim_amount,
-            net_sell_price=binance_net_sell_price,
-        )
-        wallet_target_amount = self._from_base_units(
-            wallet_deposit_with_decimals,
-            self.rpcClient.deposit_token_decimals
-        )
-        deposit_price_usd = self._get_deposit_token_price_usd()
-        scaled_pnl_gross_usd, scaled_pnl_after_gas_usd = scale_pnl_usd(
-            pnl_pct=sim_pnl_pct,
-            target_amount=wallet_target_amount,
-            deposit_price_usd=deposit_price_usd,
-            gas_usd=self.TradeLogger.last_gas_total_cost,
-        )
-
-        simulation = SimulationResult(
-            sim_amount=sim_amount,
-            realized_price=realized_price,
-            deposit_returned=deposit_returned_h,
-            paired_returned=paired_returned_h,
-            sim_pnl_pct=sim_pnl_pct,
-            scaled_pnl_gross_usd=scaled_pnl_gross_usd,
-            scaled_pnl_after_gas_usd=scaled_pnl_after_gas_usd,
-            wallet_target_amount=wallet_target_amount,
-        )
-
-        logger.info(
-            "[SIMULATION]\n"
-            f"  sim_amount={sim_amount:.6f}\n"
-            f"  realized_price={realized_price:.6f}\n"
-            f"  deposit_returned={deposit_returned_h:.6f}\n"
-            f"  paired_returned={paired_returned_h:.6f}"
-        )
-        logger.info(
-            "[PLAN PNL]\n"
-            f"  sim_pnl_pct={sim_pnl_pct:+.6%}\n"
-            f"  scaled_pnl_gross_usd={scaled_pnl_gross_usd:+.6f}\n"
-            f"  scaled_pnl_after_gas_usd={scaled_pnl_after_gas_usd:+.6f}\n"
-            f"  wallet_target_amount={wallet_target_amount:.6f}"
-        )
-
-        pnl_pass = passes_pnl_gate(scaled_pnl_after_gas_usd, self.config.min_expected_pnl)
-        if not pnl_pass:
-            logger.info(
-                "[PLAN RESULT]\n"
-                "  accepted=false\n"
-                "  reason=below_min_expected_pnl\n"
-                f"  min_expected_pnl={self.config.min_expected_pnl:.6f}"
-            )
-            return TradePlanDecision(
-                accepted=False,
-                skip_reason="below_min_expected_pnl",
-                market=market,
-                simulation=simulation,
-            )
-
-        logger.info("[PLAN RESULT]\n  accepted=true\n  reason=ok")
-        return TradePlanDecision(
-            accepted=True,
-            skip_reason=None,
-            market=market,
-            simulation=simulation,
-        )
-
-    def execute_trade(self, plan: TradePlanDecision):
-        """Action-phase execution (kept separate from plan logic)."""
-        if self.config.deposit_token_amount == 'full':
-            deposit_token_amount_with_decimal = int(self.rpcClient.get_balance('deposit'))
-        else:
-            deposit_token_amount_with_decimal = self._to_base_units(
-                self.config.deposit_token_amount,
-                self.rpcClient.deposit_token_decimals
-            )
-
-        if deposit_token_amount_with_decimal <= 0:
-            logger.warning("[ACTION]\n  skipped=true\n  reason=non_positive_amount")
-            return
-
-        deposit_token_amount = self._from_base_units(
-            deposit_token_amount_with_decimal,
-            self.rpcClient.deposit_token_decimals
-        )
-
-        logger.info(
-            "[ACTION]\n"
-            f"  executing_trade_amount={deposit_token_amount:.6f} {self.exchange.deposit_token_name}"
-        )
-        try:
-            trade_info, trade_result = self.real_trade(deposit_token_amount_with_decimal)
-
-            # Runtime assertions: trade results must be valid
-            assert trade_info.paired_returned >= 0, (
-                f"Invariant violation: paired_returned cannot be negative, got {trade_info.paired_returned}"
-            )
-
-            balance_snapshot = self._collect_balance_snapshot()
-
-            self.balance_state = 'changed'
-            self.no_wait = self.TradeLogger.log_trade(
-                deposit_amount=deposit_token_amount,
-                sell_order=trade_result,
-                trade_info=trade_info,
-                expected_discrepancy_pct=plan.market.signed_discrepancy_vs_spot,
-                volatility=self.last_vol,
-                twap=self.last_twap,
-                balance_snapshot=balance_snapshot
-            )
-        except AssertionError:
-            raise
-        except Exception as e:
-            logger.info(f'Error in trade block {e}')
-            self.balance_state = 'changed'
-            self.no_wait = True
-    
     @property
     def max_deposit_amnt(self) -> float:
-        """Current max deposit amount from capital policy."""
         return self.capital_policy.max_deposit_amnt
 
     @staticmethod
     def _is_stable_token(token_name: str | None) -> bool:
         return str(token_name or "").upper() in {"USDT", "USDC"}
 
-    def _resolve_token_price_usd(self, token_name: str) -> float:
-        token = str(token_name or "").upper()
-        if self._is_stable_token(token):
-            return 1.0
-
-        symbols_to_try = (f"{token}USDT", f"{token}USDC")
-        last_error = None
-        for symbol in symbols_to_try:
-            try:
-                price = float(self.exchange.get_price(specific_symbol=symbol))
-            except Exception as e:
-                last_error = e
-                logger.warning(f"Failed to fetch {symbol} price: {e}")
-                continue
-
-            if price > 0:
-                return price
-            logger.warning(f"Invalid {symbol} price {price}. Trying fallback pair.")
-
-        raise RuntimeError(
-            f"Unable to resolve USD price for token {token}. "
-            f"Tried pairs: {symbols_to_try[0]}, {symbols_to_try[1]}"
-        ) from last_error
-
     @staticmethod
     def _to_base_units(amount, decimals: int) -> int:
-        """Convert token amount to integer base units without float rounding errors."""
         scaled = Decimal(str(amount)) * (Decimal(10) ** decimals)
         return int(scaled.to_integral_value(rounding=ROUND_DOWN))
 
     @staticmethod
     def _from_base_units(amount_with_decimals: int, decimals: int) -> float:
-        """Convert integer base units to human-readable amount."""
         return float(Decimal(amount_with_decimals) / (Decimal(10) ** decimals))
 
-    def _collect_balance_snapshot(self) -> BalanceSnapshot:
-        if hasattr(self.exchange, "refresh_balance_cache"):
-            try:
-                self.exchange.refresh_balance_cache()
-            except Exception as e:
-                logger.warning(f"Failed to refresh Binance balance cache before logging: {e}")
-        try:
-            self.rpcClient.refresh_paired_cache()
-        except Exception as e:
-            logger.warning(f"Failed to refresh RPC paired cache before logging: {e}")
+    def _sleep(self, seconds: float) -> None:
+        self.scheduler.sleep_steped(seconds, self.stop_event)
 
-        return BalanceSnapshot(
-            paired_futures=float(getattr(self.exchange, "paired_futures_last", 0.0)),
-            paired_spot=float(getattr(self.exchange, "paired_spot_last", 0.0)),
-            deposit_spot=float(getattr(self.exchange, "deposit_spot_last", 0.0)),
-            wallet_paired=float(self.rpcClient.paired_last),
+    def _maybe_run_hourly_capital_sync(self) -> None:
+        now = time.time()
+        if now - self._last_reserve_adjustment_time < CAPITAL_SYNC_INTERVAL_SEC:
+            return
+
+        self._last_reserve_adjustment_time = now
+        try:
+            self._run_hourly_capital_sync()
+        except Exception as e:
+            logger.warning(f"Error in periodic reserve adjustment: {e}")
+
+    def step(self):
+        """Execute one trading iteration via step orchestrator."""
+        result = self._get_trading_step_orchestrator().run(
+            TradingStepInput(
+                enable_action_execution=bool(
+                    getattr(self.config, "enable_action_execution", False)
+                )
+            )
         )
+        if result.set_long_wait is not None:
+            self.long_wait = result.set_long_wait
+
+    def _resolve_token_price_usd(self, token_name: str) -> float:
+        return self._get_token_price_resolver().resolve_usd_price(token_name)
 
     def _get_deposit_token_price_usd(self) -> float:
         return self._resolve_token_price_usd(self.exchange.deposit_token_name)
 
+    def _get_token_price_resolver(self) -> TokenPriceResolver:
+        service = getattr(self, "token_price_resolver", None)
+        if service is None:
+            service = TokenPriceResolver(
+                exchange=self.exchange,
+                is_stable_token_fn=self._is_stable_token,
+            )
+            self.token_price_resolver = service
+        else:
+            service.exchange = self.exchange
+            service.is_stable_token_fn = self._is_stable_token
+        return service
+
+    def build_trade_plan(self, wallet_deposit_with_decimals: int) -> TradePlanDecision:
+        """Build pre-trade decision via dedicated orchestration service."""
+        planning_input = TradePlanningInput(
+            wallet_deposit_with_decimals=wallet_deposit_with_decimals,
+            last_twap=self.last_twap,
+            discrepancy_global_threshold=self.config.discrepancy_global_threshold,
+            min_expected_pnl=self.config.min_expected_pnl,
+            test_deposit_token_amount=self.config.test_deposit_token_amount,
+            gas_total_cost_usd=self.TradeLogger.last_gas_total_cost,
+        )
+        return self._get_trade_plan_orchestrator().build_plan(planning_input)
+
+    def execute_trade(self, plan: TradePlanDecision):
+        execution_input = TradeExecutionInput(
+            configured_amount=self.config.deposit_token_amount,
+            wallet_deposit_with_decimals=int(self.rpcClient.get_balance("deposit")),
+            deposit_token_decimals=self.rpcClient.deposit_token_decimals,
+            deposit_token_name=self.exchange.deposit_token_name,
+            expected_discrepancy_pct=plan.market.signed_discrepancy_vs_spot,
+            volatility=self.last_vol,
+            twap=self.last_twap,
+        )
+        result = self._get_trade_execution_orchestrator().run(execution_input)
+        if result.new_balance_state is not None:
+            self.balance_state = result.new_balance_state
+        if result.new_no_wait is not None:
+            self.no_wait = result.new_no_wait
+
     def _run_hourly_capital_sync(self) -> None:
-        """
-        Sync wallet<->Binance deposit capital around policy target once per hour.
+        """Sync wallet<->exchange deposit capital around policy target."""
+        self._get_capital_sync_orchestrator().run()
 
-        One-way per cycle:
-        - if wallet is above target by deadband -> send excess to Binance
-        - if wallet is below target by deadband -> withdraw from Binance
-        - else skip
-        """
-        deadband_usd = 100.0
-        deposit_price_usd = self._get_deposit_token_price_usd()
-        wallet_balance = (
-            self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
+    def _get_capital_sync_action_service(self) -> CapitalSyncActionService:
+        service = getattr(self, "capital_sync_action_service", None)
+        if service is None:
+            service = CapitalSyncActionService(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+            )
+            self.capital_sync_action_service = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+        return service
+
+    def _get_capital_sync_orchestrator(self) -> CapitalSyncOrchestrator:
+        service = getattr(self, "capital_sync_orchestrator", None)
+        if service is None:
+            service = CapitalSyncOrchestrator(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                action_service=self._get_capital_sync_action_service(),
+                resolve_deposit_token_price_usd_fn=self._get_deposit_token_price_usd,
+                get_target_usd_fn=lambda: self.max_deposit_amnt,
+                is_stable_token_fn=self._is_stable_token,
+                deadband_usd=CAPITAL_SYNC_DEADBAND_USD,
+            )
+            self.capital_sync_orchestrator = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.action_service = self._get_capital_sync_action_service()
+            service.resolve_deposit_token_price_usd_fn = self._get_deposit_token_price_usd
+            service.get_target_usd_fn = lambda: self.max_deposit_amnt
+            service.is_stable_token_fn = self._is_stable_token
+            service.deadband_usd = CAPITAL_SYNC_DEADBAND_USD
+        return service
+
+    def _get_reserve_recovery_action_service(self) -> ReserveRecoveryActionService:
+        service = getattr(self, "reserve_recovery_action_service", None)
+        if service is None:
+            service = ReserveRecoveryActionService(
+                rebalance_fn=self.rebalance,
+            )
+            self.reserve_recovery_action_service = service
+        else:
+            service.rebalance_fn = self.rebalance
+        return service
+
+    def _get_reserve_state_orchestrator(self) -> ReserveStateOrchestrator:
+        service = getattr(self, "reserve_state_orchestrator", None)
+        if service is None:
+            service = ReserveStateOrchestrator(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                reserve_recovery_action_service=self._get_reserve_recovery_action_service(),
+                min_deposit_wallet_to_rebalance=self.config.min_deposit_wallet_to_rebalance,
+                min_paired_pct_binance=self.config.min_paired_pct_binance,
+            )
+            self.reserve_state_orchestrator = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.reserve_recovery_action_service = self._get_reserve_recovery_action_service()
+            service.min_deposit_wallet_to_rebalance = self.config.min_deposit_wallet_to_rebalance
+            service.min_paired_pct_binance = self.config.min_paired_pct_binance
+        return service
+
+    def _get_lp_unwind_action_service(self) -> LpUnwindActionService:
+        service = getattr(self, "lp_unwind_action_service", None)
+        if service is None:
+            service = LpUnwindActionService(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+            )
+            self.lp_unwind_action_service = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+        return service
+
+    def _get_lp_unwind_orchestrator(self) -> LpUnwindOrchestrator:
+        service = getattr(self, "lp_unwind_orchestrator", None)
+        if service is None:
+            service = LpUnwindOrchestrator(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                action_service=self._get_lp_unwind_action_service(),
+                min_lp_balance_with_decimals=MIN_LP_BALANCE_WITH_DECIMALS,
+            )
+            self.lp_unwind_orchestrator = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.action_service = self._get_lp_unwind_action_service()
+            service.min_lp_balance_with_decimals = MIN_LP_BALANCE_WITH_DECIMALS
+        return service
+
+    def _get_spot_hedge_action_service(self) -> SpotHedgeActionService:
+        service = getattr(self, "spot_hedge_action_service", None)
+        if service is None:
+            service = SpotHedgeActionService(
+                exchange=self.exchange,
+                rebalance_fn=self.rebalance,
+                sleep_fn=lambda seconds: self._sleep(seconds),
+                retry_sleep_sec=REBALANCE_RETRY_SLEEP_SEC,
+            )
+            self.spot_hedge_action_service = service
+        else:
+            service.exchange = self.exchange
+            service.rebalance_fn = self.rebalance
+            service.sleep_fn = lambda seconds: self._sleep(seconds)
+        return service
+
+    def _get_spot_hedge_orchestrator(self) -> SpotHedgeOrchestrator:
+        service = getattr(self, "spot_hedge_orchestrator", None)
+        if service is None:
+            service = SpotHedgeOrchestrator(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                action_service=self._get_spot_hedge_action_service(),
+            )
+            self.spot_hedge_orchestrator = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.action_service = self._get_spot_hedge_action_service()
+        return service
+
+    def _get_rebalance_action_service(self) -> RebalanceActionService:
+        service = getattr(self, "rebalance_action_service", None)
+        if service is None:
+            service = RebalanceActionService(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                resolve_deposit_token_price_usd_fn=self._get_deposit_token_price_usd,
+            )
+            self.rebalance_action_service = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.resolve_deposit_token_price_usd_fn = self._get_deposit_token_price_usd
+        return service
+
+    def _get_trade_plan_orchestrator(self) -> TradePlanOrchestrator:
+        service = getattr(self, "trade_plan_orchestrator", None)
+        if service is None:
+            service = TradePlanOrchestrator(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                simulate_trade_fn=self.simulate_trade,
+                resolve_deposit_token_price_usd_fn=self._get_deposit_token_price_usd,
+                to_base_units_fn=self._to_base_units,
+                from_base_units_fn=self._from_base_units,
+            )
+            self.trade_plan_orchestrator = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.simulate_trade_fn = self.simulate_trade
+            service.resolve_deposit_token_price_usd_fn = self._get_deposit_token_price_usd
+            service.to_base_units_fn = self._to_base_units
+            service.from_base_units_fn = self._from_base_units
+        return service
+
+    def _get_trading_step_orchestrator(self) -> TradingStepOrchestrator:
+        service = getattr(self, "trading_step_orchestrator", None)
+        if service is None:
+            service = TradingStepOrchestrator(
+                maybe_run_hourly_capital_sync_fn=self._maybe_run_hourly_capital_sync,
+                pre_trade_fn=self.pre_trade_things,
+                get_wallet_deposit_balance_with_decimals_fn=lambda: self.rpcClient.get_balance(
+                    "deposit"
+                ),
+                build_trade_plan_fn=self.build_trade_plan,
+                execute_trade_fn=self.execute_trade,
+            )
+            self.trading_step_orchestrator = service
+        else:
+            service.maybe_run_hourly_capital_sync_fn = self._maybe_run_hourly_capital_sync
+            service.pre_trade_fn = self.pre_trade_things
+            service.get_wallet_deposit_balance_with_decimals_fn = (
+                lambda: self.rpcClient.get_balance("deposit")
+            )
+            service.build_trade_plan_fn = self.build_trade_plan
+            service.execute_trade_fn = self.execute_trade
+        return service
+
+    def _get_unhealthy_balance_recovery_action_service(
+        self,
+    ) -> UnhealthyBalanceRecoveryActionService:
+        service = getattr(self, "unhealthy_balance_recovery_action_service", None)
+        if service is None:
+            service = UnhealthyBalanceRecoveryActionService(
+                rebalance_fn=self.rebalance,
+            )
+            self.unhealthy_balance_recovery_action_service = service
+        else:
+            service.rebalance_fn = self.rebalance
+        return service
+
+    def _get_wallet_minimum_action_service(self) -> WalletMinimumActionService:
+        service = getattr(self, "wallet_minimum_action_service", None)
+        if service is None:
+            service = WalletMinimumActionService()
+            self.wallet_minimum_action_service = service
+        return service
+
+    def _run_volatility_gate(self) -> bool:
+        cfg = self.config
+        result = self._get_volatility_gate_orchestrator().run(
+            VolatilityGateInput(
+                skip_vol_check=getattr(cfg, "skip_vol_check", False),
+                first_step=self.first_step,
+                additional_pair=getattr(self, "additional_pair", None),
+                vol_window_seconds=getattr(cfg, "vol_window_seconds", 0),
+                twap_period=getattr(cfg, "twap_period", 0),
+                vol_threshold=getattr(cfg, "vol_threshold", 0.0),
+                twap_drawdown_limit=getattr(cfg, "twap_drawdown_limit", 0.0),
+            )
         )
-        wallet_usd = wallet_balance * deposit_price_usd
-        target_usd = self.max_deposit_amnt
-        delta_usd = wallet_usd - target_usd
+        self.first_step = result.first_step
+        self.last_vol = result.last_vol
+        self.last_twap = result.last_twap
+        return result.should_skip
 
-        action = "skip"
-        reason = "within_deadband"
-        extra = ""
+    def _get_volatility_gate_orchestrator(self) -> VolatilityGateOrchestrator:
+        service = getattr(self, "volatility_gate_orchestrator", None)
+        if service is None:
+            service = VolatilityGateOrchestrator(
+                vol_service=self.vol_service,
+                get_price_fn=lambda: self.exchange.get_price(),
+                sleep_fn=lambda seconds: self._sleep(seconds),
+            )
+            self.volatility_gate_orchestrator = service
+        else:
+            service.vol_service = self.vol_service
+            service.get_price_fn = lambda: self.exchange.get_price()
+            service.sleep_fn = lambda seconds: self._sleep(seconds)
+        return service
 
-        if delta_usd > deadband_usd or (target_usd == 0 and wallet_usd > 0):
-            deposit_price_for_send = (
-                None if self._is_stable_token(self.exchange.deposit_token_name)
-                else deposit_price_usd
-            )
-            transfer_result = self.rpcClient.execute_excess_deposit_transfer(
-                max_deposit_amnt=target_usd,
-                deposit_token_price_usd=deposit_price_for_send,
-                threshold_usd=deadband_usd,
-                flush_tail_below_threshold=True,
-            )
-            action = "send" if transfer_result.submitted else "skip"
-            reason = transfer_result.reason
-        elif delta_usd < -deadband_usd:
-            withdraw_for_policy_sync = getattr(
-                self.exchange,
-                "withdraw_token_for_policy_sync",
-                None,
-            )
-            if withdraw_for_policy_sync is None:
-                withdraw_for_policy_sync = self.exchange.withdraw_for_policy_sync
-
-            sync_result = withdraw_for_policy_sync(
-                deposit_or_paired='deposit',
-                wallet_balance=wallet_balance,
-                target_usd=target_usd,
-                deadband_usd=deadband_usd,
-                min_withdraw_usd=deadband_usd
-            )
-            action = sync_result.get("action", "skip")
-            reason = sync_result.get("reason", "unknown")
-            extra = (
-                f" token_amount={sync_result.get('token_amount', 0.0):.6f}"
-                f" usd_amount={sync_result.get('usd_amount', 0.0):.2f}"
-            )
-
-        logger.info(
-            f"[Capital Sync] target={target_usd:.2f} wallet={wallet_usd:.2f} "
-            f"delta={delta_usd:+.2f} deadband={deadband_usd:.2f} "
-            f"action={action} reason={reason}{extra}"
+    def _ensure_wallet_deposit_minimum(self) -> bool:
+        wallet_deposit = self.rpcClient.get_balance("deposit") / 10**self.rpcClient.deposit_token_decimals
+        lp_balance = (
+            0.0
+            if wallet_deposit >= self.config.test_deposit_token_amount
+            else self.rpcClient.get_balance("lp")
         )
+        decision = plan_wallet_minimum_guard(
+            wallet_deposit=wallet_deposit,
+            minimum_required=self.config.test_deposit_token_amount,
+            lp_balance=lp_balance,
+        )
+        result = self._get_wallet_minimum_action_service().execute(decision)
+
+        if decision.action == "force_reset_retry":
+            logger.info(
+                f"Wallet deposit too low to trade: {wallet_deposit:.2f} {self.exchange.deposit_token_name}. "
+                "LP balance still exists, forcing reset retry."
+            )
+        elif decision.action == "long_wait_skip":
+            logger.info(
+                f"Wallet deposit too low to trade: {wallet_deposit:.2f} {self.exchange.deposit_token_name}"
+            )
+
+        if result.new_balance_state is not None:
+            self.balance_state = result.new_balance_state
+        if result.set_no_wait is not None:
+            self.no_wait = result.set_no_wait
+        if result.set_long_wait is not None:
+            self.long_wait = result.set_long_wait
+        return result.should_stop
+
+    def _try_recover_unhealthy_balance_state(self) -> bool:
+        decision = plan_unhealthy_balance_recovery(balance_state=self.balance_state)
+        result = self._get_unhealthy_balance_recovery_action_service().execute(decision)
+        if decision.action == "continue":
+            return result.should_stop
+
+        logger.info("Rebalance failed previously. Setting long wait and retrying rebalance.")
+        self.long_wait = result.set_long_wait
+        if result.new_balance_state is not None:
+            self.balance_state = result.new_balance_state
+        if result.reason.startswith("rebalance_exception:"):
+            logger.info(
+                f"Reserves are bad. Rebalance failed with unexpected error: "
+                f"{result.reason.split(':', 1)[1]}"
+            )
+        return result.should_stop
 
     def pre_trade_things(self):
-        # 1) ЗАПУСКАЕМ / ПЕРЕЗАПУСКАЕМ TWM
-        # self.price_stream.ensure_running()
+        result = self._get_pre_trade_orchestrator().run()
+        self.balance_state = result.balance_state
+        return result.should_stop
 
-        # Check for capital policy updates
-        if self.capital_policy.check_for_updates():
-            self.balance_state = 'changed'
-
-        if self.config.skip_vol_check:
-            if self.first_step:
-                logger.info('skip_vol_check=true: skipping initial volatility warmup')
-                self.first_step = False
-            # Volatility gate is explicitly disabled for this pair.
-            self.last_vol = 0.0
-            self.last_twap = 0.0
-        else:
-            if self.first_step:
-                longest_twap = 500 + self.config.vol_window_seconds if self.config.vol_window_seconds > self.config.twap_period else self.config.twap_period
-                logger.info(f'BREAK: {longest_twap} sec')
-                self.scheduler.sleep_steped(longest_twap, self.stop_event)
-                self.first_step = False
-
-            # 2) СЧИТАЕМ VOL + TWAP. СВЕРЯЕМ (using pure calculator)
-            current_vol, twap = self.vol_service.compute(
-                self.config.vol_window_seconds,
-                self.config.twap_period)
-            current_price = self.exchange.get_price()
-
-            if self.additional_pair:
-                twap = False
-            vol_check = evaluate_volatility_conditions(
-                volatility=current_vol,
-                vol_threshold=self.config.vol_threshold,
-                current_price=current_price,
-                twap=twap,
-                twap_drawdown_limit=self.config.twap_drawdown_limit
-            )
-
-            self.last_vol = current_vol
-            self.last_twap = twap if twap is not False else 0.0
-
-            if vol_check.should_skip:
-                logger.info(
-                    f"Market conditions unfavorable: {vol_check.reason} | "
-                    f"vol={current_vol:.2f} (thr={self.config.vol_threshold}) | "
-                    f"twap={twap:.4f} price={current_price:.4f} | SKIP trade"
-                )
-                return True
-
-        # 3) RESET STATE IF NEEDED
-        if self.balance_state is None or self.balance_state == 'changed':
-            self.balance_state = self.reset_state()
-
-        # CHECK DEPOSIT RATIO (PNL -CORRELATED)
-        # ЛУЧШЕ РЕЖЕ
-        deposit_ratio = self.get_current_deposit_ratio()
-        if deposit_ratio > self.config.deposit_ratio_thershold:
-            logger.info(f'deposit ratio {deposit_ratio*100:.4f} %') # OR // HUGE BREAK 30 MIN // 1 HOUR // MORE
-            self.scheduler.sleep_steped(3600, self.stop_event)
-            return True
-
-        # 3.5) SKIP IF WALLET HAS INSUFFICIENT DEPOSIT TOKEN
-        wallet_deposit = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
-        if wallet_deposit < self.config.test_deposit_token_amount:
-            lp_balance = self.rpcClient.get_balance('lp')
-            if lp_balance > 0:
-                logger.info(
-                    f'Wallet deposit too low to trade: {wallet_deposit:.2f} {self.exchange.deposit_token_name}. '
-                    f'LP balance still exists, forcing reset retry.'
-                )
-                # Keep LP unwinding logic centralized in reset_state, just force next loop to enter it.
-                self.balance_state = 'changed'
-                self.no_wait = True
-                self.long_wait = False
-            else:
-                logger.info(f'Wallet deposit too low to trade: {wallet_deposit:.2f} {self.exchange.deposit_token_name}')
-                self.long_wait = True
-            return True
-
-        # 5) STOP DEALING
-        if self.balance_state is False:
-            logger.info(f'Была ошибка в ребалансе. Ставлю долгое ожидание, буду пробовать ребалансить')
-            self.long_wait = True
-            try:
-                res = self.rebalance()
-                if res:
-                    self.balance_state = 'ok'
-                    return False
-                else:
-                    return True
-            except Exception as e:
-                logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
-                return True
-        
-        return False
+    def _get_pre_trade_orchestrator(self) -> PreTradeOrchestrator:
+        return PreTradeOrchestrator(
+            get_balance_state_fn=lambda: self.balance_state,
+            set_balance_state_fn=lambda value: setattr(self, "balance_state", value),
+            capital_policy_updated_fn=lambda: self.capital_policy.check_for_updates(),
+            run_volatility_gate_fn=lambda: self._run_volatility_gate(),
+            reset_state_fn=lambda: self.reset_state(),
+            get_current_deposit_ratio_fn=lambda: self.get_current_deposit_ratio(),
+            sleep_fn=lambda seconds: self._sleep(seconds),
+            ensure_wallet_deposit_minimum_fn=lambda: self._ensure_wallet_deposit_minimum(),
+            try_recover_unhealthy_balance_state_fn=lambda: self._try_recover_unhealthy_balance_state(),
+            deposit_ratio_threshold=self.config.deposit_ratio_thershold,
+            deposit_ratio_sleep_sec=DEPOSIT_RATIO_SLEEP_SEC,
+        )
 
     def run_forever(self):
-        while not self.stop_event.is_set():
-            try:
-                self.step()
-            except Exception as e:
-                self.no_wait = True
-                logger.info(f"Unexpected error in step: {e}")
-
-            self.no_wait, self.short_wait = self.scheduler.regular_delay(
-                no_wait=self.no_wait,
-                long_wait=self.long_wait,
-                short_wait=self.short_wait,
-                stop_event=self.stop_event
-            )
-        self.price_stream.stop()
+        self._get_run_forever_orchestrator().run()
 
     def real_trade(self, deposit_token_amount) -> tuple[TradeInfo, SellExecutionResult]:
-        """
-        Execute full arbitrage trade: deposit → withdraw → sell on Binance.
-
-        Args:
-            deposit_token_amount: Amount to deposit (with decimals)
-
-        Returns:
-            Tuple of (TradeInfo, sell_order dict)
-        """
-        # deposit -> withdraw
-        trade_info: TradeInfo = self.rpcClient.trade(deposit_token_amount, with_decimal=True)
-
-        # sell binance
-        paired_amnt_returned = round(trade_info.paired_returned / 10**self.rpcClient.paired_token_decimals, 4)
-        paired_amnt_binance = self.exchange.get_balance('paired')
-        logger.debug(
-            f'Вернулось {paired_amnt_returned} {self.exchange.paired_token_name}. '
-            f'На бинансе {paired_amnt_binance} {self.exchange.paired_token_name}'
-        )
-        sell_plan = self.sell_plan_executor.plan_sell_execution(
-            paired_needed=paired_amnt_returned,
-            paired_available=paired_amnt_binance,
-        )
-        deal_result = self.sell_plan_executor.execute_sell_plan(
-            paired_amnt_returned=paired_amnt_returned,
-            sell_plan=sell_plan,
+        """Execute full flow: on-chain trade then exchange sell."""
+        return self._get_trade_execution_action_service().execute_chain_and_sell(
+            deposit_amount_with_decimals=deposit_token_amount,
         )
 
-        return trade_info, deal_result
+    def _get_trade_execution_orchestrator(self) -> TradeExecutionOrchestrator:
+        service = getattr(self, "trade_execution_orchestrator", None)
+        if service is None:
+            service = TradeExecutionOrchestrator(
+                execute_chain_and_sell_fn=self.real_trade,
+                collect_balance_snapshot_fn=lambda: self._get_trade_execution_action_service().collect_balance_snapshot(),
+                log_trade_fn=lambda **kwargs: self._get_trade_execution_action_service().log_trade(**kwargs),
+            )
+            self.trade_execution_orchestrator = service
+        else:
+            service.execute_chain_and_sell_fn = self.real_trade
+            service.collect_balance_snapshot_fn = (
+                lambda: self._get_trade_execution_action_service().collect_balance_snapshot()
+            )
+            service.log_trade_fn = (
+                lambda **kwargs: self._get_trade_execution_action_service().log_trade(**kwargs)
+            )
+        return service
+
+    def _get_run_forever_orchestrator(self) -> RunForeverOrchestrator:
+        service = getattr(self, "run_forever_orchestrator", None)
+        if service is None:
+            service = RunForeverOrchestrator(
+                stop_event=self.stop_event,
+                step_fn=self.step,
+                regular_delay_fn=lambda no_wait, long_wait, short_wait, stop_event: self.scheduler.regular_delay(
+                    no_wait=no_wait,
+                    long_wait=long_wait,
+                    short_wait=short_wait,
+                    stop_event=stop_event,
+                ),
+                get_no_wait_fn=lambda: self.no_wait,
+                set_no_wait_fn=lambda value: setattr(self, "no_wait", value),
+                get_long_wait_fn=lambda: self.long_wait,
+                get_short_wait_fn=lambda: self.short_wait,
+                set_short_wait_fn=lambda value: setattr(self, "short_wait", value),
+                on_exit_fn=lambda: self.price_stream.stop(),
+            )
+            self.run_forever_orchestrator = service
+        else:
+            service.stop_event = self.stop_event
+            service.step_fn = self.step
+            service.regular_delay_fn = (
+                lambda no_wait, long_wait, short_wait, stop_event: self.scheduler.regular_delay(
+                    no_wait=no_wait,
+                    long_wait=long_wait,
+                    short_wait=short_wait,
+                    stop_event=stop_event,
+                )
+            )
+            service.get_no_wait_fn = lambda: self.no_wait
+            service.set_no_wait_fn = lambda value: setattr(self, "no_wait", value)
+            service.get_long_wait_fn = lambda: self.long_wait
+            service.get_short_wait_fn = lambda: self.short_wait
+            service.set_short_wait_fn = lambda value: setattr(self, "short_wait", value)
+            service.on_exit_fn = lambda: self.price_stream.stop()
+        return service
+
+    def _get_trade_execution_action_service(self) -> TradeExecutionActionService:
+        service = getattr(self, "trade_execution_action_service", None)
+        if service is None:
+            service = TradeExecutionActionService(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                sell_plan_executor=getattr(self, "sell_plan_executor", None),
+                trade_logger=self.TradeLogger,
+            )
+            self.trade_execution_action_service = service
+        else:
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.sell_plan_executor = getattr(self, "sell_plan_executor", None)
+            service.trade_logger = self.TradeLogger
+        return service
+
+    def _get_reset_state_action_service(self) -> ResetStateActionService:
+        service = getattr(self, "reset_state_action_service", None)
+        if service is None:
+            service = ResetStateActionService(
+                top_up_gas_fn=self.get_more_gas_if_needed,
+                unwind_lp_fn=self._unwind_lp_if_needed,
+                hedge_spot_fn=self._maybe_hedge_spot_position,
+                ensure_reserves_state_fn=self._ensure_reserves_state,
+            )
+            self.reset_state_action_service = service
+        else:
+            service.top_up_gas_fn = self.get_more_gas_if_needed
+            service.unwind_lp_fn = self._unwind_lp_if_needed
+            service.hedge_spot_fn = self._maybe_hedge_spot_position
+            service.ensure_reserves_state_fn = self._ensure_reserves_state
+        return service
 
     def _discover_vault_slots(self):
         """Discover vault storage layout for eth_call simulation."""
-        simulation_service = self._get_rpc_simulation_service()
-        test_amount_with_decimals = self._to_base_units(
-            self.config.test_deposit_token_amount,
-            self.rpcClient.deposit_token_decimals,
+        state = self._get_vault_simulation_orchestrator().discover_slots(
+            test_deposit_token_amount=self.config.test_deposit_token_amount,
+            deposit_token_decimals=self.rpcClient.deposit_token_decimals,
+            to_base_units_fn=self._to_base_units,
         )
-        simulation_service.discover_vault_slots(
-            test_deposit_amount_with_decimals=test_amount_with_decimals
-        )
-        self._supply_slot = simulation_service.supply_slot
-        self._balance_slot = simulation_service.balance_slot
-        self._last_slot_discovery_attempt = simulation_service.last_slot_discovery_attempt
+        self._supply_slot = state.supply_slot
+        self._balance_slot = state.balance_slot
+        self._last_slot_discovery_attempt = state.last_slot_discovery_attempt
 
     def _get_rpc_simulation_service(self) -> RpcSimulationService:
         service = getattr(self, "rpc_simulation_service", None)
@@ -650,333 +754,130 @@ class ArbBot:
             self.rpc_simulation_service = service
         return service
 
+    def _get_vault_simulation_orchestrator(self) -> VaultSimulationOrchestrator:
+        service = getattr(self, "vault_simulation_orchestrator", None)
+        if service is None:
+            service = VaultSimulationOrchestrator(
+                simulation_service=self._get_rpc_simulation_service(),
+            )
+            self.vault_simulation_orchestrator = service
+        else:
+            service.simulation_service = self._get_rpc_simulation_service()
+        return service
+
     def _ensure_vault_slots_ready(self) -> bool:
-        """Ensure simulation slots are known; retry discovery periodically if needed."""
-        if self._supply_slot is not None and self._balance_slot is not None:
+        plan = plan_vault_slot_readiness(
+            supply_slot=self._supply_slot,
+            balance_slot=self._balance_slot,
+            now=time.time(),
+            last_slot_discovery_attempt=self._last_slot_discovery_attempt,
+            slot_rediscovery_interval_sec=self._slot_rediscovery_interval_sec,
+        )
+        if plan.action == "ready":
             return True
 
-        now = time.time()
-        elapsed = now - self._last_slot_discovery_attempt
-        if elapsed >= self._slot_rediscovery_interval_sec:
+        if plan.action == "rediscover":
             logger.warning(
-                'Vault slots unavailable for simulation. Retrying discovery '
-                f'(last attempt {elapsed:.0f}s ago).'
+                "Vault slots unavailable for simulation. Retrying discovery "
+                f"(last attempt {plan.elapsed_seconds:.0f}s ago)."
             )
             self._discover_vault_slots()
 
         return self._supply_slot is not None and self._balance_slot is not None
 
     def simulate_trade(self, deposit_amount_with_decimals: int) -> tuple[float, float, float]:
-        """
-        Simulate deposit→withdraw via eth_call and return realized trade components.
-
-        Returns:
-            tuple(realized_price, deposit_returned_h, paired_returned_h)
-        """
-        if not self._ensure_vault_slots_ready():
-            raise RuntimeError('Vault storage slots not discovered. Cannot simulate.')
-        simulation_service = self._get_rpc_simulation_service()
-        return simulation_service.simulate_trade(
-            deposit_amount_with_decimals,
-            supply_slot=self._supply_slot,
-            balance_slot=self._balance_slot,
+        """Simulate deposit->withdraw via eth_call."""
+        return self._get_vault_simulation_orchestrator().simulate_trade(
+            deposit_amount_with_decimals=deposit_amount_with_decimals,
+            ensure_slots_ready_fn=self._ensure_vault_slots_ready,
+            get_slots_fn=lambda: (self._supply_slot, self._balance_slot),
         )
 
-    def rebalance(self, only_deposit=False):
-        deposit_token_price_usd = (
-            None
-            if self._is_stable_token(self.exchange.deposit_token_name)
-            else self._get_deposit_token_price_usd()
+    def rebalance(self, only_deposit: bool = False):
+        wallet_balance = self.rpcClient.get_balance("deposit") / 10**self.rpcClient.deposit_token_decimals
+        snapshot = RebalanceSnapshot(
+            only_deposit=only_deposit,
+            is_stable_deposit_token=self._is_stable_token(self.exchange.deposit_token_name),
+            wallet_balance_token=wallet_balance,
+            max_deposit_amnt=self.max_deposit_amnt,
         )
-        if only_deposit:
-            # всю тену на биржу заводим
-            wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
-            self.rpcClient.deposit_to_binance(
-                deposit_or_paired='paired',
-                deposit_token_price_usd=deposit_token_price_usd,
-            )
-        else:
-            # всю тену на биржу заводим
-            wallet_balance = self.rpcClient.get_balance(deposit_or_paired='deposit') / 10**self.rpcClient.deposit_token_decimals
-            self.rpcClient.deposit_to_binance(
-                deposit_or_paired='paired',
-                deposit_token_price_usd=deposit_token_price_usd,
-            )
-            # весь usdt выводим с биржи
-            withdraw_for_rebalance = getattr(
-                self.exchange,
-                "withdraw_token_from_binance",
-                None,
-            )
-            if withdraw_for_rebalance is None:
-                withdraw_for_rebalance = self.exchange.withdraw_for_rebalance
+        plan = plan_rebalance(snapshot)
+        result = self._get_rebalance_action_service().execute(plan)
+        return result.submitted
 
-            withdraw_for_rebalance(
-                deposit_or_paired='deposit',
-                wallet_balance=wallet_balance,
-                max_deposit_amnt=self.max_deposit_amnt
-            )
-        return True
-        
+    def _unwind_lp_if_needed(self) -> bool:
+        return self._get_lp_unwind_orchestrator().run()
+
+    def _maybe_hedge_spot_position(self):
+        return self._get_spot_hedge_orchestrator().run(symbol=self.config.symbol)
+
+    def _ensure_reserves_state(self):
+        return self._get_reserve_state_orchestrator().run()
+
     def reset_state(self):
-        # gas 
-        if self.rpcClient.is_wrapped_native_paired_token():
-            # sonic autogas buy
-            pass
-        else:
-            self.get_more_gas_if_needed()
+        snapshot = ResetStateSnapshot(
+            is_wrapped_native_paired_token=self.rpcClient.is_wrapped_native_paired_token()
+        )
+        plan = plan_reset_state(snapshot)
+        result = self._get_reset_state_action_service().execute(plan)
+        return result.state
 
-        # check lp balance. if exists - withdraw
-        lp_balance = self.rpcClient.get_balance(deposit_or_paired='lp')
-        
-        if lp_balance > 0.01:
-            logger.info(f'LP balance {lp_balance/10**self.rpcClient.lp_token_decimals:.4f} exists. Withdrawing first.')
-            try:
-                receipt = self.rpcClient.withdraw_lp(lp_balance)
-                amounts_dict = self.rpcClient.fetch_output(receipt)
-                paired_returned  = amounts_dict.get(self.rpcClient.paired_token_adress, 0)
-                try:
-                    self.exchange.market_sell(quantity=round(paired_returned / 10**self.rpcClient.paired_token_decimals, 4))
-                except Exception as e:
-                    logger.warning(f'unable to sell {self.exchange.paired_token_name} {paired_returned / 10**self.rpcClient.paired_token_decimals:.4f} на бинансе (вероятно < 5$). {e}')
-            except Exception:
-                return False
-
-        # sell spot if [wallet + binance > futures]
-        if self.config.symbol not in ['THEUSDC', 'THEETH']:
-            wallet_paired_balance = self.rpcClient.get_balance('paired') / 10 ** self.rpcClient.paired_token_decimals
-            # check another wallet:
-            if 'THE' in self.exchange.symbol:
-                wallet_paired_balance_second_with_decimals = self.rpcClient.get_secondary_paired_balance()
-                wallet_paired_balance_second = (
-                    wallet_paired_balance_second_with_decimals / 10**self.rpcClient.paired_token_decimals
-                )
-                wallet_paired_balance += wallet_paired_balance_second
-            try:
-                hedge_spot_if_needed = getattr(
-                    self.exchange,
-                    "sell_spot_if_needed",
-                    None,
-                )
-                if hedge_spot_if_needed is None:
-                    hedge_spot_if_needed = self.exchange.hedge_spot_if_needed
-
-                hedge_exec = hedge_spot_if_needed(wallet_paired_balance)
-                if (
-                    hedge_exec is not None
-                    and hasattr(hedge_exec, "submitted")
-                    and not hedge_exec.submitted
-                    and str(getattr(hedge_exec, "reason", "")).startswith("sell_failed:")
-                ):
-                    raise RuntimeError(hedge_exec.reason)
-            except Exception as e:
-                logger.warning(f'Ошибка в sell_spot_if_needed {e}. Вероятно мало {self.rpcClient.paired_token_name} на бинансе. Вызываю ребаланс')
-                self.rebalance()
-                self.scheduler.sleep_steped(120, self.stop_event)
-                return 'changed'
-
-        # rebalance capital in spot / futures
-        # self.rebalance_spot_futures()
-
-        # CHECK BINANCE
-        deposit_balance = self.exchange.get_balance('deposit', spot_or_futures='spot')
-        paired_balance = self.exchange.get_balance('paired')
-        deposit_balance_wallet = self.rpcClient.get_balance('deposit') / 10**self.rpcClient.deposit_token_decimals
-        deposit_balance_wallet += 0.0000000000001
-        wallet = deposit_balance_wallet > self.config.min_deposit_wallet_to_rebalance
-        
-        paired_price = self.exchange.get_price()
-        paired_balance_in_deposit = paired_balance * paired_price
-        paired_pct_good = paired_balance_in_deposit/deposit_balance_wallet > self.config.min_paired_pct_binance
-        
-        if paired_pct_good and wallet:
-            logger.info(f'Reserves are Good. Wallet:{deposit_balance_wallet:.2f} {self.exchange.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.exchange.paired_token_name} (in {self.exchange.deposit_token_name}). Max_sell_pct {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
-            return 'ok'
-        else:
-            logger.info(f'Reserves are Bad. Wallet:{deposit_balance_wallet:.2f} {self.exchange.deposit_token_name}. Binance:{paired_balance_in_deposit:.2f} {self.exchange.paired_token_name} (in {self.exchange.deposit_token_name}). It is {paired_balance_in_deposit/deposit_balance_wallet*100:.2f} %')
-            try:
-                res = self.rebalance()
-                if res:
-                    return 'ok'
-                else:
-                    return False
-            except Exception as e:
-                logger.info(f'Reserves are Bad. Rebalance unknown error! {e}')
-                return False
-            
-    # def rebalance_spot_futures(self): # not general
-        # # check spot and futures balance
-        # position = self.exchange.client.futures_position_information(symbol=self.exchange.futures_symbol)[0]
-        # # spot
-        # price = self.exchange.get_price() # not general - deposit-usd
-        # spot_balance = -float(position['positionAmt'])
-        # spot_balance_in_usd = spot_balance * price
-        # # futures
-        # futures_balance_in_usd = float(position["isolatedWallet"]) + float(position["unRealizedProfit"])
-        # logger.debug(f'Spot balance: {spot_balance_in_usd:.2f} $, futures balance: {futures_balance_in_usd:.2f} $')
-        # # ideal
-        # ideal_spot_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * (1-self.config.futures_share)
-        # ideal_futures_amnt_in_usd = (futures_balance_in_usd + spot_balance_in_usd) * self.config.futures_share
-        # ideal_spot_amnt = ideal_spot_amnt_in_usd / price
-        # diff = ideal_spot_amnt_in_usd - spot_balance_in_usd
-        # # logger.debug(f'Ideal amnt: {ideal_spot_amnt_in_usd:.2f} $, ideal futures amnt: {ideal_futures_amnt_in_usd:.2f} $, diff: {diff:.2f} $')
-        # logger.debug(f'Нужно на споте заиметь {ideal_spot_amnt:.4f} ({ideal_spot_amnt_in_usd:.2f} $). На фьючах такой же шорт, но с обеспечением в {ideal_futures_amnt_in_usd:.2f} $')
-        # if abs(diff) < 5:#self.config.min_diff_for_rebalance_spot_futures:
-        #     logger.debug(f"Diff ({diff:.2f}) < {self.config.min_diff_for_rebalance_spot_futures}. No rebalance")
-        #     return
-        
-        # if diff > 0:
-        #     # need buy on spot
-        #     logger.info(f'Close futures pos. Transfer funds to spot. Buy more on spot')
-        #     # qty = round(((abs(float(position["positionAmt"])) * 10**4 - 1) / 10**4), 4)
-        #     # client.futures_create_order(
-        #     #     symbol=self.exchange.futures_symbol,
-        #     #     side='BUY',
-        #     #     type="MARKET",
-        #     #     quantity=qty,
-        #     #     reduceOnly=True
-        #     # )
-        #     # ideal_futures_amnt = round(((ideal_futures_amnt * 10**4 - 1) / 10**4), 4)
-        #     # client.futures_create_order(
-        #     #     symbol=self.exchange.futures_symbol,
-        #     #     side='SELL',
-        #     #     type="MARKET",
-        #     #     quantity=round(ideal_futures_amnt, 4),
-        #     #     reduceOnly=True
-        #     # )
-
-        #     # acc = self.exchange.client.futures_account()
-        #     # available_to_transfer = float(acc["availableBalance"])
-
-        #     # transfer
-
-        #     # buy more on spot
-
-
-
-        # elif diff < 0:
-        #     # nedd sell on spot
-        #     logger.debug(f'Сейчас на споте {spot_balance:.4f}. Нужно {ideal_spot_amnt:.4f}. Sell {spot_balance-ideal_spot_amnt} ({(spot_balance-ideal_spot_amnt)*price})on spot.')
-        #     ### НУЖНА ПРОВЕРКА СКОЛЬКО ЩАС НА СПОТЕ РЕАЛЬНО
-        #     # deal_result = self.exchange.deal_on_exchange(symbol=self.config.symbol, quantity=abs(spot_balance-ideal_spot_amnt), asset_to_sell=self.config.paired_token_name)
-        #     # get_usd = float(order['cummulativeQuoteQty'])
-        #     # logger.debug(f'Transfer {get_usd} usdc? to futures')
-        #     # self.exchange.client.futures_account_transfer(
-        #     #     asset=self.config.deposit_token_name,
-        #     #     amount=get_usd,
-        #     #     type=1   # 2 = USDT-M Futures → Spot //// 1 = Spot -> USDT-M Futures
-        #     # )
-        #     # logger.debug(f'Добавить обеспечение на фьючи на {get_usd} $')
-        #     # self.exchange.client.transfer_spot_to_isolated_margin(asset=self.config.deposit_token_name, symbol=self.exchange.futures_symbol, amount=get_usd)
-        #     # current_futures = -float(position['positionAmt']) # без негатива
-        #     # need_futures = ideal_spot_amnt # будет ближе к 0 (нужно уменьшить шорт)
-        #     # deal_amnt = current_futures - need_futures # положительное число. сколько нужно купить на фьючах
-        #     # deal_amnt = round((deal_amnt*10**4 - 1) / 10**4, 4)
-        #     # logger.debug(f'Сейчас на фьючах {current_futures:.4f}. Нужно {need_futures:.4f}')
-        #     # self.exchange.futures_create_order(
-        #     #     symbol=self.exchange.futures_symbol,
-        #     #     side='BUY',
-        #     #     type="MARKET",
-        #     #     quantity=deal_amnt,
-        #     #     reduceOnly=True
-        #     # )
-        pass
-        
     def check_trading_possibility(self, pool_price, binance_price) -> float:
-        """Calculate discrepancy using pure calculator function."""
         result = calculate_discrepancy(
             pool_price=pool_price,
             binance_price=binance_price,
-            taker_fee=self.exchange.taker_fee
+            taker_fee=self.exchange.taker_fee,
         )
         return result.discrepancy_pct
-    
-    def get_more_gas_if_needed(self): # not tested
-        gas_balance_wei = self.rpcClient.get_native_gas_balance()
-        gas_balance = gas_balance_wei / 10**18
-        if self.config.network == 'BSC':
-            gas_token = 'BNB' 
-        elif self.config.network == 'SONIC':
-            gas_token = 'S'
-            return # пока отключу на сонике
+
+    def _get_gas_topup_action_service(self) -> GasTopUpActionService:
+        service = getattr(self, "gas_topup_action_service", None)
+        if service is None:
+            service = GasTopUpActionService(
+                exchange=self.exchange,
+                scheduler=self.scheduler,
+                stop_event=self.stop_event,
+                post_withdraw_sleep_sec=GAS_POST_WITHDRAW_SLEEP_SEC,
+            )
+            self.gas_topup_action_service = service
         else:
-            gas_token = 'ETH'
-        gas_token_price = self.exchange.get_price(specific_symbol=f'{gas_token}USDT')
-        gas_balance_in_usdt = gas_balance * gas_token_price
-        amnt_usdt_ = 9
+            service.exchange = self.exchange
+            service.scheduler = self.scheduler
+            service.stop_event = self.stop_event
+        return service
 
-        logger.info(f"Баланс газ токена ({gas_token}) в USDT {gas_balance_in_usdt:.2f}")
-        gas_balance_binance = self.exchange.get_balance(deposit_or_paired='', specific_symbol=f'{gas_token}')
-
-        if gas_balance_in_usdt < 1.5 and gas_token != 'S' or gas_balance_in_usdt < 0.2 and gas_token == 'S':
-            logger.info(f"Это меньше 1.5$. Покупаю и вывожу")
-            usdt_balance = self.exchange.get_balance(deposit_or_paired=None, specific_symbol='USDT')
-            usdC_balance = self.exchange.get_balance(deposit_or_paired=None, specific_symbol='USDC')
-            # НУЖНА ПРОВЕРКА ЕСТЬ ЛИ ГАЗ ТОКЕН НА БИНАНСЕ (ВЫВОДИМ ПРОСТОg)
-            if gas_balance_binance > amnt_usdt_ / gas_token_price * 0.901:
-                logger.info(f'На бинансе достаточно газ токена. вывожу просто')
-                gas_to_buy = gas_balance_binance
-            elif usdt_balance > amnt_usdt_:
-                logger.info(f'На бинансе {usdt_balance:.2f} USDT и {usdC_balance:.2f} USDC')
-                logger.info(f'USDT > {amnt_usdt_}. Можем закупать')
-                # buy за usdt (quantity = USDT amount, since asset_to_sell=USDT → BUY with quoteOrderQty)
-                deal_on_exchange = getattr(self.exchange, "deal_on_binance", None)
-                if deal_on_exchange is None:
-                    deal_on_exchange = self.exchange.deal_on_exchange
-                deal_result = deal_on_exchange(
-                    symbol=f'{gas_token}USDT',
-                    quantity=amnt_usdt_,
-                    asset_to_sell='USDT',
-                )
-                gas_to_buy = (
-                    deal_result.received
-                    if hasattr(deal_result, "received")
-                    else float(deal_result.get("received", 0.0))
-                )
-                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {amnt_usdt_} USDT')
-            elif usdC_balance > amnt_usdt_:
-                logger.info(f'USDC > {amnt_usdt_}. Можем закупать')
-                # buy за usdc (quantity = USDC amount, since asset_to_sell=USDC → BUY with quoteOrderQty)
-                deal_on_exchange = getattr(self.exchange, "deal_on_binance", None)
-                if deal_on_exchange is None:
-                    deal_on_exchange = self.exchange.deal_on_exchange
-                deal_result = deal_on_exchange(
-                    symbol=f'{gas_token}USDC',
-                    quantity=amnt_usdt_,
-                    asset_to_sell='USDC',
-                )
-                gas_to_buy = (
-                    deal_result.received
-                    if hasattr(deal_result, "received")
-                    else float(deal_result.get("received", 0.0))
-                )
-                logger.info(f'Купили {gas_to_buy:.4f} {gas_token} за {amnt_usdt_} USDC')
-            else:
-                logger.info(f'Недостаточно USD на Бинансе')
-                return 
-            # withdraw gas token — read actual balance to account for trading fees + withdrawal fee
-            actual_gas_balance = self.exchange.get_balance(deposit_or_paired='', specific_symbol=f'{gas_token}')
-            gas_to_withdraw = round(actual_gas_balance * 0.7, 4)
-            logger.info(f"Withdrawing {gas_to_withdraw:.5f} {gas_token} to wallet (balance: {actual_gas_balance:.5f})")
-
-            wd = self.exchange.withdraw_asset(
-                coin=gas_token,
-                amount=gas_to_withdraw)
-            
-            self.scheduler.sleep_steped(120, self.stop_event)
+    def _get_gas_topup_orchestrator(self) -> GasTopUpOrchestrator:
+        service = getattr(self, "gas_topup_orchestrator", None)
+        if service is None:
+            service = GasTopUpOrchestrator(
+                rpc=self.rpcClient,
+                exchange=self.exchange,
+                action_service=self._get_gas_topup_action_service(),
+                threshold_default_usd=GAS_THRESHOLD_USD_DEFAULT,
+                threshold_sonic_usd=GAS_THRESHOLD_USD_SONIC,
+                purchase_usd=GAS_PURCHASE_USD,
+                withdraw_share=GAS_WITHDRAW_SHARE,
+            )
+            self.gas_topup_orchestrator = service
         else:
-            logger.info(f'Газа достаточно. Не пополняем')
-            return
-    
+            service.rpc = self.rpcClient
+            service.exchange = self.exchange
+            service.action_service = self._get_gas_topup_action_service()
+        return service
+
+    def get_more_gas_if_needed(self):
+        self._get_gas_topup_orchestrator().run(network=str(self.config.network))
+
     def stop(self):
         self.stop_event.set()
 
     def get_current_deposit_ratio(self):
         total_deposit_amount, total_paired_amount = self.rpcClient.get_total_amounts_in_vault()
         price = self.exchange.get_price()
-        # print(total_deposit_amount, total_paired_amount, price)
-        deposit_ratio = total_deposit_amount / (total_paired_amount * price + total_deposit_amount)
-        return deposit_ratio
+        denominator = total_paired_amount * price + total_deposit_amount
+        if denominator <= 0:
+            return 1.0
+        return total_deposit_amount / denominator
 
     def discrepency_checker(self):
         while not self.stop_event.is_set():
@@ -984,7 +885,9 @@ class ArbBot:
                 pool_price = self.rpcClient.get_price()
                 cex_price = self.exchange.get_price()
                 discrepancy = self.check_trading_possibility(pool_price, cex_price)
-                logger.info(f"pool_price {pool_price}, cex_price {cex_price}, discrepancy {discrepancy}")
-                self.scheduler.sleep_steped(60, self.stop_event)
+                logger.info(
+                    f"pool_price {pool_price}, cex_price {cex_price}, discrepancy {discrepancy}"
+                )
+                self._sleep(60)
             except Exception as e:
                 logger.warning(f"error in disc checker {e}")

@@ -1,0 +1,86 @@
+"""
+Trading step orchestration service.
+"""
+
+from dataclasses import dataclass
+from typing import Callable, Literal
+
+from loguru import logger
+
+from domain.models.trade_plan import TradePlanDecision
+
+
+@dataclass(frozen=True)
+class TradingStepInput:
+    enable_action_execution: bool
+
+
+@dataclass(frozen=True)
+class TradingStepResult:
+    action: Literal[
+        "stopped_in_pretrade",
+        "planning_failed",
+        "plan_rejected",
+        "action_disabled",
+        "trade_executed",
+    ]
+    set_long_wait: bool | None
+
+
+class TradingStepOrchestrator:
+    def __init__(
+        self,
+        *,
+        maybe_run_hourly_capital_sync_fn: Callable[[], None],
+        pre_trade_fn: Callable[[], bool],
+        get_wallet_deposit_balance_with_decimals_fn: Callable[[], int],
+        build_trade_plan_fn: Callable[[int], TradePlanDecision],
+        execute_trade_fn: Callable[[TradePlanDecision], None],
+    ):
+        self.maybe_run_hourly_capital_sync_fn = maybe_run_hourly_capital_sync_fn
+        self.pre_trade_fn = pre_trade_fn
+        self.get_wallet_deposit_balance_with_decimals_fn = (
+            get_wallet_deposit_balance_with_decimals_fn
+        )
+        self.build_trade_plan_fn = build_trade_plan_fn
+        self.execute_trade_fn = execute_trade_fn
+
+    def run(self, step_input: TradingStepInput) -> TradingStepResult:
+        self.maybe_run_hourly_capital_sync_fn()
+
+        if self.pre_trade_fn():
+            return TradingStepResult(
+                action="stopped_in_pretrade",
+                set_long_wait=None,
+            )
+
+        wallet_deposit_with_decimals = int(
+            self.get_wallet_deposit_balance_with_decimals_fn()
+        )
+        try:
+            plan = self.build_trade_plan_fn(wallet_deposit_with_decimals)
+        except Exception as e:
+            logger.warning(f"Planning failed: {e}")
+            return TradingStepResult(
+                action="planning_failed",
+                set_long_wait=True,
+            )
+
+        if not plan.accepted:
+            return TradingStepResult(
+                action="plan_rejected",
+                set_long_wait=True,
+            )
+
+        if not step_input.enable_action_execution:
+            logger.info("[PLAN RESULT]\n  accepted=true\n  reason=action_disabled")
+            return TradingStepResult(
+                action="action_disabled",
+                set_long_wait=False,
+            )
+
+        self.execute_trade_fn(plan)
+        return TradingStepResult(
+            action="trade_executed",
+            set_long_wait=False,
+        )
