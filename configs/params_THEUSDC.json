@@ -9,7 +9,7 @@
   "vol_threshold": 2.2,
   "twap_period": 1200,
   "twap_drawdown_limit": -0.005,
-  "discrepancy_global_threshold": 0.4,
+  "discrepancy_global_threshold": 0.05,
   "zero_discrep_counter_need": 3,
   "min_paired_pct_binance": 0.1,
   "min_deposit_wallet_to_rebalance": 150,
@@ -40,5 +40,6 @@
   "futures_symbol": "THEUSDT",
   "deposit_token_decimals": 18,
   "paired_token_decimals": 18,
-  "skip_vol_check": true
+  "skip_vol_check": true,
+  "enable_action_execution": true
 }

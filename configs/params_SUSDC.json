@@ -40,5 +40,6 @@
   "futures_symbol": "SUSDT",
   "deposit_token_decimals": 6,
   "paired_token_decimals": 18,
-  "skip_vol_check": false
+  "skip_vol_check": false,
+  "enable_action_execution": true
 }

@@ -49,6 +49,7 @@ class BotConfig:
     deposit_token_decimals: int
     paired_token_decimals: int
     skip_vol_check: bool = False
+    enable_action_execution: bool = False
 
 
 def load_bot_config() -> BotConfig:
