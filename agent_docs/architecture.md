@@ -1,88 +1,160 @@
 # Architecture
 
-## Trading Flow
+## Layered Structure
 
-The bot runs a continuous loop: `run_forever()` -> `step()`.
+The project is organized into five practical layers plus config:
 
-Each iteration:
-1. **Periodic reserve adjustment** (hourly) — send excess deposit tokens from wallet to Binance under capital policy.
-2. **Pre-trade operational checks** (`pre_trade_things`) — volatility/TWAP gate, deposit ratio gate, reset/rebalance state, wallet minimum checks.
-3. **Plan phase** (`build_trade_plan`) — market snapshot, signed discrepancy gate, simulation, scaled PnL gate.
-4. **Action phase** (`execute_trade`) — real trade execution only if plan is accepted and action is enabled.
-5. **Logging** — block-structured plan logs + post-trade CSV logging.
+1. **`domain/`**
+- Pure decision logic (`domain/planners/*`) and immutable contracts (`domain/models/*`).
+- No API clients, no network calls, no runtime wiring.
 
-## Plan / Action Contract
+2. **`app/`**
+- Runtime shell (`app/bot.py`), composition helpers (`app/composition/*`), ports (`app/ports/*`), and use-case orchestration (`app/services/*`).
+- Decides *when* to invoke planners/actions, not how Binance/Web3 internals work.
 
-The production bot follows the same semantic model as `scripts/test_predictions.py`:
+3. **`adapters/`**
+- Integrations and side effects (Binance, EVM RPC, logging).
+- Split into read/action/planner/executor modules.
 
-- Use **net Binance sell price**: `binance_net_sell = binance_price * (1 - taker_fee)`.
-- Use **pool spot** as entry gate base price.
-- Use **signed discrepancy** (can be negative):
-  `signed_discrepancy_pct = (binance_net_sell / pool_spot - 1) * 100`.
-- Enter simulation only if `signed_discrepancy_pct > discrepancy_global_threshold`.
-- Scale simulation PnL from test amount to full wallet deposit amount.
-- Apply PnL gate: `scaled_pnl_after_gas_usd >= min_expected_pnl`.
+4. **`core/`**
+- Shared deterministic helpers and runtime utilities used across layers.
+- Narrow scope by design: calculators, types, stream, scheduler, volatility, capital policy reader.
 
-This keeps decision math deterministic and isolated from execution side effects.
+5. **`settings/` + `configs/`**
+- Runtime configuration loading and per-pair parameter files.
 
-## Capital Placement
+## Dependency Direction (Current Contract)
 
-Two locations hold capital:
+- `domain` does not import `app` or `adapters`.
+- `app` imports `domain`, `core`, and `app/ports`.
+- `adapters` implement `app/ports` contracts and can depend on `domain/core`.
+- `settings` and `configs` are consumed at wiring time (`app/runners/runner.py`).
 
-| Location | Token | Purpose |
-|----------|-------|---------|
-| On-chain wallet | Deposit token (USDC/USDT/ETH) | Fund vault deposits |
-| Binance spot | Paired token (THE/AVNT/S) | Instant sell inventory |
+`ArbBot` is typed against:
 
-Why split: on-chain deposit+withdraw takes a block; Binance sell is immediate. Pre-positioned inventory reduces execution latency.
+- `RpcPort` from `app/ports/rpc.py`
+- `ExchangePort` from `app/ports/exchange.py`
 
-## Simulation-First Decisioning
+This is the main inversion seam for testability and future exchange/RPC replacement.
 
-`build_trade_plan()` runs `simulate_trade()` (eth_call + state overrides) only after discrepancy gate passes:
-1. Simulate `deposit()` -> get shares
-2. Simulate `withdraw(shares)` with state overrides -> get returned amounts
-3. Compute simulation PnL percent from returned amounts + `binance_net_sell`
-4. Scale to full wallet target amount and subtract gas baseline
-5. Accept/reject plan using configured PnL gate
+## Runtime Wiring
 
-No gas is spent during this simulation phase.
+`main.py` -> `app/runners/runner.py`:
 
-## Rebalancing and Recovery
+- load `BotConfig`
+- create `PriceWindow` + `BinancePriceStream`
+- create `VolatilityService`
+- create `Scheduler`
+- create `ExchangeTradingService` (currently aliases Binance implementation)
+- create `rpcClient`
+- create `TradeLogger`
+- construct `ArbBot`
+- `ArbBot` delegates startup wiring to `app/composition/bot_runtime_wiring.py`
+- enter `run_forever()`
 
-`reset_state()` handles operational cleanup:
-- gas top-up checks
-- LP cleanup (withdraw lingering shares, attempt paired sell)
-- hedge/spot maintenance
-- reserve health check and optional rebalance
+## Trading Loop
 
-`rebalance()` moves assets between wallet and Binance to restore required reserves.
+`ArbBot.run_forever()` repeatedly calls `step()`:
 
-## Futures Hedging
+1. `RunForeverOrchestrator` controls loop, exception handling, and delay policy.
+2. `TradingStepOrchestrator` runs one trading step.
+3. `PreTradeOrchestrator` runs operational guards.
+4. `TradePlanOrchestrator` builds deterministic entry decision.
+5. `TradeExecutionOrchestrator` executes action phase only when enabled and accepted.
+6. Delay scheduling goes through `Scheduler.regular_delay(...)`.
 
-The bot keeps futures short exposure aligned with spot + wallet paired holdings:
-- `sell_spot_if_needed()` reduces excess spot exposure
-- `futures_share` controls spot/futures split target
+## Plan / Action Matrix
 
-## Capital Policy
+### Trade Entry (core strategy)
 
-Runtime limits (no restart required):
-- Source: `/shared/capital_targets.json` or `CAPITAL_TARGETS_PATH`
-- Pair target set to `0` disables trading
-- Changes >10% are applied by the bot while running
+- Pure planning:
+  - `domain/planners/trade.py`
+  - wrapped by `app/services/trade_plan_orchestrator.py`
+- Action:
+  - `app/services/trade_execution_action_service.py`
+  - Binance sell execution via `ExchangeSellPlanExecutor`
+  - On-chain trade via RPC action executors
 
-## Component Wiring
+### Pre-Trade and State Recovery
 
-```text
-main.py -> runner.py:run_bot()
-  |- config.py:load_bot_config()     -> BotConfig
-  |- PriceWindow(maxlen=5000)        -> shared price storage
-  |- BinancePriceStream(config)      -> WebSocket aggTrade feed
-  |- VolatilityService(price_window) -> volatility & TWAP
-  |- Scheduler(config)               -> delay management
-  |- BinanceClient(config)           -> CEX operations
-  |- rpcClient(config)               -> on-chain operations
-  |- TradeLogger(cex, rpc, config)   -> PnL/trade logging
-  `- ArbBot(all above)               -> orchestration
-```
+- Pure planners:
+  - `domain/planners/pre_trade.py`
+  - `domain/planners/volatility_gate.py`
+  - `domain/planners/reset_state.py`
+  - `domain/planners/reserve_recovery.py`
+  - `domain/planners/lp_unwind.py`
+  - `domain/planners/spot_hedge.py`
+- Action/orchestration:
+  - `app/services/pre_trade_orchestrator.py`
+  - `app/services/reset_state_action_service.py`
+  - `app/services/reserve_state_orchestrator.py`
+  - `app/services/lp_unwind_orchestrator.py`
+  - `app/services/spot_hedge_orchestrator.py`
+  - paired action services in `app/services/*_action_service.py`
 
-Signal handlers (SIGINT/SIGTERM) call `bot.stop()` for graceful shutdown.
+### Capital and Gas Operations
+
+- Pure planners:
+  - `domain/planners/capital_sync.py`
+  - `domain/planners/gas_topup.py`
+  - `domain/planners/rebalance.py`
+- Action/orchestration:
+  - `app/services/capital_sync_orchestrator.py` + `app/services/capital_sync_action_service.py`
+  - `app/services/gas_topup_orchestrator.py` + `app/services/gas_topup_action_service.py`
+  - `app/services/rebalance_action_service.py`
+
+### Exchange Adapter
+
+- Pure planners: `adapters/exchange/binance/planner.py`
+- Effectful execution:
+  - `adapters/exchange/binance/binance_executor.py` (market order call)
+  - `adapters/exchange/binance/binance_action_service.py` (orchestrates exchange actions)
+  - `adapters/exchange/binance/binance_gateway.py` (raw python-binance transport)
+- Facade entrypoint: `BinanceTradingService` in `adapters/exchange/binance/BinanceClient.py`
+
+### RPC Adapter
+
+- Pure planners: `adapters/chain/evm/planner.py`
+- Effectful execution:
+  - `adapters/chain/evm/rpc_trade_executor.py` (deposit/withdraw trade)
+  - `adapters/chain/evm/rpc_wallet_transfer_executor.py` (wallet->Binance transfers)
+  - `adapters/chain/evm/rpc_approval_executor.py` (approval)
+  - `adapters/chain/evm/tx_sender.py` (nonce retry + inclusion wait + tx send)
+- Read side: `adapters/chain/evm/rpc_read_service.py`
+- Simulation side: `adapters/chain/evm/rpc_simulation_service.py`
+- Composition root: `adapters/chain/evm/rpcClient.py`
+
+## Observability Flow
+
+`TradeLogger` (`adapters/observability/TradeLogger.py`) receives:
+
+- `TradeInfo` from RPC trade executor
+- `SellExecutionResult` from exchange execution
+- `BalanceSnapshot` explicitly collected in `ArbBot`
+
+It computes realized PnL/gas and writes CSV rows.
+
+## Compatibility Aliases (Intentional)
+
+Several modules keep alias paths/classes for legacy tests/imports:
+
+- `BinanceClient` alias -> `BinanceTradingService`
+- `adapters/exchange/binance/exchange_trading_service.py` alias -> Binance implementation
+- `adapters/exchange/binance/binance_sell_plan_executor.py` alias exports legacy names
+- `ArbBot` keeps `BinanceClient`/`binance` property aliases
+
+Canonical new code should use non-legacy names/paths; aliases remain for compatibility only.
+
+## Current Architectural Strengths
+
+- Decision math is isolated in pure planners and covered by focused tests.
+- Workflow orchestration is split by use-case into small app services.
+- Bot orchestration depends on ports, not concrete client internals.
+- Exchange and RPC adapters are split into read/planner/action/executor layers.
+- Typed DTOs replaced fragile dict-heavy flows in critical paths.
+
+## Known Remaining Coupling Points
+
+- `app/bot.py` still contains compatibility aliases and lazy getter wiring branches.
+- Some adapter methods return legacy dict-shaped payloads for compatibility.
+- Shims still exist under Binance module import aliases.

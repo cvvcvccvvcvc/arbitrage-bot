@@ -1,110 +1,136 @@
 # Core Modules
 
-## core/calculators.py — Pure Utility Calculations
+This document covers shared primitives in `core/` and the adjacent pure-planning modules in `domain/`.
 
-Stateless helper functions used across bot components.
+## `core/calculators.py`
 
-### calculate_discrepancy(pool_price, binance_price, taker_fee) -> DiscrepancyResult
+Deterministic helper functions.
 
-```python
-net_binance = binance_price * (1 - taker_fee)
-discrepancy = (net_binance / pool_price - 1) * 100  # signed
-is_tradeable = discrepancy > 0
-```
+### `calculate_discrepancy(pool_price, binance_price, taker_fee)`
 
-Notes:
-- `discrepancy_pct` is signed (`<0`, `=0`, `>0`), not clamped.
-- If `pool_price <= 0`, returns non-tradeable with `0.0` discrepancy.
+- Computes **signed** discrepancy in percent using net Binance price.
+- Positive discrepancy means exchange sell is better than on-chain buy price.
 
-### evaluate_volatility_conditions(...)
-- Skip on no data (`volatility == 0`)
-- Skip on high volatility (`volatility >= threshold`)
-- Skip on downtrend (`(price - twap) / price < twap_drawdown_limit`)
-- Otherwise OK
+### `evaluate_volatility_conditions(...)`
 
-### calculate_expected_pnl(...)
-Legacy pure PnL helper kept for compatibility/tests.
+- Returns `VolatilityCheck(should_skip, reason, ...)`.
+- Gate reasons: `no_data`, `high_vol`, `downtrend`, `ok`.
 
-### plan_orders(...)
-Order execution planning helper (`single`, `split`, `wait_then_single`).
+### `calculate_expected_pnl(...)`
 
-## domain/planners/trade.py — Plan Math (Pure)
+- Legacy pure PnL helper retained for compatibility/tests.
 
-Dedicated pure functions for plan-phase decisioning:
-- `compute_net_sell_price(binance_price, taker_fee)`
-- `compute_signed_discrepancy(base_price, compare_price)`
-- `compute_sim_pnl_pct(deposit_returned, paired_returned, sim_amount, net_sell_price)`
-- `scale_pnl_usd(pnl_pct, target_amount, deposit_price_usd, gas_usd)`
-- `passes_discrepancy_gate(discrepancy, threshold)`
-- `passes_pnl_gate(pnl_usd_after_gas, min_expected_pnl)`
+### `plan_orders(...)`
 
-All functions are deterministic and side-effect-free.
+- Pure sell execution planning helper.
+- Produces `OrderPlan` with `order_type` in:
+  - `single`
+  - `split`
+  - `wait_then_single`
 
-## domain/models/trade_plan.py — Plan Data Contracts
+Used by `ExchangeSellPlanExecutor`.
 
-Immutable dataclasses used by `ArbBot.build_trade_plan()`:
+## `core/types.py`
 
-| Class | Purpose |
-|-------|---------|
-| `MarketSnapshot` | Captures plan-time market metrics (spot, twap, binance raw/net, signed discrepancy, threshold) |
-| `SimulationResult` | Captures simulation outputs and scaled PnL metrics |
-| `TradePlanDecision` | Final plan decision (`accepted`, `skip_reason`, market/simulation payload) |
+Shared immutable dataclasses:
 
-## core/types.py — Shared Value Objects
+- `TradeInfo` — on-chain trade outputs + receipts
+- `DiscrepancyResult` — signed discrepancy and tradeability flag
+- `VolatilityCheck` — pre-trade guard result
+- `PnLResult` — legacy PnL result type
+- `OrderPlan` — sell execution plan result
+- `BalanceSnapshot` — explicit trade-time balances for `TradeLogger`
 
-Frozen dataclasses used across infra/core:
+## `core/price_stream.py`
 
-| Class | Fields | Used By |
-|-------|--------|---------|
-| `TradeInfo` | deposit_returned, paired_returned, realized_price, receipts | `rpcClient`, `bot`, `TradeLogger` |
-| `DiscrepancyResult` | is_tradeable, discrepancy_pct (signed) | discrepancy checks |
-| `VolatilityCheck` | should_skip, volatility, twap, reason | pre-trade volatility gate |
-| `PnLResult` | pnl, pnl_with_gas, pnl_pct, realized_discrepancy_pct | legacy pure pnl flow |
-| `OrderPlan` | order_type, quantities, needs_rebalance_first | order split planning |
+### `PriceWindow`
 
-## core/price_stream.py — Binance WebSocket Feed
+- Thread-safe deque of `(timestamp, price)` ticks.
+- `snapshot()` returns safe copy for calculations.
 
-### PriceWindow
-- Thread-safe deque of `(timestamp, price)`
-- `snapshot()` returns a safe copy for calculations
+### `BinancePriceStream`
 
-### BinancePriceStream
-- aggTrade WebSocket consumer with restart/health checks
-- queue -> consumer thread -> `PriceWindow`
+- Uses python-binance aggTrade websocket.
+- Pushes messages to queue, consumes in dedicated thread, stores normalized price ticks.
+- Supports `start()`, `stop()`, `ensure_running()`.
 
-## core/volatility.py — Volatility/TWAP Service
+## `core/volatility.py`
 
 `VolatilityService.compute(window_seconds, twap_period, interval=1)`:
-1. Read recent ticks
-2. Interpolate to 1-second grid
-3. Compute log returns
-4. Annualize volatility
-5. Compute TWAP
-6. Return `(volatility, twap)` or `(0, 0)` if insufficient data
 
-## core/scheduler.py — Delay Management
+1. Reads tick snapshot
+2. Interpolates onto regular time grid
+3. Computes log-return volatility (annualized)
+4. Computes TWAP for requested period
+5. Returns `(volatility, twap)`
 
-`Scheduler.regular_delay(no_wait, long_wait, short_wait, stop_event)`:
-- `no_wait`: 2s
-- `long_wait`: `config.long_interval`
-- `short_wait`: `config.short_interval`
-- default: `config.interval`
+Returns `(0.0, 0.0)` on insufficient data.
 
-`sleep_steped()` chunks sleep and exits early on `stop_event`.
+## `core/scheduler.py`
 
-## core/capital_policy.py — Runtime Capital Limits
+- `sleep_steped(seconds, stop_event)` — interruptible sleep in small chunks.
+- `regular_delay(no_wait, long_wait, short_wait, stop_event)` — selects delay branch from bot state flags.
 
-`CapitalPolicyReader` loads pair targets from JSON and updates `max_deposit_amnt` dynamically:
-- target `0` -> trading disabled
-- non-zero updates applied when materially changed
-- file checked on a timer during bot runtime
+## `core/capital_policy.py`
 
-## infra/TradeLogger.py — Execution Metrics & CSV
+`CapitalPolicyReader` hot-reloads per-pair capital limits from JSON.
 
-`TradeLogger.log_trade(...)` calculates realized execution metrics and writes CSV logs:
-- gas cost in USD
-- realized buy/sell prices
-- expected vs realized discrepancy
-- pnl before/after gas
+- Supports dynamic runtime updates without bot restart.
+- Immediate apply when target is `0`.
+- Applies non-zero updates only when change exceeds threshold (10%).
 
-`last_gas_total_cost` is cached and reused by plan-phase scaling as gas baseline.
+## Why `core/` Is Small
+
+`core/` is intentionally a narrow shared-utility layer:
+
+- reusable math helpers
+- shared runtime types
+- stream/scheduler/policy utilities
+
+Use-case decision logic should live in `domain/planners/*`, not in `core/`.
+
+## Domain Pure Planning Modules (Primary Decision Layer)
+
+Although outside `core/`, these modules are the main pure logic surface for testability.
+
+### Strategy Entry
+
+- `domain/planners/trade.py`
+- `domain/models/trade_plan.py`
+
+### Pre-Trade and Runtime Guards
+
+- `domain/planners/pre_trade.py`
+- `domain/planners/volatility_gate.py`
+- `domain/planners/vault_slots.py`
+- `domain/models/pre_trade.py`
+- `domain/models/volatility_gate.py`
+- `domain/models/vault_slots.py`
+
+### Capital and Maintenance Operations
+
+- `domain/planners/capital_sync.py`
+- `domain/planners/gas_topup.py`
+- `domain/planners/rebalance.py`
+- `domain/planners/reset_state.py`
+- `domain/planners/reserve_recovery.py`
+- `domain/planners/lp_unwind.py`
+- `domain/planners/spot_hedge.py`
+- `domain/planners/trade_execution.py`
+- matching contracts in `domain/models/*.py`
+
+### Exchange/RPC Adapter Pure Planning
+
+- Exchange pure planner: `adapters/exchange/binance/planner.py`
+- RPC pure planner: `adapters/chain/evm/planner.py`
+- RPC planner models: `adapters/chain/evm/models.py`
+
+## Ports (Application Contracts)
+
+`app/ports` defines dependency inversion boundaries used by orchestrators and tests:
+
+- `app/ports/exchange.py` (`ExchangeReadPort`, `ExchangeActionPort`, `ExchangePort`)
+- `app/ports/rpc.py` (`RpcReadPort`, `RpcActionPort`, `RpcPort`)
+- `app/ports/rpc_models.py` (typed RPC action results)
+
+These contracts keep orchestration testable with mocks and adapters swappable.
