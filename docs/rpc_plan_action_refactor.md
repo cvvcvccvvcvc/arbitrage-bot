@@ -1,117 +1,115 @@
-# RPC Plan/Action Refactor (Incremental)
+# RPC Plan/Action Refactor Status
 
 ## Goal
 
-Separate on-chain planning from execution to improve testability and reduce coupling in orchestration (`ArbBot`).
+Separate on-chain decision math from tx execution and transport concerns, and make orchestrator depend on explicit RPC contracts.
 
-## Current Problems (before split)
+## Final Implemented Shape
 
-- `rpcClient` mixed read concerns, plan logic, and effectful transaction execution.
-- TX transport concerns (nonce retries, inclusion wait, gas fallback) were embedded in the client.
-- Trade result derivation (event parsing fallback, outcome metrics) was not isolated as pure logic.
-- `ArbBot` depended on concrete RPC implementation details instead of an explicit RPC contract.
-
-## Implemented Structure
-
-### Pure plan layer
-
-- `adapters/chain/evm/models.py`
-  - `ExcessDepositTransferPlan`
-  - `WithdrawAmountsResolution`
-  - `TradeOutcomeMetrics`
-  - `WalletTokenTransferPlan`
-  - `NativeTokenTransferPlan`
-- `app/ports/rpc_models.py`
-  - `ExcessDepositTransferExecutionResult`
-  - `DepositToBinanceExecutionResult`
-  - `ApproveDepositTokenExecutionResult`
-- `adapters/chain/evm/planner.py`
-  - `normalize_trade_deposit_amount(...)`
-  - `plan_excess_deposit_transfer(...)`
-  - `plan_wallet_token_transfer_to_exchange(...)`
-  - `plan_native_token_transfer_to_exchange(...)`
-  - `resolve_withdraw_amounts(...)`
-  - `compute_trade_outcome_metrics(...)`
-
-### Effectful execution layer
-
-- `adapters/chain/evm/tx_sender.py`
-  - `EvmTxSender`: nonce retry, TX inclusion wait, build+sign+send.
-- `adapters/chain/evm/rpc_read_service.py`
-  - read-only concerns: balances, price, withdraw output parsing, vault totals.
-  - explicit read helpers for bot orchestration:
-    - `get_secondary_paired_balance()`
-    - `get_native_gas_balance()`
-    - `is_wrapped_native_paired_token()`
-- `adapters/chain/evm/rpc_trade_executor.py`
-  - trade flow + tx transport helpers.
-- `adapters/chain/evm/rpc_wallet_transfer_executor.py`
-  - wallet->exchange transfer flows.
-  - typed execution entrypoints:
-    - `execute_deposit_to_binance(...) -> DepositToBinanceExecutionResult`
-    - `execute_excess_deposit_transfer(...) -> ExcessDepositTransferExecutionResult`
-- `adapters/chain/evm/rpc_approval_executor.py`
-  - token approval flow:
-    - `execute_approve_deposit_token(...) -> ApproveDepositTokenExecutionResult`
-- `adapters/chain/evm/rpc_action_service.py`
-  - thin composition facade over focused action modules.
-- `adapters/chain/evm/rpc_simulation_service.py`
-  - simulation concerns: vault slot discovery + dry-run `deposit->withdraw` via `eth_call`.
-
-### Facade compatibility
+### Facade / Composition Root
 
 - `adapters/chain/evm/rpcClient.py`
-  - now acts as thin facade that initializes contracts/state and composes read/action services via inheritance.
-  - public legacy API remains intact for existing bot/tests.
+  - class `rpcClient`
+  - initializes contracts and composes read/action mixins
 
-### Contracts for dependency inversion
+### Read Side
+
+- `rpc_read_service.py`
+  - balances, pool price, event decoding, vault totals
+  - explicit helper methods used by `ArbBot` (`get_native_gas_balance`, etc.)
+
+### Pure Planner Layer
+
+- `planner.py`
+  - amount normalization
+  - excess transfer plan
+  - wallet/native transfer plans
+  - withdraw output resolution
+  - trade outcome metrics
+- `models.py`
+  - planner value objects
+
+### Action Layer Split
+
+- `rpc_trade_executor.py`
+  - deposit/withdraw trade flow
+- `rpc_wallet_transfer_executor.py`
+  - wallet->Binance transfers and policy-sync excess transfer
+- `rpc_approval_executor.py`
+  - approval flow
+- `rpc_action_service.py`
+  - composition facade over executors
+
+### Tx Transport Split
+
+- `tx_sender.py`
+  - nonce retry handling
+  - duplicate broadcast safety
+  - gas estimate fallback
+  - inclusion wait timeout
+
+### Simulation Split
+
+- `rpc_simulation_service.py`
+  - vault slot discovery
+  - `eth_call`-based deposit/withdraw simulation
+
+## Port Contracts and DTOs
+
+### RPC Ports
 
 - `app/ports/rpc.py`
   - `RpcReadPort`
   - `RpcActionPort`
   - `RpcPort`
-- `app/bot.py` now type-binds `rpcClient` dependency to `RpcPort`.
 
-## Test Coverage Added
+`ArbBot` is typed against `RpcPort`, not concrete `rpcClient` internals.
+
+### Typed Action Results
+
+- `app/ports/rpc_models.py`
+  - `DepositToBinanceExecutionResult`
+  - `ExcessDepositTransferExecutionResult`
+  - `ApproveDepositTokenExecutionResult`
+
+## What Was Moved to Pure Planning
+
+- amount normalization for trade input
+- excess transfer decisioning
+- wallet/native transfer threshold decisioning
+- withdraw amount resolution (events first, balances fallback)
+- trade outcome metric computation
+
+## What Remains Effectful
+
+- contract function transaction submission
+- nonce retry and tx inclusion waiting
+- wrapped-native unwrap + native transfer flow
+- approval and transfer txs
+
+## Behavior Safeguards Added During Refactor
+
+- Non-stable deposit-token operations require positive USD price input for threshold conversion.
+- `execute_deposit_to_binance` for non-stable deposits uses USD-based threshold conversion instead of raw token-unit threshold.
+- Transfer price fallback for non-stable tokens relies on caller-provided USD price to avoid false skips.
+- Trade executor raises when LP or withdraw outputs cannot be resolved after retries.
+- Tx sender does not blindly retry on duplicate-broadcast situations.
+
+## Test Coverage Added/Aligned
 
 - `tests/test_rpc_planner.py`
-  - amount normalization
-  - excess transfer decisions
-  - withdraw amount resolution (events/balance fallback)
-  - trade outcome metrics
-- `tests/test_tx_sender.py`
-  - nonce conflict handling
-  - gas estimation fallback and revert handling
-  - inclusion timeout behavior
-- `tests/test_rpc_simulation_service.py`
-  - simulation output correctness for both `t0_deposit` layouts
-  - slot precondition validation
-- `tests/test_client_balance_cache_side_effects.py`
-  - new RPC read-helper methods
 - `tests/test_rpc_action_results.py`
-  - typed DTO results for `deposit_to_binance` and `approve_deposit_token`
+- `tests/test_rpc_amount_conversion.py`
+- `tests/test_rpc_trade_executor_safety.py`
+- `tests/test_rpc_simulation_service.py`
+- `tests/test_tx_sender.py`
+- `tests/test_nonce_retry.py`
 - `tests/test_bot_rpc_port_actions.py`
-  - targeted tests for `reset_state()` and `get_more_gas_if_needed()` via RPC port mocks
+- `tests/test_client_balance_cache_side_effects.py`
+- `tests/test_capital_sync.py`
 
-## Current Status
+## Remaining Work (Optional)
 
-- Full test suite passes: `138 passed`.
-- Plan/action separation on RPC now includes pure planners, focused effectful executors, dedicated simulation service, and strict `RpcPort` usage in `ArbBot`.
-
-## Latest Increment
-
-- `ArbBot` simulation internals were moved out to `RpcSimulationService`.
-- `ArbBot` keeps compatibility wrappers (`_discover_vault_slots`, `_ensure_vault_slots_ready`, `simulate_trade`) while delegating heavy logic to the service.
-- Direct `ArbBot` reads of RPC internals were reduced by using RPC read methods for:
-  - second-wallet paired balance checks,
-  - native gas balance checks,
-  - wrapped-native paired-token special-case detection.
-- `ArbBot` switched from fallback branches to strict RPC-port calls for those helpers.
-- `ArbBot._run_hourly_capital_sync()` now uses typed capital-sync execution (`execute_excess_deposit_transfer`) directly via `RpcPort` (no legacy fallback branch).
-- Full test suite now passes: `138 passed`.
-
-## Recommended Next Steps
-
-1. Add protocol-conformance tests for `RpcPort` across real and mocked adapters.
-2. Consider moving gas-topup decision math from `ArbBot.get_more_gas_if_needed()` into pure planners.
-3. Translate remaining mixed-language logs/comments in RPC action modules for consistency.
+1. Remove residual legacy compatibility branches once all callers are strict-port based.
+2. Continue extracting large operational blocks from `ArbBot` into app services.
+3. Add protocol-conformance tests that validate a concrete adapter against `RpcPort` contract semantics.
