@@ -2,75 +2,141 @@
 
 ## What
 
-Cryptocurrency arbitrage bot. Buys tokens on-chain (ICHI vault flow) and sells on Binance spot. Profit is estimated from net price discrepancy minus fees and gas.
+Cryptocurrency arbitrage bot. It buys paired token exposure on-chain through an ICHI vault cycle (`deposit -> withdraw`) and sells the paired token on Binance spot. Entry decisions are simulation-driven and use scaled expected PnL after gas.
 
-**Stack:** Python 3, web3.py, python-binance, numpy, loguru
+**Stack:** Python 3, web3.py, python-binance, numpy, loguru, pytest
 
-## Core Philosophy
+## Core Principles
 
-### Plan / Action Separation
+### 1) Plan / Action Separation
 
-The bot is organized around a strict trading-decision contract:
+The codebase is organized around explicit decision/execution boundaries.
 
-1. **Plan phase** computes and validates trade intent (pure math + simulation inputs/outputs).
-2. **Action phase** executes capital-moving operations only after plan acceptance.
+- **Pure planning (deterministic, side-effect free):**
+  - Trade entry and scaling: `domain/planners/trade.py`
+  - Pre-trade/ops planners: `domain/planners/pre_trade.py`, `domain/planners/capital_sync.py`, `domain/planners/gas_topup.py`, `domain/planners/rebalance.py`, `domain/planners/reset_state.py`, `domain/planners/reserve_recovery.py`, `domain/planners/spot_hedge.py`, `domain/planners/lp_unwind.py`, `domain/planners/trade_execution.py`, `domain/planners/volatility_gate.py`, `domain/planners/vault_slots.py`
+  - Exchange and RPC adapter planners: `adapters/exchange/binance/planner.py`, `adapters/chain/evm/planner.py`
+- **Effectful execution (capital-moving or IO):**
+  - Exchange actions: `adapters/exchange/binance/binance_action_service.py`, `adapters/exchange/binance/sell_executor.py`
+  - RPC actions: `adapters/chain/evm/rpc_trade_executor.py`, `adapters/chain/evm/rpc_wallet_transfer_executor.py`, `adapters/chain/evm/rpc_approval_executor.py`, `adapters/chain/evm/tx_sender.py`
+  - App action services: `app/services/*_action_service.py`
+- **Orchestration (workflow wiring):**
+  - `app/bot.py` is a runtime shell/composition host
+  - Workflow modules live in `app/services/*_orchestrator.py`
+  - `step()` delegates to `TradingStepOrchestrator` (`pre-trade -> plan -> optional action`)
 
-This separation is used for correctness and testability:
-- Plan formulas live in pure modules (`domain/planners/trade.py`) and typed plan outputs (`domain/models/trade_plan.py`).
-- Action code (`execute_trade`, `real_trade`) does not re-implement plan math.
-- `step()` is thin orchestration: pre-checks -> build plan -> optional execute.
+### 2) Dependency Inversion via Ports
 
-Note: `pre_trade_things()` may still run operational maintenance (`reset_state`, rebalance checks). The plan/action contract applies specifically to trade decisioning and execution.
+`ArbBot` depends on protocols, not concrete clients:
 
-## Structure
+- Exchange ports (read/action split): `app/ports/exchange.py`
+- RPC ports (read/action split): `app/ports/rpc.py`
+- Typed RPC action results: `app/ports/rpc_models.py`
+
+Concrete adapters (`BinanceTradingService`, `rpcClient`) implement these contracts.
+
+### 3) Explicit Typed Contracts
+
+Data transfer between planners/orchestrators/services uses dataclasses instead of ad-hoc dicts where possible.
+
+- Domain models: `domain/models/*.py`
+- Exchange models/results: `domain/models/exchange.py`
+- RPC action DTOs: `app/ports/rpc_models.py`
+- Shared runtime objects: `core/types.py`
+
+### 4) Compatibility Is Explicit and Temporary
+
+Legacy aliases/shims are kept only to avoid breaking older tests and scripts. Canonical runtime interfaces should prefer:
+
+- `ExchangeTradingService` import path (`adapters/exchange/binance/exchange_trading_service.py`)
+- `BinanceTradingService` class (instead of `BinanceClient`)
+- Strict `ExchangePort` / `RpcPort` usage in app orchestration
+
+## Project Structure
 
 ```text
-main.py / runner.py          # Entry point, component wiring
-config.py                    # BotConfig dataclass, loads configs/params_{pair}.json
-infra/bot.py                 # ArbBot orchestration: pre-checks -> build_trade_plan -> execute_trade
-infra/rpcClient.py           # On-chain vault interactions (Web3)
-infra/BinanceClient.py       # Binance spot & futures operations
-infra/TradeLogger.py         # Trade logging, PnL calculation
-core/calculators.py          # Pure functions: discrepancy, volatility, legacy PnL/order helpers
-domain/planners/trade.py     # Pure plan math (net sell, signed discrepancy, sim PnL scaling, gates)
-domain/models/trade_plan.py  # Dataclasses for plan outputs (MarketSnapshot, SimulationResult, TradePlanDecision)
-core/types.py                # Frozen dataclasses: TradeInfo, DiscrepancyResult, etc.
-core/price_stream.py         # Binance WebSocket aggTrade stream
-core/volatility.py           # Annualized volatility & TWAP
-core/scheduler.py            # Interruptible sleep, delay management
-core/capital_policy.py       # Runtime capital limits from shared JSON file
-configs/params_{pair}.json   # Per-pair trading parameters
-scripts/                     # Utilities: capital_manager, vault simulation, prediction checks
-tests/                       # pytest tests for calculators, plan logic, bot guards, nonce retry, etc.
-abis/                        # Contract ABIs by address
+main.py                                  # Entry point
+settings/bot_config.py                   # BotConfig + params loader
+
+app/
+  bot.py                                 # ArbBot runtime shell and compatibility layer
+  composition/bot_runtime_wiring.py      # ArbBot init helpers and service wiring
+  ports/                                 # Exchange/RPC protocols (dependency inversion)
+  services/                              # Orchestrators and action services by use-case
+  runners/                               # run_bot, discrepancy checker, fast test runner
+
+domain/
+  planners/                              # Pure decision logic by use-case
+  models/                                # Immutable dataclasses for planner I/O
+
+adapters/
+  exchange/binance/
+    BinanceClient.py                     # BinanceTradingService facade (+ alias)
+    binance_read_service.py              # Read side (prices/balances/meta)
+    binance_action_service.py            # Action side (sell/withdraw/hedge)
+    planner.py                           # Pure Binance planners
+    binance_executor.py                  # Effectful order execution
+    binance_gateway.py                   # Thin python-binance transport wrapper
+    sell_executor.py                     # Sell-plan action executor (single/split/wait_then_single)
+  chain/evm/
+    rpcClient.py                         # Facade/composition root for RPC adapter
+    rpc_read_service.py                  # Read side (balances/prices/events)
+    rpc_action_service.py                # Composes action executors
+    rpc_trade_executor.py                # deposit/withdraw trade flow
+    rpc_wallet_transfer_executor.py      # wallet->Binance transfers + policy sync
+    rpc_approval_executor.py             # ERC20 approve flow
+    rpc_simulation_service.py            # eth_call simulation + vault slot discovery
+    planner.py                           # Pure RPC planners
+    tx_sender.py                         # nonce retry + inclusion wait + build/sign/send
+  observability/
+    TradeLogger.py                       # CSV execution metrics and realized PnL
+
+core/
+  calculators.py                         # Shared pure helper math
+  types.py                               # Shared value objects
+  price_stream.py                        # Binance aggTrade stream + window
+  volatility.py                          # Volatility + TWAP computation
+  scheduler.py                           # Interruptible delay logic
+  capital_policy.py                      # Runtime capital policy hot-reload
+
+configs/params_{PAIR}.json               # Per-pair runtime parameters
+tests/                                   # Unit tests (planner, bot orchestration, adapters, logger)
 ```
+
+## Runtime Flow (High Level)
+
+1. `app/runners/runner.py` wires config, adapters, stream, scheduler, logger, bot.
+2. `ArbBot.run_forever()` delegates loop mechanics to `RunForeverOrchestrator`.
+3. `ArbBot.step()` delegates to `TradingStepOrchestrator`.
+4. Pre-trade path is handled by `PreTradeOrchestrator` (+ dedicated ops orchestrators/services).
+5. Plan path is handled by `TradePlanOrchestrator` (pure decision building + simulation integration).
+6. Action path is handled by `TradeExecutionOrchestrator` and `TradeExecutionActionService`.
+7. `TradeLogger.log_trade()` writes CSV row and updates gas baseline cache.
 
 ## Commands
 
 ```bash
-python main.py                     # Run bot (pair set via `pair=THEUSDC` in .env)
-pytest tests/                      # Run all tests
-pytest tests/test_plan_logic.py    # Run plan math tests
-pytest tests/test_calculators.py   # Run calculator tests
 pip install -r requirements.txt
-docker build -t arbitrage-bot . && docker run arbitrage-bot
+python main.py
+pytest tests/
+pytest tests/test_plan_logic.py tests/test_binance_planner.py tests/test_rpc_planner.py
+pytest tests/test_trading_step_orchestrator.py tests/test_trade_plan_orchestrator.py tests/test_trade_execution_orchestrator.py
 ```
 
-## Config
+## Configuration
 
-- `.env`: `pair`, `BINANCE_API_KEY`, `BINANCE_API_SECRET`, `PRIVATE_KEY`, `{NETWORK}_RPC`
-- `configs/params_{pair}.json`: trading parameters, thresholds, addresses, decimals
-- Active pairs: THEUSDC, THEUSDT, AVNTUSDC, SUSDC, THEETH
-- Networks: BSC (Chain 56), SONIC (wS token handling)
+- `.env`: `pair`, API keys/secrets, private key, `{NETWORK}_RPC`, optional `CAPITAL_TARGETS_PATH`
+- Pair file: `configs/params_{pair}.json`
+- Runtime capital limits can be hot-updated through capital policy JSON
 
 ## Detailed Documentation
 
-Read `agent_docs/` only as needed per task:
-
-- **[architecture.md](agent_docs/architecture.md)** — trading flow and the plan/action execution model
-- **[trading_logic.md](agent_docs/trading_logic.md)** — `ArbBot` internals: `step()`, `build_trade_plan()`, `simulate_trade()`, `execute_trade()`
-- **[onchain.md](agent_docs/onchain.md)** — `rpcClient.py`: vault calls, slot discovery, nonce retry, wS handling
-- **[exchange.md](agent_docs/exchange.md)** — `BinanceClient.py`: pricing, orders, balances, withdrawals
-- **[core_modules.md](agent_docs/core_modules.md)** — pure calculators, plan logic/types, volatility, scheduler, capital policy
-- **[configuration.md](agent_docs/configuration.md)** — config fields, pair setup, runtime capital policy
-- **[testing.md](agent_docs/testing.md)** — automated tests and manual scripts
+- [agent_docs/architecture.md](agent_docs/architecture.md) — layers, dependency rules, execution flow
+- [agent_docs/trading_logic.md](agent_docs/trading_logic.md) — `ArbBot` shell, orchestrators, and state flow
+- [agent_docs/exchange.md](agent_docs/exchange.md) — Binance adapter split (read/action/planner/executor)
+- [agent_docs/onchain.md](agent_docs/onchain.md) — RPC adapter split (read/action/planner/simulation/tx)
+- [agent_docs/core_modules.md](agent_docs/core_modules.md) — core utilities and domain pure modules
+- [agent_docs/configuration.md](agent_docs/configuration.md) — runtime config fields and semantics
+- [agent_docs/testing.md](agent_docs/testing.md) — test map and execution guidance
+- [docs/binance_plan_action_refactor.md](docs/binance_plan_action_refactor.md) — Binance refactor status and final shape
+- [docs/rpc_plan_action_refactor.md](docs/rpc_plan_action_refactor.md) — RPC refactor status and final shape
