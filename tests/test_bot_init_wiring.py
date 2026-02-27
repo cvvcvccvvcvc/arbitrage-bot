@@ -33,7 +33,7 @@ def _runtime_deps():
     trade_logger = SimpleNamespace(last_gas_total_cost=0.0)
     scheduler = SimpleNamespace(
         regular_delay=MagicMock(return_value=(False, False)),
-        sleep_steped=MagicMock(),
+        sleep_stepped=MagicMock(),
     )
     return rpc, exchange, price_stream, vol_service, trade_logger, scheduler
 

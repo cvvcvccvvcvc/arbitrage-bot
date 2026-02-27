@@ -15,7 +15,7 @@ def test_reset_state_uses_rpc_port_methods_for_lp_unwind():
         min_deposit_wallet_to_rebalance=1.0,
         min_paired_pct_binance=0.01,
     )
-    bot.scheduler = SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None)
+    bot.scheduler = SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None)
     bot.stop_event = object()
 
     bot.exchange = MagicMock()
@@ -71,7 +71,7 @@ def test_get_more_gas_if_needed_uses_rpc_native_gas_balance_and_withdraws():
     bot = ArbBot.__new__(ArbBot)
     bot.config = SimpleNamespace(network="BSC")
     sleep_mock = MagicMock()
-    bot.scheduler = SimpleNamespace(sleep_steped=sleep_mock)
+    bot.scheduler = SimpleNamespace(sleep_stepped=sleep_mock)
     bot.stop_event = object()
 
     bot.rpcClient = MagicMock()

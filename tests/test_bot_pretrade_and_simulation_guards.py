@@ -13,7 +13,7 @@ def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
     bot = ArbBot.__new__(ArbBot)
     bot.price_stream = SimpleNamespace(ensure_running=lambda: None)
     bot.capital_policy = SimpleNamespace(check_for_updates=lambda: False)
-    bot.scheduler = SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None)
+    bot.scheduler = SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None)
     bot.stop_event = object()
 
     # Volatility compute must never be called when skip_vol_check is enabled.

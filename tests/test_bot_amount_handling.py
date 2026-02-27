@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.models.trade_plan import MarketSnapshot, TradePlanDecision
 from domain.models.exchange import SellExecutionResult
-from core.types import TradeInfo
+from app.models.trade_runtime import TradeInfo
 from app.bot import ArbBot
 
 

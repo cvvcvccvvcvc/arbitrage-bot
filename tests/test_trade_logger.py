@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters.observability.TradeLogger import TradeLogger
 from domain.models.exchange import SellExecutionResult
-from core.types import BalanceSnapshot, TradeInfo
+from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 
 
 def _make_logger(

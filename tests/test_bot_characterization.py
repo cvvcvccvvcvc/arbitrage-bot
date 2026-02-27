@@ -13,7 +13,7 @@ from app.ports.rpc_models import ExcessDepositTransferExecutionResult
 
 def _make_sleep_scheduler():
     sleep_mock = MagicMock()
-    scheduler = SimpleNamespace(sleep_steped=sleep_mock)
+    scheduler = SimpleNamespace(sleep_stepped=sleep_mock)
     return scheduler, sleep_mock
 
 

@@ -19,7 +19,7 @@ def test_plan_sell_execution_single_when_balance_is_enough():
                 AssertionError("get_price should not be called for single-order path")
             ),
         ),
-        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
         stop_event=object(),
         rebalance_fn=lambda *_args, **_kwargs: True,
     )
@@ -39,7 +39,7 @@ def test_plan_sell_execution_split_when_both_legs_above_min_notional():
             taker_fee=0.001,
             get_price=lambda: 100.0,
         ),
-        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
         stop_event=object(),
         rebalance_fn=lambda *_args, **_kwargs: True,
     )
@@ -61,7 +61,7 @@ def test_plan_sell_execution_wait_then_single_when_split_below_min_notional():
             taker_fee=0.001,
             get_price=lambda: 100.0,
         ),
-        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
         stop_event=object(),
         rebalance_fn=lambda *_args, **_kwargs: True,
     )
@@ -95,7 +95,7 @@ def test_execute_sell_plan_single_sends_market_sell_once():
     )
     executor = BinanceSellPlanExecutor(
         binance_client=cex,
-        scheduler=SimpleNamespace(sleep_steped=lambda *_args, **_kwargs: None),
+        scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
         stop_event=object(),
         rebalance_fn=lambda *_args, **_kwargs: True,
     )
@@ -114,7 +114,7 @@ def test_wait_for_binance_paired_balance_times_out_after_configured_limit():
     clock = _Clock()
     sleep_calls = []
 
-    def _sleep_steped(seconds, stop_event):
+    def _sleep_stepped(seconds, stop_event):
         sleep_calls.append(seconds)
         clock.now += seconds
 
@@ -126,7 +126,7 @@ def test_wait_for_binance_paired_balance_times_out_after_configured_limit():
             paired_token_name="THE",
             deposit_token_name="USDC",
         ),
-        scheduler=SimpleNamespace(sleep_steped=_sleep_steped),
+        scheduler=SimpleNamespace(sleep_stepped=_sleep_stepped),
         stop_event=SimpleNamespace(is_set=lambda: False),
         rebalance_fn=lambda *_args, **_kwargs: True,
         balance_poll_sec=10,
@@ -152,7 +152,7 @@ def test_wait_for_exchange_balance_stops_immediately_when_stop_event_is_set():
             deposit_token_name="USDC",
         ),
         scheduler=SimpleNamespace(
-            sleep_steped=lambda seconds, stop_event: sleep_calls.append(seconds)
+            sleep_stepped=lambda seconds, stop_event: sleep_calls.append(seconds)
         ),
         stop_event=stop_event,
         rebalance_fn=lambda *_args, **_kwargs: True,
@@ -178,7 +178,7 @@ def test_execute_sell_plan_raises_on_unknown_order_type():
             ),
         ),
         scheduler=SimpleNamespace(
-            sleep_steped=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            sleep_stepped=lambda *_args, **_kwargs: (_ for _ in ()).throw(
                 AssertionError("sleep should not be called")
             )
         ),

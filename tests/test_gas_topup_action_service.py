@@ -15,7 +15,7 @@ def test_execute_skip_plan_does_nothing():
         withdraw_asset=MagicMock(),
         deal_on_exchange=MagicMock(),
     )
-    scheduler = SimpleNamespace(sleep_steped=MagicMock())
+    scheduler = SimpleNamespace(sleep_stepped=MagicMock())
     service = GasTopUpActionService(
         exchange=exchange,
         scheduler=scheduler,
@@ -35,7 +35,7 @@ def test_execute_skip_plan_does_nothing():
     assert result.submitted is False
     exchange.deal_on_exchange.assert_not_called()
     exchange.withdraw_asset.assert_not_called()
-    scheduler.sleep_steped.assert_not_called()
+    scheduler.sleep_stepped.assert_not_called()
 
 
 def test_execute_withdraw_only_withdraws_and_sleeps():
@@ -44,7 +44,7 @@ def test_execute_withdraw_only_withdraws_and_sleeps():
         withdraw_asset=MagicMock(return_value={"id": 1}),
         deal_on_exchange=MagicMock(),
     )
-    scheduler = SimpleNamespace(sleep_steped=MagicMock())
+    scheduler = SimpleNamespace(sleep_stepped=MagicMock())
     service = GasTopUpActionService(
         exchange=exchange,
         scheduler=scheduler,
@@ -66,7 +66,7 @@ def test_execute_withdraw_only_withdraws_and_sleeps():
     assert result.withdraw_amount == 0.035
     exchange.deal_on_exchange.assert_not_called()
     exchange.withdraw_asset.assert_called_once_with(coin="BNB", amount=0.035)
-    scheduler.sleep_steped.assert_called_once()
+    scheduler.sleep_stepped.assert_called_once()
 
 
 def test_execute_buy_then_withdraw_uses_deal_on_exchange_by_default():
@@ -75,7 +75,7 @@ def test_execute_buy_then_withdraw_uses_deal_on_exchange_by_default():
         withdraw_asset=MagicMock(return_value={"id": 2}),
         deal_on_exchange=MagicMock(return_value={"received": 0.03}),
     )
-    scheduler = SimpleNamespace(sleep_steped=MagicMock())
+    scheduler = SimpleNamespace(sleep_stepped=MagicMock())
     service = GasTopUpActionService(
         exchange=exchange,
         scheduler=scheduler,
@@ -114,7 +114,7 @@ def test_execute_buy_then_withdraw_prefers_deal_on_binance_alias_when_present():
         deal_on_binance=deal_on_binance,
         deal_on_exchange=MagicMock(),
     )
-    scheduler = SimpleNamespace(sleep_steped=MagicMock())
+    scheduler = SimpleNamespace(sleep_stepped=MagicMock())
     service = GasTopUpActionService(
         exchange=exchange,
         scheduler=scheduler,
