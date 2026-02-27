@@ -4,9 +4,10 @@ from settings.bot_config import load_bot_config
 from app.bot import ArbBot
 from adapters.exchange.binance.exchange_trading_service import ExchangeTradingService
 from adapters.chain.evm.rpcClient import rpcClient
-from core.price_stream import PriceWindow, BinancePriceStream
-from core.volatility import VolatilityService
-from core.scheduler import Scheduler
+from adapters.market_data.price_window import PriceWindow
+from adapters.market_data.binance_price_stream import BinancePriceStream
+from adapters.market_data.volatility_service import VolatilityService
+from app.services.loop_scheduler import LoopScheduler
 from adapters.observability.TradeLogger import TradeLogger
 
 def install_signal_handlers(bot):
@@ -27,7 +28,7 @@ def run_checker():
         config=config
     )
     vol_service = VolatilityService(price_window=price_window)
-    scheduler = Scheduler(config=config)
+    scheduler = LoopScheduler(config=config)
     cex = ExchangeTradingService(config=config)
     rpc = rpcClient(config=config)
     trade_logger = TradeLogger(cex, rpc, config)

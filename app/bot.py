@@ -7,7 +7,9 @@ from decimal import Decimal, ROUND_DOWN
 from loguru import logger
 
 from adapters.chain.evm.rpc_simulation_service import RpcSimulationService
+from adapters.config.file_capital_policy import FileCapitalPolicyReader
 from adapters.exchange.binance.exchange_sell_plan_executor import ExchangeSellPlanExecutor
+from app.models.trade_runtime import TradeInfo
 from app.composition.bot_runtime_wiring import (
     init_runtime_state,
     resolve_exchange_service,
@@ -44,9 +46,6 @@ from app.services.volatility_gate_orchestrator import (
     VolatilityGateInput,
     VolatilityGateOrchestrator,
 )
-from core.calculators import calculate_discrepancy
-from core.capital_policy import CapitalPolicyReader
-from core.types import TradeInfo
 from domain.models.exchange import SellExecutionResult
 from domain.models.rebalance import RebalanceSnapshot
 from domain.models.reset_state import ResetStateSnapshot
@@ -57,6 +56,7 @@ from domain.planners.pre_trade import (
 )
 from domain.planners.rebalance import plan_rebalance
 from domain.planners.reset_state import plan_reset_state
+from domain.planners.trade import compute_net_sell_price, compute_signed_discrepancy
 from domain.planners.vault_slots import plan_vault_slot_readiness
 
 VAULT_SLOT_SCAN_MAX = 200
@@ -109,7 +109,7 @@ class ArbBot:
         self.scheduler = scheduler
         self.additional_pair = config.additional_pair
 
-        self.capital_policy = CapitalPolicyReader(
+        self.capital_policy = FileCapitalPolicyReader(
             symbol=config.symbol,
             initial_max_deposit=config.max_deposit_amnt,
         )
@@ -248,7 +248,7 @@ class ArbBot:
         return float(Decimal(amount_with_decimals) / (Decimal(10) ** decimals))
 
     def _sleep(self, seconds: float) -> None:
-        self.scheduler.sleep_steped(seconds, self.stop_event)
+        self.scheduler.sleep_stepped(seconds, self.stop_event)
 
     def _maybe_run_hourly_capital_sync(self) -> None:
         now = time.time()
@@ -823,12 +823,11 @@ class ArbBot:
         return result.state
 
     def check_trading_possibility(self, pool_price, binance_price) -> float:
-        result = calculate_discrepancy(
-            pool_price=pool_price,
-            binance_price=binance_price,
-            taker_fee=self.exchange.taker_fee,
+        net_sell = compute_net_sell_price(
+            binance_price=float(binance_price),
+            taker_fee=float(self.exchange.taker_fee),
         )
-        return result.discrepancy_pct
+        return compute_signed_discrepancy(float(pool_price), net_sell)
 
     def _get_gas_topup_action_service(self) -> GasTopUpActionService:
         service = getattr(self, "gas_topup_action_service", None)

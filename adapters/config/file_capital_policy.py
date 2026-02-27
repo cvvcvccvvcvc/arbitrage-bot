@@ -1,6 +1,4 @@
-"""
-Capital policy reader for runtime `max_deposit_amnt` updates.
-"""
+"""File-based capital policy adapter."""
 
 from __future__ import annotations
 
@@ -11,15 +9,11 @@ from pathlib import Path
 
 from loguru import logger
 
+from domain.planners.capital_policy import plan_capital_policy_update
 
-class CapitalPolicyReader:
-    """
-    Reads pair-specific capital targets from JSON.
 
-    Update rules:
-    - target == 0: apply immediately
-    - target > 0: apply only if change exceeds configured threshold
-    """
+class FileCapitalPolicyReader:
+    """Reads pair-specific capital targets from JSON policy file."""
 
     DEFAULT_POLICY_PATH = "/shared/capital_targets.json"
     UPDATE_THRESHOLD = 0.1
@@ -86,26 +80,24 @@ class CapitalPolicyReader:
             return False
 
     def _apply_update(self, new_target: float) -> bool:
-        current = self._max_deposit_amnt
+        decision = plan_capital_policy_update(
+            current_target=self._max_deposit_amnt,
+            new_target=float(new_target),
+            update_threshold=self.UPDATE_THRESHOLD,
+        )
 
-        if new_target == 0:
-            if current != 0:
-                logger.info(f"[{self.symbol}] Capital target set to 0 (trading disabled)")
-                self._max_deposit_amnt = 0.0
-                return True
+        if decision.action != "apply":
             return False
 
-        if current == 0:
-            change_pct = 100.0
+        if decision.new_target == 0:
+            logger.info(f"[{self.symbol}] Capital target set to 0 (trading disabled)")
         else:
-            change_pct = abs(new_target - current) / new_target * 100
-
-        if change_pct > self.UPDATE_THRESHOLD * 100:
             logger.info(
                 f"[{self.symbol}] Capital target updated: "
-                f"{current:.0f} -> {new_target:.0f} (change: {change_pct:.1f}%)"
+                f"{decision.current_target:.0f} -> {decision.new_target:.0f} "
+                f"(change: {decision.change_pct:.1f}%)"
             )
-            self._max_deposit_amnt = float(new_target)
-            return True
 
-        return False
+        self._max_deposit_amnt = float(decision.new_target)
+        return True
+

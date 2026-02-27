@@ -4,7 +4,7 @@ import os
 import csv
 from loguru import logger
 
-from core.types import TradeInfo, BalanceSnapshot
+from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 from domain.models.exchange import SellExecutionResult
 
 class TradeLogger:

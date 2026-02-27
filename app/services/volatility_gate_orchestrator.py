@@ -7,8 +7,8 @@ from typing import Callable
 
 from loguru import logger
 
-from core.calculators import evaluate_volatility_conditions
 from domain.models.volatility_gate import VolatilityGateResult
+from domain.planners.volatility_conditions import evaluate_volatility_conditions
 from domain.planners.volatility_gate import plan_volatility_warmup
 
 
@@ -88,4 +88,3 @@ class VolatilityGateOrchestrator:
             last_vol=float(current_vol),
             last_twap=float(last_twap),
         )
-

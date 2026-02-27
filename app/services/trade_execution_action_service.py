@@ -4,7 +4,7 @@ Action service for chain trade + exchange sell execution.
 
 from loguru import logger
 
-from core.types import BalanceSnapshot, TradeInfo
+from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 from domain.models.exchange import SellExecutionResult
 
 

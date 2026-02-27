@@ -9,7 +9,7 @@ from app.ports.rpc_models import (
     DepositToBinanceExecutionResult,
     ExcessDepositTransferExecutionResult,
 )
-from core.types import TradeInfo
+from app.models.trade_runtime import TradeInfo
 
 
 @runtime_checkable

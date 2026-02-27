@@ -7,7 +7,7 @@ import time
 from loguru import logger
 
 from domain.models.exchange import SellExecutionResult
-from core.calculators import plan_orders
+from domain.planners.sell_execution import plan_orders
 from app.ports.exchange import ExchangeSellExecutionPort
 
 
@@ -85,7 +85,7 @@ class ExchangeSellPlanExecutor:
                     self.balance_poll_sec,
                     self.balance_wait_timeout_sec - elapsed_sec,
                 )
-                self.scheduler.sleep_steped(
+                self.scheduler.sleep_stepped(
                     seconds=sleep_seconds,
                     stop_event=self.stop_event,
                 )
@@ -142,7 +142,7 @@ class ExchangeSellPlanExecutor:
             )
             paired_amnt_remains_to_trade = paired_amnt_returned
 
-        self.scheduler.sleep_steped(
+        self.scheduler.sleep_stepped(
             seconds=self.split_rebalance_wait_sec,
             stop_event=self.stop_event,
         )

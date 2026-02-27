@@ -80,7 +80,7 @@ class GasTopUpActionService:
             amount=withdraw_amount,
         )
 
-        self.scheduler.sleep_steped(
+        self.scheduler.sleep_stepped(
             self.post_withdraw_sleep_sec,
             self.stop_event,
         )

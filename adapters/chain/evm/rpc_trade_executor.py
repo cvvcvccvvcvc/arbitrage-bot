@@ -13,7 +13,7 @@ from adapters.chain.evm.planner import (
     normalize_trade_deposit_amount,
     resolve_withdraw_amounts,
 )
-from core.types import TradeInfo
+from app.models.trade_runtime import TradeInfo
 
 
 class RpcTradeExecutor:
