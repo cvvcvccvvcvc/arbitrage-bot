@@ -44,7 +44,10 @@ Current `tests/` focuses on pure planners first, then orchestrator/action behavi
 - `tests/test_vault_slots_planner.py`
 - `tests/test_volatility_gate_planner.py`
 - `tests/test_calculators.py`
-  - core deterministic helpers (`calculate_discrepancy`, volatility conditions, `plan_orders`, legacy PnL helper)
+  - deterministic planner helpers (`trade` discrepancy math, volatility conditions, `sell_execution.plan_orders`)
+- `tests/test_capital_policy_planner.py`
+- `tests/test_loop_delay_planner.py`
+- `tests/test_volatility_metrics_planner.py`
 
 ### App Orchestrators / Action Services
 
@@ -100,6 +103,8 @@ Current `tests/` focuses on pure planners first, then orchestrator/action behavi
 - `tests/test_client_balance_cache_side_effects.py`
 - `tests/test_token_price_resolver.py`
 - `tests/test_volatility_gate_orchestrator.py`
+- `tests/test_file_capital_policy_reader.py`
+- `tests/test_loop_scheduler.py`
 
 ## Testing Strategy by Boundary
 
@@ -123,6 +128,6 @@ Use these manually in controlled environments; they are not part of CI-style det
 
 ## Notes
 
-- There are 240+ `test_*` functions in `tests/`.
-- Plan/action split now covers entry planning, pre-trade guards, capital sync, gas top-up, and major reset/recovery flows.
+- Current full suite passes with 300+ tests.
+- Plan/action split covers entry planning, pre-trade guards, capital sync, gas top-up, reset/recovery, and loop-delay control.
 - Remaining high-risk behavior still depends on external Binance API and EVM RPC execution environments.

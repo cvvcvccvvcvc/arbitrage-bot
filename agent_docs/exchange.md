@@ -142,7 +142,7 @@ Used by `ArbBot.real_trade()` after on-chain trade returns paired token amount.
 
 ### Plan stage
 
-`plan_sell_execution(paired_needed, paired_available)` calls `core.calculators.plan_orders(...)`.
+`plan_sell_execution(paired_needed, paired_available)` calls `domain/planners/sell_execution.py:plan_orders(...)`.
 
 ### Execute stage
 

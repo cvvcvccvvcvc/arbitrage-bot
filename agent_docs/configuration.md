@@ -90,7 +90,7 @@ The dataclass in `settings/bot_config.py` is the source of truth.
 
 ## Capital Policy Runtime Override
 
-`core/capital_policy.py` reads JSON from:
+`adapters/config/file_capital_policy.py` reads JSON from:
 
 - `CAPITAL_TARGETS_PATH` if set
 - otherwise `/shared/capital_targets.json`
@@ -122,5 +122,5 @@ Rules:
 
 ## Notes
 
-- Action execution toggle in `ArbBot.step()` uses `getattr(config, "enable_action_execution", False)`.
-- `BotConfig` currently does not declare this field; absent field means plan-only mode.
+- `enable_action_execution` is part of `BotConfig` and defaults to `false`.
+- `ArbBot.step()` respects this flag to keep plan-only mode available in runtime.

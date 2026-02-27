@@ -17,7 +17,7 @@ Initialization sequence:
 
 - Resolve exchange dependency aliases (`exchange_service`, `binance_service`, `BinanceClient`)
 - Validate required runtime dependencies
-- Build `CapitalPolicyReader`
+- Build `FileCapitalPolicyReader` (file adapter over pure capital-policy planner)
 - Build `ExchangeSellPlanExecutor`
 - Initialize runtime state (`balance_state`, wait flags, slot metadata)
 - Wire app services via `app/composition/bot_runtime_wiring.py`

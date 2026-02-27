@@ -42,7 +42,7 @@ Data transfer between planners/orchestrators/services uses dataclasses instead o
 - Domain models: `domain/models/*.py`
 - Exchange models/results: `domain/models/exchange.py`
 - RPC action DTOs: `app/ports/rpc_models.py`
-- Shared runtime objects: `core/types.py`
+- Runtime trade DTOs: `app/models/trade_runtime.py`
 
 ### 4) Compatibility Is Explicit and Temporary
 
@@ -61,6 +61,7 @@ settings/bot_config.py                   # BotConfig + params loader
 app/
   bot.py                                 # ArbBot runtime shell and compatibility layer
   composition/bot_runtime_wiring.py      # ArbBot init helpers and service wiring
+  models/                                # Runtime DTOs shared by app/adapters
   ports/                                 # Exchange/RPC protocols (dependency inversion)
   services/                              # Orchestrators and action services by use-case
   runners/                               # run_bot, discrepancy checker, fast test runner
@@ -70,6 +71,12 @@ domain/
   models/                                # Immutable dataclasses for planner I/O
 
 adapters/
+  config/
+    file_capital_policy.py               # File-based runtime capital policy adapter
+  market_data/
+    price_window.py                      # Thread-safe in-memory tick storage
+    binance_price_stream.py              # Binance websocket stream adapter
+    volatility_service.py                # Volatility/TWAP service over price window
   exchange/binance/
     BinanceClient.py                     # BinanceTradingService facade (+ alias)
     binance_read_service.py              # Read side (prices/balances/meta)
@@ -91,14 +98,6 @@ adapters/
   observability/
     TradeLogger.py                       # CSV execution metrics and realized PnL
 
-core/
-  calculators.py                         # Shared pure helper math
-  types.py                               # Shared value objects
-  price_stream.py                        # Binance aggTrade stream + window
-  volatility.py                          # Volatility + TWAP computation
-  scheduler.py                           # Interruptible delay logic
-  capital_policy.py                      # Runtime capital policy hot-reload
-
 configs/params_{PAIR}.json               # Per-pair runtime parameters
 tests/                                   # Unit tests (planner, bot orchestration, adapters, logger)
 ```
@@ -106,12 +105,15 @@ tests/                                   # Unit tests (planner, bot orchestratio
 ## Runtime Flow (High Level)
 
 1. `app/runners/runner.py` wires config, adapters, stream, scheduler, logger, bot.
-2. `ArbBot.run_forever()` delegates loop mechanics to `RunForeverOrchestrator`.
-3. `ArbBot.step()` delegates to `TradingStepOrchestrator`.
-4. Pre-trade path is handled by `PreTradeOrchestrator` (+ dedicated ops orchestrators/services).
-5. Plan path is handled by `TradePlanOrchestrator` (pure decision building + simulation integration).
-6. Action path is handled by `TradeExecutionOrchestrator` and `TradeExecutionActionService`.
-7. `TradeLogger.log_trade()` writes CSV row and updates gas baseline cache.
+2. Market-data stack is built from `adapters/market_data/*`.
+3. Runtime capital policy reader is `adapters/config/file_capital_policy.py`.
+4. Loop delays are handled by `app/services/loop_scheduler.py`.
+5. `ArbBot.run_forever()` delegates loop mechanics to `RunForeverOrchestrator`.
+6. `ArbBot.step()` delegates to `TradingStepOrchestrator`.
+7. Pre-trade path is handled by `PreTradeOrchestrator` (+ dedicated ops orchestrators/services).
+8. Plan path is handled by `TradePlanOrchestrator` (pure decision building + simulation integration).
+9. Action path is handled by `TradeExecutionOrchestrator` and `TradeExecutionActionService`.
+10. `TradeLogger.log_trade()` writes CSV row and updates gas baseline cache.
 
 ## Commands
 
@@ -135,7 +137,7 @@ pytest tests/test_trading_step_orchestrator.py tests/test_trade_plan_orchestrato
 - [agent_docs/trading_logic.md](agent_docs/trading_logic.md) — `ArbBot` shell, orchestrators, and state flow
 - [agent_docs/exchange.md](agent_docs/exchange.md) — Binance adapter split (read/action/planner/executor)
 - [agent_docs/onchain.md](agent_docs/onchain.md) — RPC adapter split (read/action/planner/simulation/tx)
-- [agent_docs/core_modules.md](agent_docs/core_modules.md) — core utilities and domain pure modules
+- [agent_docs/core_modules.md](agent_docs/core_modules.md) — shared modules after `core` removal
 - [agent_docs/configuration.md](agent_docs/configuration.md) — runtime config fields and semantics
 - [agent_docs/testing.md](agent_docs/testing.md) — test map and execution guidance
 - [docs/binance_plan_action_refactor.md](docs/binance_plan_action_refactor.md) — Binance refactor status and final shape

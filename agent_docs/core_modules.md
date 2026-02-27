@@ -1,136 +1,72 @@
-# Core Modules
+# Shared Modules (After `core` Removal)
 
-This document covers shared primitives in `core/` and the adjacent pure-planning modules in `domain/`.
+The legacy `core/` folder is removed. Shared logic is now split by responsibility into `domain/`, `app/`, and `adapters/`.
 
-## `core/calculators.py`
+## Where Former `core/*` Code Lives
 
-Deterministic helper functions.
+### Runtime Trade DTOs
 
-### `calculate_discrepancy(pool_price, binance_price, taker_fee)`
+- `app/models/trade_runtime.py`
+  - `TradeInfo`
+  - `BalanceSnapshot`
 
-- Computes **signed** discrepancy in percent using net Binance price.
-- Positive discrepancy means exchange sell is better than on-chain buy price.
+These DTOs are used by orchestration, RPC trade execution, and `TradeLogger`.
 
-### `evaluate_volatility_conditions(...)`
+### Sell Execution Planning (Pure)
 
-- Returns `VolatilityCheck(should_skip, reason, ...)`.
-- Gate reasons: `no_data`, `high_vol`, `downtrend`, `ok`.
+- `domain/planners/sell_execution.py`
+- `domain/models/sell_execution.py`
 
-### `calculate_expected_pnl(...)`
+`plan_orders(...)` now lives in domain planner layer and returns typed `OrderPlan`.
 
-- Legacy pure PnL helper retained for compatibility/tests.
+### Volatility Gate Conditions (Pure)
 
-### `plan_orders(...)`
-
-- Pure sell execution planning helper.
-- Produces `OrderPlan` with `order_type` in:
-  - `single`
-  - `split`
-  - `wait_then_single`
-
-Used by `ExchangeSellPlanExecutor`.
-
-## `core/types.py`
-
-Shared immutable dataclasses:
-
-- `TradeInfo` — on-chain trade outputs + receipts
-- `DiscrepancyResult` — signed discrepancy and tradeability flag
-- `VolatilityCheck` — pre-trade guard result
-- `PnLResult` — legacy PnL result type
-- `OrderPlan` — sell execution plan result
-- `BalanceSnapshot` — explicit trade-time balances for `TradeLogger`
-
-## `core/price_stream.py`
-
-### `PriceWindow`
-
-- Thread-safe deque of `(timestamp, price)` ticks.
-- `snapshot()` returns safe copy for calculations.
-
-### `BinancePriceStream`
-
-- Uses python-binance aggTrade websocket.
-- Pushes messages to queue, consumes in dedicated thread, stores normalized price ticks.
-- Supports `start()`, `stop()`, `ensure_running()`.
-
-## `core/volatility.py`
-
-`VolatilityService.compute(window_seconds, twap_period, interval=1)`:
-
-1. Reads tick snapshot
-2. Interpolates onto regular time grid
-3. Computes log-return volatility (annualized)
-4. Computes TWAP for requested period
-5. Returns `(volatility, twap)`
-
-Returns `(0.0, 0.0)` on insufficient data.
-
-## `core/scheduler.py`
-
-- `sleep_steped(seconds, stop_event)` — interruptible sleep in small chunks.
-- `regular_delay(no_wait, long_wait, short_wait, stop_event)` — selects delay branch from bot state flags.
-
-## `core/capital_policy.py`
-
-`CapitalPolicyReader` hot-reloads per-pair capital limits from JSON.
-
-- Supports dynamic runtime updates without bot restart.
-- Immediate apply when target is `0`.
-- Applies non-zero updates only when change exceeds threshold (10%).
-
-## Why `core/` Is Small
-
-`core/` is intentionally a narrow shared-utility layer:
-
-- reusable math helpers
-- shared runtime types
-- stream/scheduler/policy utilities
-
-Use-case decision logic should live in `domain/planners/*`, not in `core/`.
-
-## Domain Pure Planning Modules (Primary Decision Layer)
-
-Although outside `core/`, these modules are the main pure logic surface for testability.
-
-### Strategy Entry
-
-- `domain/planners/trade.py`
-- `domain/models/trade_plan.py`
-
-### Pre-Trade and Runtime Guards
-
-- `domain/planners/pre_trade.py`
-- `domain/planners/volatility_gate.py`
-- `domain/planners/vault_slots.py`
-- `domain/models/pre_trade.py`
+- `domain/planners/volatility_conditions.py`
 - `domain/models/volatility_gate.py`
-- `domain/models/vault_slots.py`
 
-### Capital and Maintenance Operations
+`evaluate_volatility_conditions(...)` is now a domain planner decision.
 
-- `domain/planners/capital_sync.py`
-- `domain/planners/gas_topup.py`
-- `domain/planners/rebalance.py`
-- `domain/planners/reset_state.py`
-- `domain/planners/reserve_recovery.py`
-- `domain/planners/lp_unwind.py`
-- `domain/planners/spot_hedge.py`
-- `domain/planners/trade_execution.py`
-- matching contracts in `domain/models/*.py`
+### Volatility/TWAP Metrics (Pure + Service Wrapper)
 
-### Exchange/RPC Adapter Pure Planning
+- Pure math: `domain/planners/volatility_metrics.py`
+- Runtime wrapper: `adapters/market_data/volatility_service.py`
 
-- Exchange pure planner: `adapters/exchange/binance/planner.py`
-- RPC pure planner: `adapters/chain/evm/planner.py`
-- RPC planner models: `adapters/chain/evm/models.py`
+`VolatilityService.compute(...)` now delegates to pure metric planner.
 
-## Ports (Application Contracts)
+### Market Data Stream/Window (Effectful Adapter Layer)
 
-`app/ports` defines dependency inversion boundaries used by orchestrators and tests:
+- `adapters/market_data/price_window.py` (`PriceWindow`)
+- `adapters/market_data/binance_price_stream.py` (`BinancePriceStream`)
 
-- `app/ports/exchange.py` (`ExchangeReadPort`, `ExchangeActionPort`, `ExchangePort`)
-- `app/ports/rpc.py` (`RpcReadPort`, `RpcActionPort`, `RpcPort`)
-- `app/ports/rpc_models.py` (typed RPC action results)
+Binance websocket handling is adapter-specific and no longer sits in a generic core layer.
 
-These contracts keep orchestration testable with mocks and adapters swappable.
+### Loop Delay Selection and Sleep
+
+- Pure planner: `domain/planners/loop_delay.py`
+- Typed plan: `domain/models/loop_delay.py`
+- Action service: `app/services/loop_scheduler.py`
+
+Delay strategy and sleeping are separated into plan/action parts.
+
+### Runtime Capital Policy
+
+- Pure decision planner: `domain/planners/capital_policy.py`
+- Typed decision model: `domain/models/capital_policy.py`
+- File adapter: `adapters/config/file_capital_policy.py`
+
+This replaces `core/capital_policy.py` and keeps file IO in adapter layer.
+
+## Domain Pure Modules (Main Testability Surface)
+
+- Strategy entry: `domain/planners/trade.py`, `domain/models/trade_plan.py`
+- Pre-trade ops: `domain/planners/pre_trade.py`, `domain/planners/volatility_gate.py`, `domain/planners/vault_slots.py`
+- Operational planners: `domain/planners/capital_sync.py`, `domain/planners/gas_topup.py`, `domain/planners/rebalance.py`, `domain/planners/reset_state.py`, `domain/planners/reserve_recovery.py`, `domain/planners/lp_unwind.py`, `domain/planners/spot_hedge.py`, `domain/planners/trade_execution.py`
+
+## Ports (App Contracts)
+
+- `app/ports/exchange.py`
+- `app/ports/rpc.py`
+- `app/ports/rpc_models.py`
+
+These boundaries keep orchestrators testable with mocks and adapters swappable.
+

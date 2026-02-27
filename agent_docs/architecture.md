@@ -2,7 +2,7 @@
 
 ## Layered Structure
 
-The project is organized into five practical layers plus config:
+The project is organized into four practical layers plus config:
 
 1. **`domain/`**
 - Pure decision logic (`domain/planners/*`) and immutable contracts (`domain/models/*`).
@@ -15,19 +15,17 @@ The project is organized into five practical layers plus config:
 3. **`adapters/`**
 - Integrations and side effects (Binance, EVM RPC, logging).
 - Split into read/action/planner/executor modules.
+  - Includes market-data adapters (`adapters/market_data/*`)
+  - Includes config adapters (`adapters/config/*`)
 
-4. **`core/`**
-- Shared deterministic helpers and runtime utilities used across layers.
-- Narrow scope by design: calculators, types, stream, scheduler, volatility, capital policy reader.
-
-5. **`settings/` + `configs/`**
+4. **`settings/` + `configs/`**
 - Runtime configuration loading and per-pair parameter files.
 
 ## Dependency Direction (Current Contract)
 
 - `domain` does not import `app` or `adapters`.
-- `app` imports `domain`, `core`, and `app/ports`.
-- `adapters` implement `app/ports` contracts and can depend on `domain/core`.
+- `app` imports `domain` and `app/ports`.
+- `adapters` implement `app/ports` contracts and can depend on `domain`.
 - `settings` and `configs` are consumed at wiring time (`app/runners/runner.py`).
 
 `ArbBot` is typed against:
@@ -42,9 +40,8 @@ This is the main inversion seam for testability and future exchange/RPC replacem
 `main.py` -> `app/runners/runner.py`:
 
 - load `BotConfig`
-- create `PriceWindow` + `BinancePriceStream`
-- create `VolatilityService`
-- create `Scheduler`
+- create market-data services (`PriceWindow`, `BinancePriceStream`, `VolatilityService`)
+- create `LoopScheduler`
 - create `ExchangeTradingService` (currently aliases Binance implementation)
 - create `rpcClient`
 - create `TradeLogger`
@@ -61,7 +58,7 @@ This is the main inversion seam for testability and future exchange/RPC replacem
 3. `PreTradeOrchestrator` runs operational guards.
 4. `TradePlanOrchestrator` builds deterministic entry decision.
 5. `TradeExecutionOrchestrator` executes action phase only when enabled and accepted.
-6. Delay scheduling goes through `Scheduler.regular_delay(...)`.
+6. Delay scheduling goes through `LoopScheduler.regular_delay(...)`.
 
 ## Plan / Action Matrix
 
@@ -151,6 +148,7 @@ Canonical new code should use non-legacy names/paths; aliases remain for compati
 - Workflow orchestration is split by use-case into small app services.
 - Bot orchestration depends on ports, not concrete client internals.
 - Exchange and RPC adapters are split into read/planner/action/executor layers.
+- Removed catch-all `core` layer; modules are now placed by responsibility.
 - Typed DTOs replaced fragile dict-heavy flows in critical paths.
 
 ## Known Remaining Coupling Points
