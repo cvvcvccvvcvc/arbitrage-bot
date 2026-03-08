@@ -1,7 +1,7 @@
 {
   "deposit_token_amount": "full",
   "test_deposit_token_amount": 0.000001,
-  "min_expected_pnl": 0.2,
+  "min_expected_pnl": 0.3,
   "short_interval": 30,
   "interval": 60,
   "long_interval": 600,
@@ -17,7 +17,7 @@
   "futures_share": 0.5,
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
-  "max_deposit_amnt": 1083,
+  "max_deposit_amnt": 1500,
   "symbol": "THEETH",
   "main_pair": "THEUSDT",
   "additional_pair": "ETHUSDT",
