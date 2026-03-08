@@ -98,6 +98,50 @@ def test_build_sign_send_raises_when_estimation_reverts():
     w3.eth.send_raw_transaction.assert_not_called()
 
 
+def test_build_sign_send_retries_panic_0x11_and_then_succeeds():
+    w3 = MagicMock()
+    signed = _Signed(hash_val=b"\x12" * 32)
+    w3.eth.account.sign_transaction.return_value = signed
+    w3.eth.send_raw_transaction.return_value = b"\x34" * 32
+    w3.eth.get_transaction_receipt.return_value = SimpleNamespace(blockNumber=123, status=1)
+    w3.eth.get_transaction_count.return_value = 9
+    w3.eth.generate_gas_price.return_value = 1
+    w3.eth.estimate_gas.side_effect = [
+        Exception(
+            "('Panic error 0x11: Arithmetic operation results in underflow or overflow.', "
+            "'0x4e487b710000000000000000000000000000000000000000000000000000000000000011')"
+        ),
+        100_000,
+    ]
+    sleep_mock = MagicMock()
+    sender = _make_sender(w3, sleep_fn=sleep_mock)
+
+    receipt = sender.build_sign_send(_FuncTx())
+
+    assert receipt.status == 1
+    assert w3.eth.estimate_gas.call_count == 2
+    sleep_mock.assert_called_once_with(1.0)
+    w3.eth.send_raw_transaction.assert_called_once()
+
+
+def test_build_sign_send_raises_after_panic_0x11_retries_without_send():
+    w3 = MagicMock()
+    w3.eth.get_transaction_count.return_value = 9
+    w3.eth.generate_gas_price.return_value = 1
+    w3.eth.estimate_gas.side_effect = Exception(
+        "Panic error 0x11: Arithmetic operation results in underflow or overflow."
+    )
+    sleep_mock = MagicMock()
+    sender = _make_sender(w3, sleep_fn=sleep_mock)
+
+    with pytest.raises(Exception, match="Panic error 0x11"):
+        sender.build_sign_send(_FuncTx())
+
+    assert w3.eth.estimate_gas.call_count == 3
+    assert sleep_mock.call_count == 2
+    w3.eth.send_raw_transaction.assert_not_called()
+
+
 def test_wait_for_inclusion_times_out():
     w3 = MagicMock()
     w3.eth.get_transaction_receipt.return_value = None

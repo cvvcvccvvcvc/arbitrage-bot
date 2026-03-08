@@ -107,16 +107,33 @@ class EvmTxSender:
 
         tx = func_tx.build_transaction(tx_dict)
 
-        try:
-            gas_est = self.w3.eth.estimate_gas(tx)
-        except Exception as e:
-            error_str = str(e).lower()
-            # If the contract itself reverts, don't send the TX — it will fail on-chain.
-            if "execution reverted" in error_str or "revert" in error_str:
-                raise
-            # Non-revert failures (RPC timeout, etc.) — use fallback gas.
-            logger.warning(f"Gas estimation failed (non-revert), using fallback: {e}")
-            gas_est = 600_000
+        panic_0x11_attempts = 3
+        panic_0x11_retry_delay_sec = 1.0
+
+        for attempt in range(panic_0x11_attempts):
+            try:
+                gas_est = self.w3.eth.estimate_gas(tx)
+                break
+            except Exception as e:
+                error_str = str(e).lower()
+                # If the contract itself reverts, don't send the TX — it will fail on-chain.
+                if "execution reverted" in error_str or "revert" in error_str:
+                    raise
+                # Retry only the exact panic observed in production logs.
+                if "panic error 0x11" in error_str:
+                    if attempt < panic_0x11_attempts - 1:
+                        logger.warning(
+                            "Gas estimation failed with panic error 0x11, retrying in "
+                            f"{panic_0x11_retry_delay_sec}s... "
+                            f"(attempt {attempt + 1}/{panic_0x11_attempts})"
+                        )
+                        self.sleep_fn(panic_0x11_retry_delay_sec)
+                        continue
+                    raise
+                # Non-revert failures (RPC timeout, etc.) — use fallback gas.
+                logger.warning(f"Gas estimation failed (non-revert), using fallback: {e}")
+                gas_est = 600_000
+                break
 
         tx["gas"] = int(gas_est * 1.5)
 
@@ -128,4 +145,3 @@ class EvmTxSender:
 
         logger.info(f"TX included: {tx_hash.hex()} | block={receipt.blockNumber}")
         return receipt
-
