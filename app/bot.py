@@ -143,7 +143,7 @@ class ArbBot:
 
         if initial_reset:
             logger.info("Initial reset state")
-            self.reset_state()
+            self.balance_state = self.reset_state()
 
     @property
     def BinanceClient(self):
