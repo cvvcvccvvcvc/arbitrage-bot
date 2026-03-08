@@ -65,7 +65,7 @@ class RpcWalletTransferExecutor:
                 unwrap_submitted = True
 
             native_balance_after = self.get_native_gas_balance()
-            if native_balance_before >= native_balance_after:
+            if unwrap_submitted and native_balance_before >= native_balance_after:
                 for i in range(5):
                     logger.info(
                         f"{i} iteration. S balance "
