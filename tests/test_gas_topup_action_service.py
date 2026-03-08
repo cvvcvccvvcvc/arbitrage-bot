@@ -57,15 +57,16 @@ def test_execute_withdraw_only_withdraws_and_sleeps():
         gas_balance_usdt=0.2,
         threshold_usd=1.5,
         withdraw_share=0.7,
+        withdraw_cap_token=0.02,
     )
 
     result = service.execute(plan)
 
     assert result.submitted is True
     assert result.buy_submitted is False
-    assert result.withdraw_amount == 0.035
+    assert result.withdraw_amount == 0.02
     exchange.deal_on_exchange.assert_not_called()
-    exchange.withdraw_asset.assert_called_once_with(coin="BNB", amount=0.035)
+    exchange.withdraw_asset.assert_called_once_with(coin="BNB", amount=0.02)
     scheduler.sleep_stepped.assert_called_once()
 
 
@@ -98,12 +99,13 @@ def test_execute_buy_then_withdraw_uses_deal_on_exchange_by_default():
     assert result.submitted is True
     assert result.buy_submitted is True
     assert result.bought_amount == 0.03
+    assert result.withdraw_amount == 0.021
     exchange.deal_on_exchange.assert_called_once_with(
         symbol="BNBUSDT",
         quantity=9.0,
         asset_to_sell="USDT",
     )
-    exchange.withdraw_asset.assert_called_once_with(coin="BNB", amount=0.035)
+    exchange.withdraw_asset.assert_called_once_with(coin="BNB", amount=0.021)
 
 
 def test_execute_buy_then_withdraw_prefers_deal_on_binance_alias_when_present():
@@ -141,3 +143,32 @@ def test_execute_buy_then_withdraw_prefers_deal_on_binance_alias_when_present():
     )
     exchange.deal_on_exchange.assert_not_called()
 
+
+def test_execute_returns_not_submitted_when_withdraw_fails():
+    exchange = SimpleNamespace(
+        get_balance=MagicMock(return_value=0.05),
+        withdraw_asset=MagicMock(side_effect=RuntimeError("insufficient balance")),
+        deal_on_exchange=MagicMock(),
+    )
+    scheduler = SimpleNamespace(sleep_stepped=MagicMock())
+    service = GasTopUpActionService(
+        exchange=exchange,
+        scheduler=scheduler,
+        stop_event=object(),
+    )
+    plan = GasTopUpPlan(
+        action="withdraw_only",
+        reason="sufficient_exchange_gas",
+        gas_token="BNB",
+        gas_balance_usdt=0.2,
+        threshold_usd=1.5,
+        withdraw_share=0.7,
+        withdraw_cap_token=0.02,
+    )
+
+    result = service.execute(plan)
+
+    assert result.submitted is False
+    assert result.reason.startswith("withdraw_failed:")
+    assert result.withdraw_amount == 0.02
+    scheduler.sleep_stepped.assert_not_called()

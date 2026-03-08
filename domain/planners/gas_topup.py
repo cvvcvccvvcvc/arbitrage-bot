@@ -26,6 +26,7 @@ def plan_gas_top_up(
     purchase_usd: float = 9.0,
     exchange_reserve_factor: float = 0.901,
     withdraw_share: float = 0.7,
+    withdraw_only_cap_factor: float = 0.95,
 ) -> GasTopUpPlan:
     if snapshot.gas_token is None:
         return GasTopUpPlan(
@@ -62,6 +63,11 @@ def plan_gas_top_up(
             gas_balance_usdt=gas_balance_usdt,
             threshold_usd=threshold_usd,
             withdraw_share=withdraw_share,
+            withdraw_cap_token=(
+                purchase_usd
+                / snapshot.gas_token_price_usdt
+                * withdraw_only_cap_factor
+            ),
         )
 
     if snapshot.exchange_usdt_balance > purchase_usd:
@@ -98,4 +104,3 @@ def plan_gas_top_up(
         threshold_usd=threshold_usd,
         withdraw_share=withdraw_share,
     )
-

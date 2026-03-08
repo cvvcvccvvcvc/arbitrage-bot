@@ -135,7 +135,13 @@ class GasTopUpOrchestrator:
                 f"Bought {result.bought_amount:.4f} {result.gas_token} "
                 f"for {plan.buy_quote_amount_usd} {plan.buy_asset_to_sell}"
             )
-        logger.info(f"Withdrawing {result.withdraw_amount:.5f} {result.gas_token} to wallet")
+        if result.submitted:
+            logger.info(f"Withdrawing {result.withdraw_amount:.5f} {result.gas_token} to wallet")
+        else:
+            logger.warning(
+                f"Gas withdraw not submitted: reason={result.reason}, "
+                f"amount={result.withdraw_amount:.5f} {result.gas_token}"
+            )
         return GasTopUpRunResult(
             preliminary_plan=preliminary_plan,
             final_plan=plan,

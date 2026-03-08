@@ -1,6 +1,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.models.gas_topup import GasTopUpSnapshot
@@ -63,6 +65,7 @@ def test_plan_gas_top_up_prefers_withdraw_when_exchange_has_enough_gas():
 
     assert plan.action == "withdraw_only"
     assert plan.reason == "sufficient_exchange_gas"
+    assert plan.withdraw_cap_token == pytest.approx(0.0285)
 
 
 def test_plan_gas_top_up_uses_usdt_before_usdc():
@@ -119,4 +122,3 @@ def test_plan_gas_top_up_skips_when_no_exchange_usd_balance():
 
     assert plan.action == "skip"
     assert plan.reason == "insufficient_exchange_usd"
-

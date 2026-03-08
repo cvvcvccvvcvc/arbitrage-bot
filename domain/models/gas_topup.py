@@ -25,6 +25,7 @@ class GasTopUpPlan:
     gas_balance_usdt: float
     threshold_usd: float
     withdraw_share: float
+    withdraw_cap_token: float | None = None
     buy_symbol: str | None = None
     buy_asset_to_sell: str | None = None
     buy_quote_amount_usd: float = 0.0
@@ -41,4 +42,3 @@ class GasTopUpExecutionResult:
     withdraw_amount: float
     raw_buy: Any | None
     raw_withdraw: Any | None
-

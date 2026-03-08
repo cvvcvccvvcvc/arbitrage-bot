@@ -2,6 +2,8 @@
 Action service for executing a prepared gas top-up plan.
 """
 
+from decimal import Decimal, ROUND_DOWN
+
 from domain.models.gas_topup import GasTopUpExecutionResult, GasTopUpPlan
 
 
@@ -24,6 +26,12 @@ class GasTopUpActionService:
         if hasattr(deal_result, "received"):
             return float(deal_result.received)
         return float(deal_result.get("received", 0.0))
+
+    @staticmethod
+    def _floor_amount(value: float | Decimal, precision: int = 4) -> float:
+        quant = Decimal(f"1e-{precision}")
+        normalized = Decimal(str(max(float(value), 0.0)))
+        return float(normalized.quantize(quant, rounding=ROUND_DOWN))
 
     def execute(self, plan: GasTopUpPlan) -> GasTopUpExecutionResult:
         if plan.action == "skip":
@@ -74,11 +82,49 @@ class GasTopUpActionService:
             deposit_or_paired="",
             specific_symbol=plan.gas_token,
         )
-        withdraw_amount = round(actual_gas_balance * plan.withdraw_share, 4)
-        raw_withdraw = self.exchange.withdraw_asset(
-            coin=plan.gas_token,
-            amount=withdraw_amount,
-        )
+        if plan.action == "buy_then_withdraw":
+            planned_withdraw_amount = Decimal(str(bought_amount)) * Decimal(
+                str(plan.withdraw_share)
+            )
+        else:
+            withdraw_cap = float(plan.withdraw_cap_token or 0.0)
+            planned_withdraw_amount = (
+                min(actual_gas_balance, withdraw_cap)
+                if withdraw_cap > 0
+                else actual_gas_balance
+            )
+
+        withdraw_amount = self._floor_amount(planned_withdraw_amount, precision=4)
+        if withdraw_amount <= 0:
+            return GasTopUpExecutionResult(
+                action=plan.action,
+                reason="zero_withdraw_amount",
+                submitted=False,
+                gas_token=plan.gas_token,
+                buy_submitted=buy_submitted,
+                bought_amount=bought_amount,
+                withdraw_amount=0.0,
+                raw_buy=raw_buy,
+                raw_withdraw=None,
+            )
+
+        try:
+            raw_withdraw = self.exchange.withdraw_asset(
+                coin=plan.gas_token,
+                amount=withdraw_amount,
+            )
+        except Exception as e:
+            return GasTopUpExecutionResult(
+                action=plan.action,
+                reason=f"withdraw_failed:{e}",
+                submitted=False,
+                gas_token=plan.gas_token,
+                buy_submitted=buy_submitted,
+                bought_amount=bought_amount,
+                withdraw_amount=withdraw_amount,
+                raw_buy=raw_buy,
+                raw_withdraw=None,
+            )
 
         self.scheduler.sleep_stepped(
             self.post_withdraw_sleep_sec,
