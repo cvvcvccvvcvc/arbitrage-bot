@@ -51,7 +51,7 @@ def test_run_success_sets_changed_state_and_uses_log_trade_result():
     execute_chain_and_sell = MagicMock(
         return_value=(
             SimpleNamespace(paired_returned=1 * 10**18),
-            SimpleNamespace(),
+            SimpleNamespace(sold=1.0),
         )
     )
     collect_snapshot = MagicMock(return_value=SimpleNamespace())
@@ -107,3 +107,28 @@ def test_run_raises_on_negative_paired_returned_invariant():
 
     with pytest.raises(AssertionError):
         orchestrator.run(_input())
+
+
+def test_run_marks_failed_when_sell_not_executed_and_skips_pnl_logging():
+    execute_chain_and_sell = MagicMock(
+        return_value=(
+            SimpleNamespace(paired_returned=1 * 10**18),
+            SimpleNamespace(sold=0.0, skip_reason="expected_topup_not_confirmed"),
+        )
+    )
+    collect_snapshot = MagicMock()
+    log_trade = MagicMock()
+    orchestrator = TradeExecutionOrchestrator(
+        execute_chain_and_sell_fn=execute_chain_and_sell,
+        collect_balance_snapshot_fn=collect_snapshot,
+        log_trade_fn=log_trade,
+    )
+
+    result = orchestrator.run(_input())
+
+    assert result.action == "failed"
+    assert result.reason == "sell_not_executed:expected_topup_not_confirmed"
+    assert result.new_balance_state == "changed"
+    assert result.new_no_wait is False
+    collect_snapshot.assert_not_called()
+    log_trade.assert_not_called()

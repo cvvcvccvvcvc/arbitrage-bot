@@ -47,14 +47,14 @@ def _dummy_trade_result():
     return (
         TradeInfo(
             deposit_returned=0,
-            paired_returned=0,
+            paired_returned=1 * 10**18,
             realized_price=1.0,
             deposit_receipt={},
             withdraw_receipt={},
         ),
         SellExecutionResult(
-            sold=0.0,
-            received=0.0,
+            sold=1.0,
+            received=1.0,
             sold_asset="THE",
             received_asset="USDC",
             raw=None,

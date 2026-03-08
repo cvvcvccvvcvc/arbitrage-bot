@@ -71,6 +71,23 @@ class TradeExecutionOrchestrator:
                 "Invariant violation: paired_returned cannot be negative, "
                 f"got {trade_info.paired_returned}"
             )
+            sold_amount = float(getattr(trade_result, "sold", 0.0) or 0.0)
+            if sold_amount <= 0:
+                skip_reason = str(
+                    getattr(trade_result, "skip_reason", None) or "sell_not_executed"
+                )
+                logger.warning(
+                    "[ACTION]\n"
+                    "  sell_executed=false\n"
+                    f"  reason={skip_reason}\n"
+                    f"  paired_returned={trade_info.paired_returned}"
+                )
+                return TradeExecutionResult(
+                    action="failed",
+                    reason=f"sell_not_executed:{skip_reason}",
+                    new_balance_state="changed",
+                    new_no_wait=False,
+                )
 
             balance_snapshot = self.collect_balance_snapshot_fn()
             no_wait = self.log_trade_fn(

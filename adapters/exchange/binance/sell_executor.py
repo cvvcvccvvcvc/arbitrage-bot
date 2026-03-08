@@ -58,6 +58,8 @@ class ExchangeSellPlanExecutor:
             received_asset=self.exchange_client.deposit_token_name,
             raw=None,
             raw1=None,
+            executed=False,
+            skip_reason="sell_not_executed",
         )
 
     def _wait_for_exchange_paired_balance(self, needed_amount: float):
@@ -90,6 +92,73 @@ class ExchangeSellPlanExecutor:
                     stop_event=self.stop_event,
                 )
 
+    def _wait_for_exchange_paired_balance_after_rebalance(
+        self,
+        *,
+        needed_amount: float,
+        balance_before: float,
+        expected_increase: float,
+        suspicious_growth_multiplier: float = 1.05,
+        max_suspicious_retries: int = 5,
+    ) -> bool:
+        start_ts = self.time_fn()
+        suspicious_mode = False
+        suspicious_retries = 0
+        last_balance = balance_before
+        suspicious_growth_limit = max(float(expected_increase), 0.0) * suspicious_growth_multiplier
+
+        while True:
+            if self.stop_event.is_set():
+                raise RuntimeError(
+                    "Stop requested while waiting for exchange paired balance"
+                )
+
+            paired_amount_exchange = self.exchange_client.get_balance("paired")
+            elapsed_sec = self.time_fn() - start_ts
+            logger.info(
+                f"Ждем пополнения биржи. Сейчас там {paired_amount_exchange:.3f}. "
+                f"Нужно как минимум {needed_amount:.3f}"
+            )
+
+            if paired_amount_exchange >= needed_amount:
+                if not suspicious_mode:
+                    growth_from_before = paired_amount_exchange - balance_before
+                    if growth_from_before <= suspicious_growth_limit:
+                        return True
+                    suspicious_mode = True
+                    suspicious_retries = 0
+                    last_balance = paired_amount_exchange
+                else:
+                    growth_since_last = paired_amount_exchange - last_balance
+                    if 0 < growth_since_last <= suspicious_growth_limit:
+                        return True
+
+                    if growth_since_last > 0:
+                        last_balance = paired_amount_exchange
+                    suspicious_retries += 1
+                    if suspicious_retries >= max_suspicious_retries:
+                        logger.warning(
+                            "Пополнение paired на бирже выглядит нетипичным после ребаланса. "
+                            "Ожидание собственного пополнения исчерпано, продажу пропускаем."
+                        )
+                        return False
+
+            if elapsed_sec >= self.balance_wait_timeout_sec:
+                raise TimeoutError(
+                    "Timed out waiting for exchange paired balance: "
+                    f"needed={needed_amount:.6f}, available={paired_amount_exchange:.6f}, "
+                    f"waited={elapsed_sec:.1f}s, timeout={self.balance_wait_timeout_sec}s"
+                )
+
+            sleep_seconds = min(
+                self.balance_poll_sec,
+                self.balance_wait_timeout_sec - elapsed_sec,
+            )
+            self.scheduler.sleep_stepped(
+                seconds=sleep_seconds,
+                stop_event=self.stop_event,
+            )
+
     def _wait_for_binance_paired_balance(self, needed_amount: float):
         """Compatibility alias for legacy tests/callers."""
         self._wait_for_exchange_paired_balance(needed_amount)
@@ -114,15 +183,41 @@ class ExchangeSellPlanExecutor:
         )
 
     def _sell_with_rebalance_and_wait(self, trade_amount: float) -> SellExecutionResult:
+        paired_balance_before = self.exchange_client.get_balance("paired")
         _ = self.rebalance_fn(only_deposit=True)
-        self._wait_for_exchange_paired_balance(trade_amount)
+        has_expected_topup = self._wait_for_exchange_paired_balance_after_rebalance(
+            needed_amount=trade_amount,
+            balance_before=paired_balance_before,
+            expected_increase=trade_amount,
+        )
+        if not has_expected_topup:
+            return SellExecutionResult(
+                sold=0.0,
+                received=0.0,
+                sold_asset=self.exchange_client.paired_token_name,
+                received_asset=self.exchange_client.deposit_token_name,
+                raw=None,
+                raw1=None,
+                executed=False,
+                skip_reason="expected_topup_not_confirmed",
+            )
         try:
             return self.exchange_client.market_sell(quantity=round(trade_amount, 4))
         except Exception as e:
             logger.warning(
-                f"Вторая продажа FAILED: {e}. Похоже, сделка слишком мала. Считаю её нулевой."
+                f"Продажа после ребаланса не исполнена: {e}. "
+                "Считаю сделку незакрытой на бирже."
             )
-            return self._empty_sell_result()
+            return SellExecutionResult(
+                sold=0.0,
+                received=0.0,
+                sold_asset=self.exchange_client.paired_token_name,
+                received_asset=self.exchange_client.deposit_token_name,
+                raw=None,
+                raw1=None,
+                executed=False,
+                skip_reason=f"sell_after_rebalance_failed:{e}",
+            )
 
     def _execute_split_sell(
         self,
@@ -155,6 +250,12 @@ class ExchangeSellPlanExecutor:
             received_asset=first_sell.received_asset,
             raw=first_sell.raw,
             raw1=second_sell.raw,
+            executed=(first_sell.sold + second_sell.sold) > 0,
+            skip_reason=(
+                None
+                if (first_sell.sold + second_sell.sold) > 0
+                else (second_sell.skip_reason or first_sell.skip_reason or "sell_not_executed")
+            ),
         )
 
     def execute_sell_plan(

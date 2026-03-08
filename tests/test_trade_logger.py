@@ -127,7 +127,7 @@ def test_prepare_data_requires_balance_snapshot():
         )
 
 
-def test_prepare_data_marks_remainder_to_market_when_sell_quantity_is_zero():
+def test_prepare_data_raises_when_sell_quantity_is_zero():
     logger = _make_logger(mark_price=12.0)
     trade_info = _trade_info(gas_receipt={"gasUsed": 0, "gasPrice": 0})
     sell_order = SellExecutionResult(
@@ -138,41 +138,14 @@ def test_prepare_data_marks_remainder_to_market_when_sell_quantity_is_zero():
         raw=None,
     )
 
-    trade_details, _ = logger.prepare_data(
-        deposit_amount=1000.0,
-        sell_order=sell_order,
-        trade_info=trade_info,
-        expected_discrepancy_pct=0.0,
-        balance_snapshot=_snapshot(),
-    )
-
-    # realized_sell_price column
-    assert trade_details[7] == pytest.approx(12.0)
-    # total_value_left = 900 + 10 * 12
-    assert trade_details[12] == pytest.approx(1020.0)
-
-
-def test_prepare_data_falls_back_to_buy_price_when_mark_price_unavailable():
-    logger = _make_logger(fail_mark_price=True)
-    trade_info = _trade_info(gas_receipt={"gasUsed": 0, "gasPrice": 0})
-    sell_order = SellExecutionResult(
-        sold=0.0,
-        received=0.0,
-        sold_asset="THE",
-        received_asset="USDT",
-        raw=None,
-    )
-
-    trade_details, _ = logger.prepare_data(
-        deposit_amount=1000.0,
-        sell_order=sell_order,
-        trade_info=trade_info,
-        expected_discrepancy_pct=0.0,
-        balance_snapshot=_snapshot(),
-    )
-
-    # fallback to realized_buy_price from TradeInfo
-    assert trade_details[7] == pytest.approx(10.0)
+    with pytest.raises(ValueError, match="Sell quantity is zero"):
+        logger.prepare_data(
+            deposit_amount=1000.0,
+            sell_order=sell_order,
+            trade_info=trade_info,
+            expected_discrepancy_pct=0.0,
+            balance_snapshot=_snapshot(),
+        )
 
 
 def test_prepare_data_non_stable_uses_usdc_fallback_for_deposit_price():

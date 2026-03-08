@@ -43,6 +43,8 @@ class SellExecutionResult:
     received_asset: str
     raw: Optional[dict[str, Any]]
     raw1: Optional[dict[str, Any]] = None
+    executed: bool = True
+    skip_reason: Optional[str] = None
 
 
 @dataclass(frozen=True)

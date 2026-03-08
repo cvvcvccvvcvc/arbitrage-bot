@@ -86,41 +86,15 @@ class TradeLogger:
         *,
         sold_amount: float,
         received_amount: float,
-        realized_buy_price: float,
     ) -> float:
         """
-        Resolve valuation price for paired remainder after trade.
-
-        Normal path: use realized execution price from sell order.
-        Edge path (sold==0): mark to market via exchange price; if unavailable,
-        fall back to realized_buy_price to avoid zeroing residual value.
+        Resolve realized execution price from sell order.
         """
-        if sold_amount > 0:
-            return received_amount / sold_amount
-
-        try:
-            mark_price = float(self.binanceClient.get_price())
-            if mark_price > 0:
-                logger.warning(
-                    "Sell quantity is zero; using exchange mark price for valuation "
-                    f"({mark_price:.6f})"
-                )
-                return mark_price
-        except Exception as e:
-            logger.warning(f"Failed to fetch exchange mark price for valuation: {e}")
-
-        if realized_buy_price > 0:
-            logger.warning(
-                "Sell quantity is zero and mark price unavailable; "
-                "falling back to realized buy price for valuation"
+        if sold_amount <= 0:
+            raise ValueError(
+                "Sell quantity is zero; trade is not closed on exchange."
             )
-            return realized_buy_price
-
-        logger.warning(
-            "Sell quantity is zero and no valuation fallback is available; "
-            "using 0.0 valuation price"
-        )
-        return 0.0
+        return received_amount / sold_amount
     
     def prepare_data(
         self,
@@ -149,7 +123,6 @@ class TradeLogger:
         realized_sell_price = self._resolve_sell_valuation_price(
             sold_amount=sell_paired_binance,
             received_amount=get_deposit_binance,
-            realized_buy_price=realized_buy_price,
         )
 
         deposit_left = get_deposit_wallet + get_deposit_binance
