@@ -132,17 +132,17 @@ def test_hourly_capital_sync_sends_excess_with_none_price_for_stable_deposit():
         action="send",
         reason="ok",
         submitted=True,
-        amount_with_decimals=200 * 10**6,
-        sent_usd=200.0,
-        wallet_usd=1200.0,
+        amount_with_decimals=700 * 10**6,
+        sent_usd=700.0,
+        wallet_usd=1700.0,
         effective_max_usd=1000.0,
-        threshold_usd=100.0,
+        threshold_usd=500.0,
         token_price_usd=1.0,
     )
     execute_excess = MagicMock(return_value=transfer_result)
     bot.rpcClient = SimpleNamespace(
         deposit_token_decimals=6,
-        get_balance=lambda asset: 1200 * 10**6 if asset == "deposit" else 0,
+        get_balance=lambda asset: 1700 * 10**6 if asset == "deposit" else 0,
         execute_excess_deposit_transfer=execute_excess,
     )
 
@@ -151,7 +151,7 @@ def test_hourly_capital_sync_sends_excess_with_none_price_for_stable_deposit():
     execute_excess.assert_called_once_with(
         max_deposit_amnt=1000.0,
         deposit_token_price_usd=None,
-        threshold_usd=100.0,
+        threshold_usd=500.0,
         flush_tail_below_threshold=True,
     )
     bot.exchange.withdraw_for_policy_sync.assert_not_called()
@@ -174,7 +174,7 @@ def test_hourly_capital_sync_withdraws_when_wallet_below_target():
     )
     bot.rpcClient = SimpleNamespace(
         deposit_token_decimals=6,
-        get_balance=lambda asset: 600 * 10**6 if asset == "deposit" else 0,
+        get_balance=lambda asset: 400 * 10**6 if asset == "deposit" else 0,
         execute_excess_deposit_transfer=MagicMock(),
     )
 
@@ -182,10 +182,10 @@ def test_hourly_capital_sync_withdraws_when_wallet_below_target():
 
     withdraw_for_policy_sync.assert_called_once_with(
         deposit_or_paired="deposit",
-        wallet_balance=600.0,
+        wallet_balance=400.0,
         target_usd=1000.0,
-        deadband_usd=100.0,
-        min_withdraw_usd=100.0,
+        deadband_usd=500.0,
+        min_withdraw_usd=500.0,
     )
     bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
 
