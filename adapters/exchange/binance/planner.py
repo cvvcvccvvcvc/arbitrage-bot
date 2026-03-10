@@ -225,7 +225,7 @@ def plan_withdraw_for_rebalance(
     target_token_balance: float,
     binance_balance: float,
     token_price_usd: float,
-    min_withdraw_usd: float = 11.0,
+    min_withdraw_usd: float = 500.0,
     precision: int = 6,
 ) -> RebalanceWithdrawDecision:
     balance_binance = floor_legacy(binance_balance, precision)

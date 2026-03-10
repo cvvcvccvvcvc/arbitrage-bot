@@ -288,18 +288,18 @@ def test_plan_withdraw_for_rebalance_withdraw_when_amount_above_minimum():
     decision = plan_withdraw_for_rebalance(
         wallet_balance=100.0,
         target_token_balance=1000.0,
-        binance_balance=500.0,
+        binance_balance=700.0,
         token_price_usd=1.0,
-        min_withdraw_usd=11.0,
+        min_withdraw_usd=500.0,
         precision=6,
     )
 
     assert decision.action == "withdraw"
     assert decision.reason == "ok"
     assert decision.need_withdraw == pytest.approx(900.0)
-    assert decision.balance_binance == pytest.approx(499.999999)
-    assert decision.token_amount == pytest.approx(499.999998)
-    assert decision.usd_amount == pytest.approx(499.999998)
+    assert decision.balance_binance == pytest.approx(699.999999)
+    assert decision.token_amount == pytest.approx(699.999998)
+    assert decision.usd_amount == pytest.approx(699.999998)
 
 
 def test_plan_withdraw_for_rebalance_skips_when_below_minimum():
@@ -308,7 +308,7 @@ def test_plan_withdraw_for_rebalance_skips_when_below_minimum():
         target_token_balance=1000.0,
         binance_balance=500.0,
         token_price_usd=1.0,
-        min_withdraw_usd=11.0,
+        min_withdraw_usd=500.0,
         precision=6,
     )
 
@@ -324,7 +324,7 @@ def test_plan_withdraw_for_rebalance_skips_when_needed_amount_is_non_positive():
         target_token_balance=1000.0,
         binance_balance=500.0,
         token_price_usd=1.0,
-        min_withdraw_usd=11.0,
+        min_withdraw_usd=500.0,
         precision=6,
     )
 

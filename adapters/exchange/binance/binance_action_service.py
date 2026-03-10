@@ -177,7 +177,7 @@ class BinanceActionService:
             target_token_balance=effective_max_deposit,
             binance_balance=self.get_balance(deposit_or_paired),
             token_price_usd=token_price_usd,
-            min_withdraw_usd=11.0,
+            min_withdraw_usd=500.0,
             precision=6,
         )
 

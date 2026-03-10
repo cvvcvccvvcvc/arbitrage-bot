@@ -204,7 +204,7 @@ class TestLegacyWithdrawFromBinance(unittest.TestCase):
         self.client.get_price = lambda specific_symbol=None: 1.0
 
     def test_withdraw_token_from_binance_executes_withdraw_when_amount_is_large(self):
-        self.binance_balance = 500.0
+        self.binance_balance = 700.0
         result = self.client.withdraw_token_from_binance(
             deposit_or_paired="deposit",
             wallet_balance=0.0,
@@ -214,7 +214,7 @@ class TestLegacyWithdrawFromBinance(unittest.TestCase):
         self.client.withdraw_asset.assert_called_once()
         kwargs = self.client.withdraw_asset.call_args.kwargs
         self.assertEqual(kwargs["coin"], "USDT")
-        self.assertAlmostEqual(kwargs["amount"], 499.999998, places=6)
+        self.assertAlmostEqual(kwargs["amount"], 699.999998, places=6)
         self.assertEqual(result.action, "withdraw")
         self.assertTrue(result.submitted)
 
@@ -246,7 +246,7 @@ class TestLegacyWithdrawFromBinance(unittest.TestCase):
         self.assertAlmostEqual(kwargs["amount"], 0.499999, places=6)
 
     def test_plan_rebalance_withdraw_returns_decision(self):
-        self.binance_balance = 500.0
+        self.binance_balance = 700.0
         decision = self.client.plan_rebalance_withdraw(
             deposit_or_paired="deposit",
             wallet_balance=0.0,
@@ -255,7 +255,7 @@ class TestLegacyWithdrawFromBinance(unittest.TestCase):
 
         self.assertEqual(decision.action, "withdraw")
         self.assertEqual(decision.reason, "ok")
-        self.assertAlmostEqual(decision.token_amount, 499.999998, places=6)
+        self.assertAlmostEqual(decision.token_amount, 699.999998, places=6)
 
     def test_plan_rebalance_withdraw_skips_on_invalid_price_for_non_stable(self):
         self.client.deposit_token_name = "ETH"
