@@ -2,6 +2,7 @@ import time
 import os
 import sys
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -56,6 +57,34 @@ def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
     assert stop is False
     assert bot.first_step is False
     assert bot.last_vol == 0.0
+    assert bot.last_twap == 0.0
+
+
+def test_run_volatility_gate_ensures_price_stream_when_gate_enabled():
+    bot = ArbBot.__new__(ArbBot)
+    ensure_running = MagicMock()
+    bot.price_stream = SimpleNamespace(ensure_running=ensure_running)
+    bot.vol_service = SimpleNamespace(compute=lambda *_args, **_kwargs: (1.0, 100.0))
+    bot.scheduler = SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None)
+    bot.stop_event = object()
+    bot.exchange = SimpleNamespace(get_price=lambda: 1.0)
+    bot.config = SimpleNamespace(
+        skip_vol_check=False,
+        vol_window_seconds=600,
+        twap_period=300,
+        vol_threshold=2.2,
+        twap_drawdown_limit=-0.005,
+    )
+    bot.additional_pair = "ETHUSDT"
+    bot.first_step = False
+    bot.last_vol = 0.0
+    bot.last_twap = 0.0
+
+    should_skip = bot._run_volatility_gate()
+
+    ensure_running.assert_called_once_with()
+    assert should_skip is False
+    assert bot.last_vol == 1.0
     assert bot.last_twap == 0.0
 
 

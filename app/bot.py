@@ -532,6 +532,10 @@ class ArbBot:
 
     def _run_volatility_gate(self) -> bool:
         cfg = self.config
+        if not getattr(cfg, "skip_vol_check", False):
+            ensure_running = getattr(self.price_stream, "ensure_running", None)
+            if callable(ensure_running):
+                ensure_running()
         result = self._get_volatility_gate_orchestrator().run(
             VolatilityGateInput(
                 skip_vol_check=getattr(cfg, "skip_vol_check", False),
