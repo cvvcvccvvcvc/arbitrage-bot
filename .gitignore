@@ -2,6 +2,14 @@
 .env
 __pycache__
 
-venv
 trade_logs/*
 .DS_Store
+docs/*
+tests/*
+agent_docs/*
+.claude/*
+.pytest_cache/*
+.venv
+.venv/*
+scripts/*
+CLAUDE.md
