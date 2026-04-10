@@ -218,6 +218,22 @@ class TestLegacyWithdrawFromBinance(unittest.TestCase):
         self.assertEqual(result.action, "withdraw")
         self.assertTrue(result.submitted)
 
+    def test_withdraw_token_from_binance_flushes_small_exchange_tail(self):
+        self.binance_balance = 700.0
+        result = self.client.withdraw_token_from_binance(
+            deposit_or_paired="deposit",
+            wallet_balance=400.0,
+            max_deposit_amnt=1000.0,
+        )
+
+        self.client.withdraw_asset.assert_called_once()
+        kwargs = self.client.withdraw_asset.call_args.kwargs
+        self.assertEqual(kwargs["coin"], "USDT")
+        self.assertAlmostEqual(kwargs["amount"], 699.999998, places=6)
+        self.assertLess(kwargs["amount"], 700.0)
+        self.assertEqual(result.action, "withdraw")
+        self.assertTrue(result.submitted)
+
     def test_withdraw_token_from_binance_skips_when_below_minimum(self):
         self.binance_balance = 500.0
         result = self.client.withdraw_token_from_binance(

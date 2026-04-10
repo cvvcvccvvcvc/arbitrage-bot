@@ -249,6 +249,11 @@ def plan_withdraw_for_rebalance(
             balance_binance=balance_binance,
         )
 
+    remaining_usd = (balance_binance - token_amount) * token_price_usd
+    if usd_amount > min_withdraw_usd and 0 < remaining_usd < min_withdraw_usd:
+        token_amount = floor_legacy(balance_binance, precision)
+        usd_amount = token_amount * token_price_usd
+
     if usd_amount <= min_withdraw_usd:
         return RebalanceWithdrawDecision(
             action="skip",
