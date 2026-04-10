@@ -110,6 +110,39 @@ def test_plan_withdraw_for_policy_sync_partial_when_binance_balance_is_low():
     assert result.usd_amount == pytest.approx(500.0)
 
 
+def test_plan_withdraw_for_policy_sync_flushes_exchange_tail_below_deadband():
+    result = plan_withdraw_for_policy_sync(
+        wallet_balance=400.0,
+        target_usd=1000.0,
+        binance_balance=700.0,
+        price_usd=1.0,
+        deadband_usd=500.0,
+        min_withdraw_usd=500.0,
+    )
+
+    assert result.action == "withdraw"
+    assert result.reason == "ok"
+    assert result.token_amount == pytest.approx(699.999999)
+    assert result.usd_amount == pytest.approx(699.999999)
+    assert result.token_amount < 700.0
+
+
+def test_plan_withdraw_for_policy_sync_keeps_exchange_tail_above_deadband():
+    result = plan_withdraw_for_policy_sync(
+        wallet_balance=0.0,
+        target_usd=1000.0,
+        binance_balance=2000.0,
+        price_usd=1.0,
+        deadband_usd=500.0,
+        min_withdraw_usd=500.0,
+    )
+
+    assert result.action == "withdraw"
+    assert result.reason == "ok"
+    assert result.token_amount == pytest.approx(1000.0)
+    assert result.usd_amount == pytest.approx(1000.0)
+
+
 def test_plan_withdraw_for_policy_sync_converts_target_for_non_stablecoin_price():
     result = plan_withdraw_for_policy_sync(
         wallet_balance=10.0,
@@ -124,6 +157,23 @@ def test_plan_withdraw_for_policy_sync_converts_target_for_non_stablecoin_price(
     assert result.action == "withdraw"
     assert result.token_amount == pytest.approx(840.0)
     assert result.usd_amount == pytest.approx(1680.0)
+
+
+def test_plan_withdraw_for_policy_sync_flushes_non_stablecoin_tail_below_deadband():
+    result = plan_withdraw_for_policy_sync(
+        wallet_balance=0.4,
+        target_usd=1500.0,
+        binance_balance=0.45,
+        price_usd=2000.0,
+        deadband_usd=500.0,
+        min_withdraw_usd=500.0,
+    )
+
+    assert result.action == "withdraw"
+    assert result.reason == "ok"
+    assert result.token_amount == pytest.approx(0.449999)
+    assert result.usd_amount == pytest.approx(899.998)
+    assert result.token_amount < 0.45
 
 
 def test_plan_withdraw_for_policy_sync_skips_below_deadband():

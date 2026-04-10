@@ -114,6 +114,11 @@ def plan_withdraw_for_policy_sync(
         )
 
     usd_amount = token_amount * price_usd
+    remaining_usd = (balance_binance - token_amount) * price_usd
+    if 0 < remaining_usd < deadband_usd:
+        token_amount = floor_legacy(balance_binance, precision)
+        usd_amount = token_amount * price_usd
+
     if usd_amount < min_withdraw_usd:
         return WithdrawDecision(
             action="skip",
