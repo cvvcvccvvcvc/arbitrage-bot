@@ -40,7 +40,7 @@
   "futures_symbol": "THEUSDT",
   "deposit_token_decimals": 18,
   "paired_token_decimals": 18,
-  "skip_vol_check": false,
+  "skip_vol_check": true,
   "enable_action_execution": false,
   "wrapped_native_deposit": true,
   "native_gas_reserve": 0.01,
