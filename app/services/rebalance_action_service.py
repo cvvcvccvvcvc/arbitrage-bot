@@ -22,6 +22,11 @@ class RebalanceActionService:
     def execute(self, plan: RebalancePlan) -> RebalanceExecutionResult:
         if plan.action not in {"paired_only", "paired_and_deposit"}:
             raise ValueError(f"Unknown rebalance action: {plan.action}")
+        wrapped_native_deposit = getattr(
+            self.rpc,
+            "is_wrapped_native_deposit_token",
+            lambda: False,
+        )()
 
         deposit_token_price_usd = (
             self.resolve_deposit_token_price_usd_fn() if plan.requires_deposit_price_usd else None
@@ -41,11 +46,23 @@ class RebalanceActionService:
         withdraw_for_rebalance = getattr(self.exchange, "withdraw_token_from_binance", None)
         if withdraw_for_rebalance is None:
             withdraw_for_rebalance = self.exchange.withdraw_for_rebalance
-        withdraw_for_rebalance(
+        native_balance_before = self.rpc.get_native_gas_balance() if wrapped_native_deposit else None
+        withdraw_result = withdraw_for_rebalance(
             deposit_or_paired="deposit",
             wallet_balance=plan.wallet_balance_token,
             max_deposit_amnt=plan.max_deposit_amnt,
         )
+        if getattr(withdraw_result, "submitted", False) and wrapped_native_deposit:
+            sync_result = self.rpc.execute_sync_wrapped_native_deposit(
+                native_balance_before_with_decimals=native_balance_before,
+                wait_for_incoming=True,
+            )
+            if not sync_result.submitted:
+                return RebalanceExecutionResult(
+                    action="paired_and_deposit",
+                    reason=f"deposit_sync_failed:{sync_result.reason}",
+                    submitted=False,
+                )
         return RebalanceExecutionResult(
             action="paired_and_deposit",
             reason="full_rebalanced",

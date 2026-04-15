@@ -307,7 +307,7 @@ class ArbBot:
     def execute_trade(self, plan: TradePlanDecision):
         execution_input = TradeExecutionInput(
             configured_amount=self.config.deposit_token_amount,
-            wallet_deposit_with_decimals=int(self.rpcClient.get_balance("deposit")),
+            wallet_deposit_with_decimals=self._get_wallet_deposit_balance_with_decimals(),
             deposit_token_decimals=self.rpcClient.deposit_token_decimals,
             deposit_token_name=self.exchange.deposit_token_name,
             expected_discrepancy_pct=plan.market.signed_discrepancy_vs_spot,
@@ -344,6 +344,7 @@ class ArbBot:
                 rpc=self.rpcClient,
                 exchange=self.exchange,
                 action_service=self._get_capital_sync_action_service(),
+                sync_wrapped_native_deposit_fn=lambda: self._sync_wrapped_native_deposit_if_needed(),
                 resolve_deposit_token_price_usd_fn=self._get_deposit_token_price_usd,
                 get_target_usd_fn=lambda: self.max_deposit_amnt,
                 is_stable_token_fn=self._is_stable_token,
@@ -354,6 +355,7 @@ class ArbBot:
             service.rpc = self.rpcClient
             service.exchange = self.exchange
             service.action_service = self._get_capital_sync_action_service()
+            service.sync_wrapped_native_deposit_fn = lambda: self._sync_wrapped_native_deposit_if_needed()
             service.resolve_deposit_token_price_usd_fn = self._get_deposit_token_price_usd
             service.get_target_usd_fn = lambda: self.max_deposit_amnt
             service.is_stable_token_fn = self._is_stable_token
@@ -378,6 +380,7 @@ class ArbBot:
                 rpc=self.rpcClient,
                 exchange=self.exchange,
                 reserve_recovery_action_service=self._get_reserve_recovery_action_service(),
+                sync_wrapped_native_deposit_fn=lambda: self._sync_wrapped_native_deposit_if_needed(),
                 min_deposit_wallet_to_rebalance=self.config.min_deposit_wallet_to_rebalance,
                 min_paired_pct_binance=self.config.min_paired_pct_binance,
             )
@@ -386,6 +389,7 @@ class ArbBot:
             service.rpc = self.rpcClient
             service.exchange = self.exchange
             service.reserve_recovery_action_service = self._get_reserve_recovery_action_service()
+            service.sync_wrapped_native_deposit_fn = lambda: self._sync_wrapped_native_deposit_if_needed()
             service.min_deposit_wallet_to_rebalance = self.config.min_deposit_wallet_to_rebalance
             service.min_paired_pct_binance = self.config.min_paired_pct_binance
         return service
@@ -493,9 +497,7 @@ class ArbBot:
             service = TradingStepOrchestrator(
                 maybe_run_hourly_capital_sync_fn=self._maybe_run_hourly_capital_sync,
                 pre_trade_fn=self.pre_trade_things,
-                get_wallet_deposit_balance_with_decimals_fn=lambda: self.rpcClient.get_balance(
-                    "deposit"
-                ),
+                get_wallet_deposit_balance_with_decimals_fn=lambda: self._get_wallet_deposit_balance_with_decimals(),
                 build_trade_plan_fn=self.build_trade_plan,
                 execute_trade_fn=self.execute_trade,
             )
@@ -504,7 +506,7 @@ class ArbBot:
             service.maybe_run_hourly_capital_sync_fn = self._maybe_run_hourly_capital_sync
             service.pre_trade_fn = self.pre_trade_things
             service.get_wallet_deposit_balance_with_decimals_fn = (
-                lambda: self.rpcClient.get_balance("deposit")
+                lambda: self._get_wallet_deposit_balance_with_decimals()
             )
             service.build_trade_plan_fn = self.build_trade_plan
             service.execute_trade_fn = self.execute_trade
@@ -568,7 +570,7 @@ class ArbBot:
         return service
 
     def _ensure_wallet_deposit_minimum(self) -> bool:
-        wallet_deposit = self.rpcClient.get_balance("deposit") / 10**self.rpcClient.deposit_token_decimals
+        wallet_deposit = self._get_wallet_deposit_balance_with_decimals() / 10**self.rpcClient.deposit_token_decimals
         lp_balance = (
             0.0
             if wallet_deposit >= self.config.test_deposit_token_amount
@@ -725,6 +727,7 @@ class ArbBot:
         if service is None:
             service = ResetStateActionService(
                 top_up_gas_fn=self.get_more_gas_if_needed,
+                sync_wrapped_native_deposit_fn=lambda: self._sync_wrapped_native_deposit_if_needed(),
                 unwind_lp_fn=self._unwind_lp_if_needed,
                 hedge_spot_fn=self._maybe_hedge_spot_position,
                 ensure_reserves_state_fn=self._ensure_reserves_state,
@@ -732,6 +735,7 @@ class ArbBot:
             self.reset_state_action_service = service
         else:
             service.top_up_gas_fn = self.get_more_gas_if_needed
+            service.sync_wrapped_native_deposit_fn = lambda: self._sync_wrapped_native_deposit_if_needed()
             service.unwind_lp_fn = self._unwind_lp_if_needed
             service.hedge_spot_fn = self._maybe_hedge_spot_position
             service.ensure_reserves_state_fn = self._ensure_reserves_state
@@ -798,7 +802,7 @@ class ArbBot:
         )
 
     def rebalance(self, only_deposit: bool = False):
-        wallet_balance = self.rpcClient.get_balance("deposit") / 10**self.rpcClient.deposit_token_decimals
+        wallet_balance = self._get_wallet_deposit_balance_with_decimals() / 10**self.rpcClient.deposit_token_decimals
         snapshot = RebalanceSnapshot(
             only_deposit=only_deposit,
             is_stable_deposit_token=self._is_stable_token(self.exchange.deposit_token_name),
@@ -819,12 +823,44 @@ class ArbBot:
         return self._get_reserve_state_orchestrator().run()
 
     def reset_state(self):
+        should_skip_gas_topup = getattr(
+            self.rpcClient,
+            "should_skip_gas_topup",
+            lambda: self.rpcClient.is_wrapped_native_paired_token(),
+        )()
+        should_sync_wrapped_native_deposit = getattr(
+            self.rpcClient,
+            "is_wrapped_native_deposit_token",
+            lambda: False,
+        )()
         snapshot = ResetStateSnapshot(
-            is_wrapped_native_paired_token=self.rpcClient.is_wrapped_native_paired_token()
+            should_skip_gas_topup=should_skip_gas_topup,
+            should_sync_wrapped_native_deposit=should_sync_wrapped_native_deposit,
         )
         plan = plan_reset_state(snapshot)
         result = self._get_reset_state_action_service().execute(plan)
         return result.state
+
+    def _sync_wrapped_native_deposit_if_needed(
+        self,
+        *,
+        wait_for_incoming: bool = False,
+        native_balance_before_with_decimals: int | None = None,
+    ):
+        wrapped_native_deposit = getattr(
+            self.rpcClient,
+            "is_wrapped_native_deposit_token",
+            lambda: False,
+        )()
+        if not wrapped_native_deposit:
+            return None
+        return self.rpcClient.execute_sync_wrapped_native_deposit(
+            native_balance_before_with_decimals=native_balance_before_with_decimals,
+            wait_for_incoming=wait_for_incoming,
+        )
+
+    def _get_wallet_deposit_balance_with_decimals(self) -> int:
+        return int(self.rpcClient.get_balance("deposit"))
 
     def check_trading_possibility(self, pool_price, binance_price) -> float:
         net_sell = compute_net_sell_price(

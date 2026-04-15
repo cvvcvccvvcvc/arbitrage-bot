@@ -6,6 +6,7 @@ from decimal import Decimal, ROUND_DOWN
 
 from adapters.chain.evm.models import (
     ExcessDepositTransferPlan,
+    NativeWrapPlan,
     NativeTokenTransferPlan,
     TradeOutcomeMetrics,
     WalletTokenTransferPlan,
@@ -242,6 +243,55 @@ def plan_native_token_transfer_to_exchange(
         balance_in_deposit=float(balance_in_deposit),
         reserve_in_deposit=float(reserve_in_deposit),
         min_transfer_token=float(min_transfer_token),
+    )
+
+
+def plan_wrap_native_surplus(
+    *,
+    native_balance_with_decimals: int,
+    token_decimals: int,
+    reserve_token: float,
+) -> NativeWrapPlan:
+    """
+    Plan wrapping native-token surplus into wrapped deposit token while keeping gas reserve.
+    """
+    native_balance = int(max(native_balance_with_decimals, 0))
+    scale = Decimal(10) ** token_decimals
+    balance_token_dec = Decimal(native_balance) / scale
+    reserve_token_dec = Decimal(str(reserve_token))
+    amount_token_dec = balance_token_dec - reserve_token_dec
+
+    if amount_token_dec <= 0:
+        return NativeWrapPlan(
+            action="skip",
+            reason="within_reserve",
+            amount_with_decimals=0,
+            amount_token=0.0,
+            balance_token=float(balance_token_dec),
+            reserve_token=float(reserve_token),
+        )
+
+    amount_with_decimals = int(
+        (amount_token_dec * scale).to_integral_value(rounding=ROUND_DOWN)
+    )
+    if amount_with_decimals <= 0:
+        return NativeWrapPlan(
+            action="skip",
+            reason="zero_after_rounding",
+            amount_with_decimals=0,
+            amount_token=0.0,
+            balance_token=float(balance_token_dec),
+            reserve_token=float(reserve_token),
+        )
+
+    final_amount_token = Decimal(amount_with_decimals) / scale
+    return NativeWrapPlan(
+        action="wrap",
+        reason="ok",
+        amount_with_decimals=amount_with_decimals,
+        amount_token=float(final_amount_token),
+        balance_token=float(balance_token_dec),
+        reserve_token=float(reserve_token),
     )
 
 

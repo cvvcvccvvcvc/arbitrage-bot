@@ -9,17 +9,55 @@ from loguru import logger
 from adapters.chain.evm.planner import (
     plan_excess_deposit_transfer,
     plan_native_token_transfer_to_exchange,
+    plan_wrap_native_surplus,
     plan_wallet_token_transfer_to_exchange,
 )
 from app.ports.rpc_models import (
     DepositToBinanceExecutionResult,
     ExcessDepositTransferExecutionResult,
+    WrappedNativeDepositSyncExecutionResult,
 )
 
 
 class RpcWalletTransferExecutor:
     STABLE_DEPOSIT_TOKENS = {"USDT", "USDC"}
     MIN_TRANSFER_NOTIONAL_USD = 2.0
+
+    def _send_native_to_exchange(self, amount_with_decimals: int):
+        tx = {
+            "from": self.MY_ADDRESS,
+            "to": self.DEPOSIT_ADDRESS,
+            "value": int(amount_with_decimals),
+            "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending"),
+            "chainId": self.CHAIN_ID,
+            "gasPrice": self.w3.eth.gas_price,
+        }
+
+        gas_est = self.w3.eth.estimate_gas(tx)
+        tx["gas"] = int(gas_est * 1.5)
+
+        tx_hash = self._send_with_nonce_retry(tx)
+        return self.wait_for_inclusion(tx_hash)
+
+    def _wait_for_incoming_native_balance(
+        self,
+        *,
+        native_balance_before_with_decimals: int,
+        timeout_sec: int,
+        poll_sec: int,
+    ) -> tuple[int, bool]:
+        native_balance_after = self.get_native_gas_balance()
+        if native_balance_after > native_balance_before_with_decimals:
+            return native_balance_after, True
+
+        deadline = time.time() + max(timeout_sec, 0)
+        while time.time() < deadline:
+            time.sleep(max(poll_sec, 0))
+            native_balance_after = self.get_native_gas_balance()
+            if native_balance_after > native_balance_before_with_decimals:
+                return native_balance_after, True
+
+        return native_balance_after, False
 
     def _resolve_min_notional_in_deposit(self, deposit_token_price_usd: float | None) -> float:
         deposit_token_name = str(self.deposit_token_name).upper()
@@ -41,6 +79,78 @@ class RpcWalletTransferExecutor:
 
         # Planner threshold is in deposit-token units, so convert target USD notional to deposit units.
         return float(self.MIN_TRANSFER_NOTIONAL_USD / price_usd)
+
+    def execute_sync_wrapped_native_deposit(
+        self,
+        *,
+        native_balance_before_with_decimals: int | None = None,
+        wait_for_incoming: bool = False,
+        timeout_sec: int = 120,
+        poll_sec: int = 2,
+    ) -> WrappedNativeDepositSyncExecutionResult:
+        if not self.is_wrapped_native_deposit_token():
+            return WrappedNativeDepositSyncExecutionResult(
+                action="skip",
+                reason="unsupported_asset",
+                submitted=False,
+                amount_with_decimals=0,
+                amount_token=0.0,
+                waited_for_incoming=False,
+                raw=None,
+            )
+
+        waited_for_incoming = False
+        incoming_observed = False
+        native_balance_with_decimals = self.get_native_gas_balance()
+        if wait_for_incoming and native_balance_before_with_decimals is not None:
+            waited_for_incoming = True
+            native_balance_with_decimals, incoming_observed = self._wait_for_incoming_native_balance(
+                native_balance_before_with_decimals=native_balance_before_with_decimals,
+                timeout_sec=timeout_sec,
+                poll_sec=poll_sec,
+            )
+
+        plan = plan_wrap_native_surplus(
+            native_balance_with_decimals=native_balance_with_decimals,
+            token_decimals=self.deposit_token_decimals,
+            reserve_token=self.native_gas_reserve,
+        )
+        if plan.action != "wrap":
+            reason = plan.reason
+            if (
+                waited_for_incoming
+                and not incoming_observed
+                and native_balance_before_with_decimals is not None
+                and native_balance_with_decimals <= native_balance_before_with_decimals
+            ):
+                reason = "incoming_not_observed"
+            return WrappedNativeDepositSyncExecutionResult(
+                action=plan.action,
+                reason=reason,
+                submitted=False,
+                amount_with_decimals=0,
+                amount_token=0.0,
+                waited_for_incoming=waited_for_incoming,
+                raw=None,
+            )
+
+        func = self.deposit_token_contract.functions.deposit()
+        receipt = self._build_sign_send(
+            func,
+            tx_overrides={"value": int(plan.amount_with_decimals)},
+        )
+        logger.info(
+            f"Wrapped {plan.amount_token:.6f} native {self.deposit_token_name} into deposit token"
+        )
+        return WrappedNativeDepositSyncExecutionResult(
+            action="wrap",
+            reason=plan.reason,
+            submitted=True,
+            amount_with_decimals=int(plan.amount_with_decimals),
+            amount_token=float(plan.amount_token),
+            waited_for_incoming=waited_for_incoming,
+            raw=receipt,
+        )
 
     def execute_deposit_to_binance(
         self,
@@ -108,20 +218,7 @@ class RpcWalletTransferExecutor:
                 )
 
             time.sleep(2)
-            tx = {
-                "from": self.MY_ADDRESS,
-                "to": self.DEPOSIT_ADDRESS,
-                "value": int(native_plan.amount_with_decimals),
-                "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending"),
-                "chainId": self.CHAIN_ID,
-                "gasPrice": self.w3.eth.gas_price,
-            }
-
-            gas_est = self.w3.eth.estimate_gas(tx)
-            tx["gas"] = int(gas_est * 1.5)
-
-            tx_hash = self._send_with_nonce_retry(tx)
-            receipt = self.wait_for_inclusion(tx_hash)
+            receipt = self._send_native_to_exchange(native_plan.amount_with_decimals)
 
             logger.info(f"Sent {native_plan.amount_token:.6f} S to Binance")
             return DepositToBinanceExecutionResult(
@@ -252,6 +349,27 @@ class RpcWalletTransferExecutor:
                 action=plan.action,
                 reason=plan.reason,
                 submitted=False,
+                amount_with_decimals=plan.amount_with_decimals,
+                sent_usd=plan.sent_usd,
+                wallet_usd=plan.wallet_usd,
+                effective_max_usd=plan.effective_max_usd,
+                threshold_usd=plan.threshold_usd,
+                token_price_usd=plan.token_price_usd,
+            )
+
+        if self.is_wrapped_native_deposit_token():
+            unwrap_func = self.deposit_token_contract.functions.withdraw(plan.amount_with_decimals)
+            _ = self._build_sign_send(unwrap_func)
+            _ = self._send_native_to_exchange(plan.amount_with_decimals)
+            logger.info(
+                f"[Capital Policy] Sent {plan.sent_usd:.2f} native {self.deposit_token_name} excess to Binance "
+                f"(wallet: {plan.wallet_usd:.2f}, policy: {plan.effective_max_usd:.2f}, "
+                f"threshold: {threshold_usd:.2f}, flush_tail={flush_tail_below_threshold})"
+            )
+            return ExcessDepositTransferExecutionResult(
+                action=plan.action,
+                reason=plan.reason,
+                submitted=True,
                 amount_with_decimals=plan.amount_with_decimals,
                 sent_usd=plan.sent_usd,
                 wallet_usd=plan.wallet_usd,

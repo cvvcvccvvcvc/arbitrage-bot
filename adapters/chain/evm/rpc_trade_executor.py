@@ -172,5 +172,8 @@ class RpcTradeExecutor:
             retry_delay=retry_delay,
         )
 
-    def _build_sign_send(self, func_tx):
-        return self._get_tx_sender().build_sign_send(func_tx)
+    def _build_sign_send(self, func_tx, *, tx_overrides=None):
+        return self._get_tx_sender().build_sign_send(
+            func_tx,
+            tx_overrides=tx_overrides,
+        )

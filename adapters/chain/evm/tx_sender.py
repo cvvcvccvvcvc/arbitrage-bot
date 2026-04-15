@@ -96,7 +96,7 @@ class EvmTxSender:
                 else:
                     raise
 
-    def build_sign_send(self, func_tx):
+    def build_sign_send(self, func_tx, *, tx_overrides=None):
         tx_dict = {
             "from": self.sender_address,
             "nonce": self.w3.eth.get_transaction_count(self.sender_address, "pending"),
@@ -104,6 +104,8 @@ class EvmTxSender:
             "chainId": self.chain_id,
             "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price,
         }
+        if tx_overrides:
+            tx_dict.update(tx_overrides)
 
         tx = func_tx.build_transaction(tx_dict)
 

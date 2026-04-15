@@ -94,6 +94,7 @@ def wire_runtime_services(
         rpc=bot.rpcClient,
         exchange=bot.exchange,
         action_service=bot.capital_sync_action_service,
+        sync_wrapped_native_deposit_fn=lambda: bot._sync_wrapped_native_deposit_if_needed(),
         resolve_deposit_token_price_usd_fn=bot._get_deposit_token_price_usd,
         get_target_usd_fn=lambda: bot.max_deposit_amnt,
         is_stable_token_fn=bot._is_stable_token,
@@ -106,11 +107,13 @@ def wire_runtime_services(
         rpc=bot.rpcClient,
         exchange=bot.exchange,
         reserve_recovery_action_service=bot.reserve_recovery_action_service,
+        sync_wrapped_native_deposit_fn=lambda: bot._sync_wrapped_native_deposit_if_needed(),
         min_deposit_wallet_to_rebalance=bot.config.min_deposit_wallet_to_rebalance,
         min_paired_pct_binance=bot.config.min_paired_pct_binance,
     )
     bot.reset_state_action_service = ResetStateActionService(
         top_up_gas_fn=bot.get_more_gas_if_needed,
+        sync_wrapped_native_deposit_fn=lambda: bot._sync_wrapped_native_deposit_if_needed(),
         unwind_lp_fn=bot._unwind_lp_if_needed,
         hedge_spot_fn=bot._maybe_hedge_spot_position,
         ensure_reserves_state_fn=bot._ensure_reserves_state,
@@ -156,7 +159,7 @@ def wire_runtime_services(
     bot.trading_step_orchestrator = TradingStepOrchestrator(
         maybe_run_hourly_capital_sync_fn=bot._maybe_run_hourly_capital_sync,
         pre_trade_fn=bot.pre_trade_things,
-        get_wallet_deposit_balance_with_decimals_fn=lambda: bot.rpcClient.get_balance("deposit"),
+        get_wallet_deposit_balance_with_decimals_fn=lambda: bot._get_wallet_deposit_balance_with_decimals(),
         build_trade_plan_fn=bot.build_trade_plan,
         execute_trade_fn=bot.execute_trade,
     )

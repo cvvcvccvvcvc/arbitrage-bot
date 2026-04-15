@@ -13,8 +13,10 @@ class ResetStateActionService:
         unwind_lp_fn,
         hedge_spot_fn,
         ensure_reserves_state_fn,
+        sync_wrapped_native_deposit_fn=None,
     ):
         self.top_up_gas_fn = top_up_gas_fn
+        self.sync_wrapped_native_deposit_fn = sync_wrapped_native_deposit_fn or (lambda: None)
         self.unwind_lp_fn = unwind_lp_fn
         self.hedge_spot_fn = hedge_spot_fn
         self.ensure_reserves_state_fn = ensure_reserves_state_fn
@@ -22,6 +24,9 @@ class ResetStateActionService:
     def execute(self, plan: ResetStatePlan) -> ResetStateExecutionResult:
         if plan.action != "run":
             raise ValueError(f"Unknown reset-state action: {plan.action}")
+
+        if plan.should_sync_wrapped_native_deposit:
+            self.sync_wrapped_native_deposit_fn()
 
         if plan.should_top_up_gas:
             self.top_up_gas_fn()
@@ -50,4 +55,3 @@ class ResetStateActionService:
             submitted=state == "ok",
             state=state,
         )
-
