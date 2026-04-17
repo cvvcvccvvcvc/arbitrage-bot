@@ -8,6 +8,7 @@ from app.ports.rpc_models import (
     ApproveDepositTokenExecutionResult,
     DepositToBinanceExecutionResult,
     ExcessDepositTransferExecutionResult,
+    WrappedNativeDepositSyncExecutionResult,
 )
 from app.models.trade_runtime import TradeInfo
 
@@ -47,6 +48,10 @@ class RpcReadPort(Protocol):
 
     def is_wrapped_native_paired_token(self) -> bool: ...
 
+    def is_wrapped_native_deposit_token(self) -> bool: ...
+
+    def should_skip_gas_topup(self) -> bool: ...
+
 
 @runtime_checkable
 class RpcActionPort(Protocol):
@@ -83,6 +88,15 @@ class RpcActionPort(Protocol):
     def execute_approve_deposit_token(self, amount=None) -> ApproveDepositTokenExecutionResult: ...
 
     def approve_deposit_token(self, amount=None) -> ApproveDepositTokenExecutionResult: ...
+
+    def execute_sync_wrapped_native_deposit(
+        self,
+        *,
+        native_balance_before_with_decimals: int | None = None,
+        wait_for_incoming: bool = False,
+        timeout_sec: int = 120,
+        poll_sec: int = 2,
+    ) -> WrappedNativeDepositSyncExecutionResult: ...
 
     def withdraw_lp(self, lp_amount_with_decimals): ...
 

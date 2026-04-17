@@ -18,17 +18,21 @@ class CapitalSyncOrchestrator:
         resolve_deposit_token_price_usd_fn,
         get_target_usd_fn,
         is_stable_token_fn,
+        sync_wrapped_native_deposit_fn=None,
         deadband_usd: float = 100.0,
     ):
         self.rpc = rpc
         self.exchange = exchange
         self.action_service = action_service
+        self.sync_wrapped_native_deposit_fn = sync_wrapped_native_deposit_fn
         self.resolve_deposit_token_price_usd_fn = resolve_deposit_token_price_usd_fn
         self.get_target_usd_fn = get_target_usd_fn
         self.is_stable_token_fn = is_stable_token_fn
         self.deadband_usd = deadband_usd
 
     def run(self) -> None:
+        if self.sync_wrapped_native_deposit_fn is not None:
+            self.sync_wrapped_native_deposit_fn()
         deposit_price_usd = self.resolve_deposit_token_price_usd_fn()
         wallet_balance = self.rpc.get_balance("deposit") / 10**self.rpc.deposit_token_decimals
         snapshot = CapitalSyncSnapshot(

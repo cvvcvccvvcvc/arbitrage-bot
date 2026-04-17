@@ -80,3 +80,17 @@ class NativeTokenTransferPlan:
     balance_in_deposit: float
     reserve_in_deposit: float
     min_transfer_token: float
+
+
+@dataclass(frozen=True)
+class NativeWrapPlan:
+    """
+    Pure decision for wrapping native gas-token surplus into wrapped deposit token.
+    """
+
+    action: str
+    reason: str
+    amount_with_decimals: int
+    amount_token: float
+    balance_token: float
+    reserve_token: float

@@ -35,6 +35,8 @@ class rpcClient(RpcReadService, RpcActionService):
         self.deposit_token_name = config.deposit_token_name
         self.paired_token_name = config.paired_token_name
         self.CHAIN_ID = config.CHAIN_ID
+        self.wrapped_native_deposit = bool(getattr(config, "wrapped_native_deposit", False))
+        self.native_gas_reserve = float(getattr(config, "native_gas_reserve", 0.0))
 
         logger.info("Loading  ABIs...")
         with open(self.vault_abi_path, "r") as f:

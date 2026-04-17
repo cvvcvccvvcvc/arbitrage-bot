@@ -6,6 +6,8 @@ trade_logs/*
 .DS_Store
 docs/*
 tests/*
+!tests/conftest.py
+!tests/test_wrapped_native_deposit.py
 agent_docs/*
 .claude/*
 .pytest_cache/*

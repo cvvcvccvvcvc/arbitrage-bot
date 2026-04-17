@@ -50,6 +50,9 @@ class BotConfig:
     paired_token_decimals: int
     skip_vol_check: bool = False
     enable_action_execution: bool = False
+    wrapped_native_deposit: bool = False
+    native_gas_reserve: float = 0.0
+    exchange_deposit_token_reserve: float = 0.0
 
 
 def load_bot_config() -> BotConfig:

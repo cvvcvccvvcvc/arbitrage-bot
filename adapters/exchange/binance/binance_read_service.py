@@ -17,6 +17,9 @@ class BinanceReadService:
         self.network = config.network
         self.symbol = config.symbol
         self.futures_symbol = config.futures_symbol
+        self.exchange_deposit_token_reserve = float(
+            getattr(config, "exchange_deposit_token_reserve", 0.0)
+        )
 
         additional_pair = getattr(config, "additional_pair", False)
         if additional_pair:
@@ -65,7 +68,11 @@ class BinanceReadService:
         )
 
         if spot_or_futures == "spot":
-            return float(self.gateway.get_asset_balance(asset=asset_name)["free"])
+            balance = float(self.gateway.get_asset_balance(asset=asset_name)["free"])
+            exchange_reserve = float(getattr(self, "exchange_deposit_token_reserve", 0.0))
+            if deposit_or_paired == "deposit" and exchange_reserve > 0:
+                balance = max(0.0, balance - exchange_reserve)
+            return balance
 
         if spot_or_futures == "futures":
             futures_positions = self.gateway.futures_position_information()

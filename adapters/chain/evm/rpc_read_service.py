@@ -38,6 +38,12 @@ class RpcReadService:
         paired_address = str(getattr(self, "paired_token_adress", "")).lower()
         return paired_address == self.WRAPPED_NATIVE_SPECIAL_PAIRED.lower()
 
+    def is_wrapped_native_deposit_token(self) -> bool:
+        return bool(getattr(self, "wrapped_native_deposit", False))
+
+    def should_skip_gas_topup(self) -> bool:
+        return self.is_wrapped_native_paired_token() or self.is_wrapped_native_deposit_token()
+
     def get_price(self):  # NOT GENERAL
         sqrtPrice = self.pool_contract.functions.globalState().call()[0]
         # NOT GENERAL!!!

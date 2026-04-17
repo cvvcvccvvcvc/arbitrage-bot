@@ -161,3 +161,21 @@ def test_wait_for_inclusion_times_out():
         sender.wait_for_inclusion(b"\x01" * 32, timeout=3, poll=1)
 
     assert clock["sleeps"] == 3
+
+
+def test_build_sign_send_applies_tx_overrides():
+    w3 = MagicMock()
+    signed = _Signed(hash_val=b"\xaa" * 32)
+    w3.eth.account.sign_transaction.return_value = signed
+    w3.eth.send_raw_transaction.return_value = b"\xbb" * 32
+    w3.eth.get_transaction_receipt.return_value = SimpleNamespace(blockNumber=123, status=1)
+    w3.eth.get_transaction_count.return_value = 9
+    w3.eth.generate_gas_price.return_value = 1
+    w3.eth.estimate_gas.return_value = 21_000
+    sender = _make_sender(w3)
+
+    receipt = sender.build_sign_send(_FuncTx(), tx_overrides={"value": 42})
+
+    assert receipt.status == 1
+    tx_sent = w3.eth.account.sign_transaction.call_args[0][0]
+    assert tx_sent["value"] == 42

@@ -53,3 +53,18 @@ class ApproveDepositTokenExecutionResult:
     amount_with_decimals: int
     amount_token: float
     raw: Any | None
+
+
+@dataclass(frozen=True)
+class WrappedNativeDepositSyncExecutionResult:
+    """
+    Effectful execution result for syncing native gas balance into wrapped deposit token.
+    """
+
+    action: str
+    reason: str
+    submitted: bool
+    amount_with_decimals: int
+    amount_token: float
+    waited_for_incoming: bool
+    raw: Any | None

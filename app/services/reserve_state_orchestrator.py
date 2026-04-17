@@ -17,14 +17,18 @@ class ReserveStateOrchestrator:
         reserve_recovery_action_service,
         min_deposit_wallet_to_rebalance: float,
         min_paired_pct_binance: float,
+        sync_wrapped_native_deposit_fn=None,
     ):
         self.rpc = rpc
         self.exchange = exchange
         self.reserve_recovery_action_service = reserve_recovery_action_service
+        self.sync_wrapped_native_deposit_fn = sync_wrapped_native_deposit_fn
         self.min_deposit_wallet_to_rebalance = min_deposit_wallet_to_rebalance
         self.min_paired_pct_binance = min_paired_pct_binance
 
     def run(self) -> str | bool:
+        if self.sync_wrapped_native_deposit_fn is not None:
+            self.sync_wrapped_native_deposit_fn()
         _ = self.exchange.get_balance("deposit", spot_or_futures="spot")
         paired_balance = self.exchange.get_balance("paired")
         deposit_balance_wallet = (
