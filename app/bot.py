@@ -61,8 +61,8 @@ from domain.planners.vault_slots import plan_vault_slot_readiness
 
 VAULT_SLOT_SCAN_MAX = 200
 VAULT_SLOT_REDISCOVERY_INTERVAL_SEC = 300
-CAPITAL_SYNC_INTERVAL_SEC = 3600
-CAPITAL_SYNC_DEADBAND_USD = 500.0
+CAPITAL_SYNC_MIN_INTERVAL_SEC = 1200
+CAPITAL_SYNC_DEADBAND_USD = 495.0
 DEPOSIT_RATIO_SLEEP_SEC = 3600
 REBALANCE_RETRY_SLEEP_SEC = 120
 MIN_LP_BALANCE_WITH_DECIMALS = 0.01
@@ -267,10 +267,16 @@ class ArbBot:
 
     def _run_capital_control(self) -> None:
         try:
+            policy_updated = False
             check_for_updates = getattr(self.capital_policy, "check_for_updates", None)
             if callable(check_for_updates):
-                check_for_updates()
+                policy_updated = bool(check_for_updates())
+            now = time.time()
+            last_sync_time = float(getattr(self, "_last_capital_sync_time", 0.0))
+            if not policy_updated and now - last_sync_time < CAPITAL_SYNC_MIN_INTERVAL_SEC:
+                return
             result = self._run_hourly_capital_sync()
+            self._last_capital_sync_time = time.time()
             if getattr(result, "submitted", False):
                 self.balance_state = "changed"
         except Exception as e:

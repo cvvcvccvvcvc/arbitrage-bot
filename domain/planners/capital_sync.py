@@ -9,7 +9,7 @@ def plan_capital_sync(snapshot: CapitalSyncSnapshot) -> CapitalSyncPlan:
     wallet_usd = snapshot.wallet_balance_token * snapshot.deposit_price_usd
     delta_usd = wallet_usd - snapshot.target_usd
 
-    if delta_usd > snapshot.deadband_usd or (
+    if delta_usd >= snapshot.deadband_usd or (
         snapshot.target_usd == 0 and wallet_usd > 0
     ):
         return CapitalSyncPlan(
@@ -25,7 +25,7 @@ def plan_capital_sync(snapshot: CapitalSyncSnapshot) -> CapitalSyncPlan:
             flush_tail_below_threshold=True,
         )
 
-    if delta_usd < -snapshot.deadband_usd:
+    if delta_usd <= -snapshot.deadband_usd:
         return CapitalSyncPlan(
             action="withdraw_from_exchange",
             reason="below_target",
@@ -51,4 +51,3 @@ def plan_capital_sync(snapshot: CapitalSyncSnapshot) -> CapitalSyncPlan:
         is_stable_deposit_token=snapshot.is_stable_deposit_token,
         flush_tail_below_threshold=True,
     )
-

@@ -36,7 +36,7 @@ def test_step_sets_long_wait_when_planning_raises():
 
 
 def test_run_capital_control_refreshes_policy_and_marks_changed_after_money_move():
-    policy = SimpleNamespace(check_for_updates=MagicMock())
+    policy = SimpleNamespace(check_for_updates=MagicMock(return_value=True))
     bot = ArbBot.__new__(ArbBot)
     bot.capital_policy = policy
     bot.balance_state = "ok"
@@ -47,6 +47,45 @@ def test_run_capital_control_refreshes_policy_and_marks_changed_after_money_move
     policy.check_for_updates.assert_called_once_with()
     bot._run_hourly_capital_sync.assert_called_once_with()
     assert bot.balance_state == "changed"
+
+
+def test_run_capital_control_skips_full_sync_inside_min_interval_without_policy_update():
+    policy = SimpleNamespace(check_for_updates=MagicMock(return_value=False))
+    bot = ArbBot.__new__(ArbBot)
+    bot.capital_policy = policy
+    bot._last_capital_sync_time = time.time()
+    bot._run_hourly_capital_sync = MagicMock()
+
+    bot._run_capital_control()
+
+    policy.check_for_updates.assert_called_once_with()
+    bot._run_hourly_capital_sync.assert_not_called()
+
+
+def test_run_capital_control_runs_full_sync_when_min_interval_elapsed():
+    policy = SimpleNamespace(check_for_updates=MagicMock(return_value=False))
+    bot = ArbBot.__new__(ArbBot)
+    bot.capital_policy = policy
+    bot._last_capital_sync_time = time.time() - (20 * 60 + 1)
+    bot._run_hourly_capital_sync = MagicMock(return_value=SimpleNamespace(submitted=False))
+
+    bot._run_capital_control()
+
+    policy.check_for_updates.assert_called_once_with()
+    bot._run_hourly_capital_sync.assert_called_once_with()
+
+
+def test_run_capital_control_runs_full_sync_immediately_when_policy_changes():
+    policy = SimpleNamespace(check_for_updates=MagicMock(return_value=True))
+    bot = ArbBot.__new__(ArbBot)
+    bot.capital_policy = policy
+    bot._last_capital_sync_time = time.time()
+    bot._run_hourly_capital_sync = MagicMock(return_value=SimpleNamespace(submitted=False))
+
+    bot._run_capital_control()
+
+    policy.check_for_updates.assert_called_once_with()
+    bot._run_hourly_capital_sync.assert_called_once_with()
 
 
 def test_sleep_with_capital_control_runs_heartbeat_syncs():
@@ -181,7 +220,7 @@ def test_hourly_capital_sync_sends_excess_with_none_price_for_stable_deposit():
         sent_usd=700.0,
         wallet_usd=1700.0,
         effective_max_usd=1000.0,
-        threshold_usd=500.0,
+        threshold_usd=495.0,
         token_price_usd=1.0,
     )
     execute_excess = MagicMock(return_value=transfer_result)
@@ -196,7 +235,7 @@ def test_hourly_capital_sync_sends_excess_with_none_price_for_stable_deposit():
     execute_excess.assert_called_once_with(
         max_deposit_amnt=1000.0,
         deposit_token_price_usd=None,
-        threshold_usd=500.0,
+        threshold_usd=495.0,
         flush_tail_below_threshold=True,
     )
     bot.exchange.withdraw_for_policy_sync.assert_not_called()
@@ -229,8 +268,8 @@ def test_hourly_capital_sync_withdraws_when_wallet_below_target():
         deposit_or_paired="deposit",
         wallet_balance=400.0,
         target_usd=1000.0,
-        deadband_usd=500.0,
-        min_withdraw_usd=500.0,
+        deadband_usd=495.0,
+        min_withdraw_usd=495.0,
     )
     bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
 
