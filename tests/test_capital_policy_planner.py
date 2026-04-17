@@ -26,27 +26,27 @@ def test_already_disabled_is_skipped():
         update_threshold=0.1,
     )
     assert decision.action == "skip"
-    assert decision.reason == "already_disabled"
+    assert decision.reason == "unchanged"
 
 
-def test_change_above_threshold_applies():
+def test_any_non_zero_change_applies():
     decision = plan_capital_policy_update(
         current_target=1000.0,
         new_target=1300.0,
         update_threshold=0.1,
     )
     assert decision.action == "apply"
-    assert decision.reason == "change_above_threshold"
+    assert decision.reason == "target_changed"
 
 
-def test_change_below_threshold_is_skipped():
+def test_small_change_still_applies():
     decision = plan_capital_policy_update(
         current_target=1000.0,
         new_target=1050.0,
         update_threshold=0.1,
     )
-    assert decision.action == "skip"
-    assert decision.reason == "change_below_threshold"
+    assert decision.action == "apply"
+    assert decision.reason == "target_changed"
 
 
 def test_reenable_from_zero_applies():
@@ -57,3 +57,13 @@ def test_reenable_from_zero_applies():
     )
     assert decision.action == "apply"
     assert decision.change_pct == 100.0
+
+
+def test_same_target_is_skipped():
+    decision = plan_capital_policy_update(
+        current_target=500.0,
+        new_target=500.0,
+        update_threshold=0.1,
+    )
+    assert decision.action == "skip"
+    assert decision.reason == "unchanged"

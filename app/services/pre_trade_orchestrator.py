@@ -24,7 +24,6 @@ class PreTradeOrchestrator:
         *,
         get_balance_state_fn: Callable[[], str | bool | None],
         set_balance_state_fn: Callable[[str | bool | None], None],
-        capital_policy_updated_fn: Callable[[], bool],
         run_volatility_gate_fn: Callable[[], bool],
         reset_state_fn: Callable[[], str | bool],
         get_current_deposit_ratio_fn: Callable[[], float],
@@ -36,7 +35,6 @@ class PreTradeOrchestrator:
     ):
         self.get_balance_state_fn = get_balance_state_fn
         self.set_balance_state_fn = set_balance_state_fn
-        self.capital_policy_updated_fn = capital_policy_updated_fn
         self.run_volatility_gate_fn = run_volatility_gate_fn
         self.reset_state_fn = reset_state_fn
         self.get_current_deposit_ratio_fn = get_current_deposit_ratio_fn
@@ -50,10 +48,6 @@ class PreTradeOrchestrator:
 
     def run(self) -> PreTradeOrchestrationResult:
         balance_state = self.get_balance_state_fn()
-
-        if self.capital_policy_updated_fn():
-            balance_state = "changed"
-            self.set_balance_state_fn(balance_state)
 
         if self.run_volatility_gate_fn():
             return PreTradeOrchestrationResult(
@@ -95,4 +89,3 @@ class PreTradeOrchestrator:
             should_stop=False,
             balance_state=self.get_balance_state_fn(),
         )
-

@@ -1,5 +1,5 @@
 """
-Action service for executing hourly capital sync plans.
+Action service for executing capital sync plans.
 """
 
 from domain.models.capital_sync import CapitalSyncExecutionResult, CapitalSyncPlan

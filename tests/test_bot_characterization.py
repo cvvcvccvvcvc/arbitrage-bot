@@ -22,6 +22,7 @@ def test_step_sets_long_wait_when_planning_raises():
     bot.config = SimpleNamespace(enable_action_execution=True)
     bot._last_reserve_adjustment_time = time.time()
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=0.0)
+    bot._run_capital_control = lambda: None
     bot.long_wait = False
     bot.pre_trade_things = lambda: False
     bot.rpcClient = SimpleNamespace(get_balance=lambda asset: 10 if asset == "deposit" else 0)
@@ -32,6 +33,50 @@ def test_step_sets_long_wait_when_planning_raises():
     bot.step()
 
     assert bot.long_wait is True
+
+
+def test_run_capital_control_refreshes_policy_and_marks_changed_after_money_move():
+    policy = SimpleNamespace(check_for_updates=MagicMock())
+    bot = ArbBot.__new__(ArbBot)
+    bot.capital_policy = policy
+    bot.balance_state = "ok"
+    bot._run_hourly_capital_sync = MagicMock(return_value=SimpleNamespace(submitted=True))
+
+    bot._run_capital_control()
+
+    policy.check_for_updates.assert_called_once_with()
+    bot._run_hourly_capital_sync.assert_called_once_with()
+    assert bot.balance_state == "changed"
+
+
+def test_sleep_with_capital_control_runs_heartbeat_syncs():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(interval=60.0)
+    bot.stop_event = threading.Event()
+    scheduler, sleep_mock = _make_sleep_scheduler()
+    bot.scheduler = scheduler
+    bot._run_capital_control = MagicMock()
+
+    bot._sleep_with_capital_control(150.0)
+
+    assert [call.args[0] for call in sleep_mock.call_args_list] == [60.0, 60.0, 30.0]
+    assert all(call.args[1] is bot.stop_event for call in sleep_mock.call_args_list)
+    assert bot._run_capital_control.call_count == 3
+
+
+def test_sleep_with_capital_control_stops_immediately_when_stop_requested():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(interval=60.0)
+    bot.stop_event = threading.Event()
+    bot.stop_event.set()
+    scheduler, sleep_mock = _make_sleep_scheduler()
+    bot.scheduler = scheduler
+    bot._run_capital_control = MagicMock()
+
+    bot._sleep_with_capital_control(150.0)
+
+    sleep_mock.assert_not_called()
+    bot._run_capital_control.assert_not_called()
 
 
 def test_pre_trade_recovers_from_failed_balance_state_via_rebalance():

@@ -112,6 +112,7 @@ class ArbBot:
         self.capital_policy = FileCapitalPolicyReader(
             symbol=config.symbol,
             initial_max_deposit=config.max_deposit_amnt,
+            check_interval=0.0,
         )
 
         self.stop_event = threading.Event()
@@ -250,16 +251,30 @@ class ArbBot:
     def _sleep(self, seconds: float) -> None:
         self.scheduler.sleep_stepped(seconds, self.stop_event)
 
-    def _maybe_run_hourly_capital_sync(self) -> None:
-        now = time.time()
-        if now - self._last_reserve_adjustment_time < CAPITAL_SYNC_INTERVAL_SEC:
-            return
+    def _sleep_with_capital_control(self, seconds: float) -> None:
+        remaining = max(float(seconds), 0.0)
+        heartbeat = max(float(getattr(self.config, "interval", 60.0)), 1.0)
 
-        self._last_reserve_adjustment_time = now
+        while remaining > 0 and not self.stop_event.is_set():
+            chunk = min(heartbeat, remaining)
+            self.scheduler.sleep_stepped(chunk, self.stop_event)
+            remaining -= chunk
+
+            if self.stop_event.is_set():
+                break
+
+            self._run_capital_control()
+
+    def _run_capital_control(self) -> None:
         try:
-            self._run_hourly_capital_sync()
+            check_for_updates = getattr(self.capital_policy, "check_for_updates", None)
+            if callable(check_for_updates):
+                check_for_updates()
+            result = self._run_hourly_capital_sync()
+            if getattr(result, "submitted", False):
+                self.balance_state = "changed"
         except Exception as e:
-            logger.warning(f"Error in periodic reserve adjustment: {e}")
+            logger.warning(f"Error in capital control: {e}")
 
     def step(self):
         """Execute one trading iteration via step orchestrator."""
@@ -321,8 +336,8 @@ class ArbBot:
             self.no_wait = result.new_no_wait
 
     def _run_hourly_capital_sync(self) -> None:
-        """Sync wallet<->exchange deposit capital around policy target."""
-        self._get_capital_sync_orchestrator().run()
+        """Sync wallet<->exchange deposit capital around the current policy target."""
+        return self._get_capital_sync_orchestrator().run()
 
     def _get_capital_sync_action_service(self) -> CapitalSyncActionService:
         service = getattr(self, "capital_sync_action_service", None)
@@ -495,7 +510,7 @@ class ArbBot:
         service = getattr(self, "trading_step_orchestrator", None)
         if service is None:
             service = TradingStepOrchestrator(
-                maybe_run_hourly_capital_sync_fn=self._maybe_run_hourly_capital_sync,
+                run_capital_control_fn=self._run_capital_control,
                 pre_trade_fn=self.pre_trade_things,
                 get_wallet_deposit_balance_with_decimals_fn=lambda: self._get_wallet_deposit_balance_with_decimals(),
                 build_trade_plan_fn=self.build_trade_plan,
@@ -503,7 +518,7 @@ class ArbBot:
             )
             self.trading_step_orchestrator = service
         else:
-            service.maybe_run_hourly_capital_sync_fn = self._maybe_run_hourly_capital_sync
+            service.run_capital_control_fn = self._run_capital_control
             service.pre_trade_fn = self.pre_trade_things
             service.get_wallet_deposit_balance_with_decimals_fn = (
                 lambda: self._get_wallet_deposit_balance_with_decimals()
@@ -627,11 +642,10 @@ class ArbBot:
         return PreTradeOrchestrator(
             get_balance_state_fn=lambda: self.balance_state,
             set_balance_state_fn=lambda value: setattr(self, "balance_state", value),
-            capital_policy_updated_fn=lambda: self.capital_policy.check_for_updates(),
             run_volatility_gate_fn=lambda: self._run_volatility_gate(),
             reset_state_fn=lambda: self.reset_state(),
             get_current_deposit_ratio_fn=lambda: self.get_current_deposit_ratio(),
-            sleep_fn=lambda seconds: self._sleep(seconds),
+            sleep_fn=lambda seconds: self._sleep_with_capital_control(seconds),
             ensure_wallet_deposit_minimum_fn=lambda: self._ensure_wallet_deposit_minimum(),
             try_recover_unhealthy_balance_state_fn=lambda: self._try_recover_unhealthy_balance_state(),
             deposit_ratio_threshold=self.config.deposit_ratio_thershold,

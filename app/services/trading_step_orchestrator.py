@@ -31,13 +31,13 @@ class TradingStepOrchestrator:
     def __init__(
         self,
         *,
-        maybe_run_hourly_capital_sync_fn: Callable[[], None],
+        run_capital_control_fn: Callable[[], None],
         pre_trade_fn: Callable[[], bool],
         get_wallet_deposit_balance_with_decimals_fn: Callable[[], int],
         build_trade_plan_fn: Callable[[int], TradePlanDecision],
         execute_trade_fn: Callable[[TradePlanDecision], None],
     ):
-        self.maybe_run_hourly_capital_sync_fn = maybe_run_hourly_capital_sync_fn
+        self.run_capital_control_fn = run_capital_control_fn
         self.pre_trade_fn = pre_trade_fn
         self.get_wallet_deposit_balance_with_decimals_fn = (
             get_wallet_deposit_balance_with_decimals_fn
@@ -46,7 +46,7 @@ class TradingStepOrchestrator:
         self.execute_trade_fn = execute_trade_fn
 
     def run(self, step_input: TradingStepInput) -> TradingStepResult:
-        self.maybe_run_hourly_capital_sync_fn()
+        self.run_capital_control_fn()
 
         if self.pre_trade_fn():
             return TradingStepResult(

@@ -4,7 +4,7 @@ Capital-sync orchestration service.
 
 from loguru import logger
 
-from domain.models.capital_sync import CapitalSyncSnapshot
+from domain.models.capital_sync import CapitalSyncExecutionResult, CapitalSyncSnapshot
 from domain.planners.capital_sync import plan_capital_sync
 
 
@@ -30,7 +30,7 @@ class CapitalSyncOrchestrator:
         self.is_stable_token_fn = is_stable_token_fn
         self.deadband_usd = deadband_usd
 
-    def run(self) -> None:
+    def run(self) -> CapitalSyncExecutionResult:
         if self.sync_wrapped_native_deposit_fn is not None:
             self.sync_wrapped_native_deposit_fn()
         deposit_price_usd = self.resolve_deposit_token_price_usd_fn()
@@ -54,8 +54,13 @@ class CapitalSyncOrchestrator:
                 f" usd_amount={result.usd_amount:.2f}"
             )
 
-        logger.info(
+        message = (
             f"[Capital Sync] target={plan.target_usd:.2f} wallet={plan.wallet_usd:.2f} "
             f"delta={plan.delta_usd:+.2f} deadband={plan.deadband_usd:.2f} "
             f"action={action} reason={reason}{extra}"
         )
+        if action == "skip" and reason == "within_deadband":
+            logger.debug(message)
+        else:
+            logger.info(message)
+        return result

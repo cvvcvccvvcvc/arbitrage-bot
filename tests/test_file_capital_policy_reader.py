@@ -30,7 +30,7 @@ def test_reader_applies_initial_policy_target(tmp_path):
     assert reader.max_deposit_amnt == 1500.0
 
 
-def test_reader_skips_change_below_threshold(tmp_path):
+def test_reader_applies_small_target_change(tmp_path):
     policy_path = tmp_path / "capital_targets.json"
     policy_path.write_text(json.dumps({"THEUSDC": 1000.0}), encoding="utf-8")
 
@@ -43,8 +43,8 @@ def test_reader_skips_change_below_threshold(tmp_path):
     assert reader.max_deposit_amnt == 1000.0
 
     policy_path.write_text(json.dumps({"THEUSDC": 1050.0}), encoding="utf-8")
-    assert _force_policy_check(reader) is False
-    assert reader.max_deposit_amnt == 1000.0
+    assert _force_policy_check(reader) is True
+    assert reader.max_deposit_amnt == 1050.0
 
 
 def test_reader_applies_disable_to_zero(tmp_path):

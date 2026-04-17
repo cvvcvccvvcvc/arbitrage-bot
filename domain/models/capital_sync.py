@@ -1,5 +1,5 @@
 """
-Typed contracts for hourly capital sync planning and execution.
+Typed contracts for capital sync planning and execution.
 """
 
 from dataclasses import dataclass
@@ -36,4 +36,3 @@ class CapitalSyncExecutionResult:
     submitted: bool
     token_amount: float
     usd_amount: float
-

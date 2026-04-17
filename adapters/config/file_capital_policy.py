@@ -16,7 +16,6 @@ class FileCapitalPolicyReader:
     """Reads pair-specific capital targets from JSON policy file."""
 
     DEFAULT_POLICY_PATH = "/shared/capital_targets.json"
-    UPDATE_THRESHOLD = 0.1
 
     def __init__(
         self,
@@ -83,7 +82,6 @@ class FileCapitalPolicyReader:
         decision = plan_capital_policy_update(
             current_target=self._max_deposit_amnt,
             new_target=float(new_target),
-            update_threshold=self.UPDATE_THRESHOLD,
         )
 
         if decision.action != "apply":
@@ -100,4 +98,3 @@ class FileCapitalPolicyReader:
 
         self._max_deposit_amnt = float(decision.new_target)
         return True
-

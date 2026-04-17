@@ -10,7 +10,6 @@ from app.services.pre_trade_orchestrator import PreTradeOrchestrator
 def _build_orchestrator(
     *,
     state_ref,
-    capital_updated=False,
     vol_skip=False,
     reset_result="ok",
     deposit_ratio=0.5,
@@ -25,7 +24,6 @@ def _build_orchestrator(
     orchestrator = PreTradeOrchestrator(
         get_balance_state_fn=lambda: state_ref.value,
         set_balance_state_fn=_set_state,
-        capital_policy_updated_fn=lambda: capital_updated,
         run_volatility_gate_fn=lambda: vol_skip,
         reset_state_fn=lambda: reset_result,
         get_current_deposit_ratio_fn=lambda: deposit_ratio,
@@ -101,4 +99,3 @@ def test_orchestrator_stops_on_unhealthy_balance_recovery():
     result = orchestrator.run()
 
     assert result.should_stop is True
-

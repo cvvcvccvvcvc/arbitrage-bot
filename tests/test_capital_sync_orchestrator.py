@@ -36,7 +36,7 @@ def test_run_builds_send_excess_plan_and_executes_action():
         deadband_usd=100.0,
     )
 
-    orchestrator.run()
+    result = orchestrator.run()
 
     action_service.execute.assert_called_once()
     plan = action_service.execute.call_args.args[0]
@@ -44,6 +44,7 @@ def test_run_builds_send_excess_plan_and_executes_action():
     assert plan.target_usd == 1000.0
     assert plan.wallet_balance_token == 1200.0
     assert plan.is_stable_deposit_token is True
+    assert result.action == "send"
 
 
 def test_run_builds_withdraw_plan_for_wallet_below_target():
@@ -74,12 +75,13 @@ def test_run_builds_withdraw_plan_for_wallet_below_target():
         deadband_usd=100.0,
     )
 
-    orchestrator.run()
+    result = orchestrator.run()
 
     plan = action_service.execute.call_args.args[0]
     assert plan.action == "withdraw_from_exchange"
     assert plan.is_stable_deposit_token is False
     assert plan.deposit_price_usd == 2000.0
+    assert result.action == "withdraw"
 
 
 def test_run_builds_skip_plan_within_deadband():
@@ -110,8 +112,9 @@ def test_run_builds_skip_plan_within_deadband():
         deadband_usd=100.0,
     )
 
-    orchestrator.run()
+    result = orchestrator.run()
 
     plan = action_service.execute.call_args.args[0]
     assert plan.action == "skip"
     assert plan.reason == "within_deadband"
+    assert result.action == "skip"

@@ -157,7 +157,7 @@ def wire_runtime_services(
         from_base_units_fn=bot._from_base_units,
     )
     bot.trading_step_orchestrator = TradingStepOrchestrator(
-        maybe_run_hourly_capital_sync_fn=bot._maybe_run_hourly_capital_sync,
+        run_capital_control_fn=bot._run_capital_control,
         pre_trade_fn=bot.pre_trade_things,
         get_wallet_deposit_balance_with_decimals_fn=lambda: bot._get_wallet_deposit_balance_with_decimals(),
         build_trade_plan_fn=bot.build_trade_plan,

@@ -344,7 +344,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot.rpcClient.get_balance.return_value = amount_with_decimals
 
     def test_hourly_sync_send_path(self):
-        self._set_wallet(2000.0)
+        self._set_wallet(2300.0)
         self.bot.rpcClient.execute_excess_deposit_transfer.return_value = (
             ExcessDepositTransferExecutionResult(
                 action="send",
@@ -352,7 +352,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
                 submitted=True,
                 amount_with_decimals=1,
                 sent_usd=1.0,
-                wallet_usd=2000.0,
+                wallet_usd=2300.0,
                 effective_max_usd=1700.0,
                 threshold_usd=100.0,
                 token_price_usd=1.0,

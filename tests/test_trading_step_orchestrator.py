@@ -45,13 +45,13 @@ def _rejected_plan() -> TradePlanDecision:
 
 
 def test_run_stops_in_pretrade():
-    maybe_sync = MagicMock()
+    run_capital_control = MagicMock()
     pre_trade = MagicMock(return_value=True)
     get_wallet = MagicMock()
     build_plan = MagicMock()
     execute_trade = MagicMock()
     orchestrator = TradingStepOrchestrator(
-        maybe_run_hourly_capital_sync_fn=maybe_sync,
+        run_capital_control_fn=run_capital_control,
         pre_trade_fn=pre_trade,
         get_wallet_deposit_balance_with_decimals_fn=get_wallet,
         build_trade_plan_fn=build_plan,
@@ -60,7 +60,7 @@ def test_run_stops_in_pretrade():
 
     result = orchestrator.run(TradingStepInput(enable_action_execution=True))
 
-    maybe_sync.assert_called_once_with()
+    run_capital_control.assert_called_once_with()
     pre_trade.assert_called_once_with()
     get_wallet.assert_not_called()
     build_plan.assert_not_called()
@@ -70,13 +70,13 @@ def test_run_stops_in_pretrade():
 
 
 def test_run_sets_long_wait_when_planning_fails():
-    maybe_sync = MagicMock()
+    run_capital_control = MagicMock()
     pre_trade = MagicMock(return_value=False)
     get_wallet = MagicMock(return_value=10)
     build_plan = MagicMock(side_effect=RuntimeError("planner failed"))
     execute_trade = MagicMock()
     orchestrator = TradingStepOrchestrator(
-        maybe_run_hourly_capital_sync_fn=maybe_sync,
+        run_capital_control_fn=run_capital_control,
         pre_trade_fn=pre_trade,
         get_wallet_deposit_balance_with_decimals_fn=get_wallet,
         build_trade_plan_fn=build_plan,
@@ -92,13 +92,13 @@ def test_run_sets_long_wait_when_planning_fails():
 
 
 def test_run_sets_long_wait_when_plan_rejected():
-    maybe_sync = MagicMock()
+    run_capital_control = MagicMock()
     pre_trade = MagicMock(return_value=False)
     get_wallet = MagicMock(return_value=10)
     build_plan = MagicMock(return_value=_rejected_plan())
     execute_trade = MagicMock()
     orchestrator = TradingStepOrchestrator(
-        maybe_run_hourly_capital_sync_fn=maybe_sync,
+        run_capital_control_fn=run_capital_control,
         pre_trade_fn=pre_trade,
         get_wallet_deposit_balance_with_decimals_fn=get_wallet,
         build_trade_plan_fn=build_plan,
@@ -113,13 +113,13 @@ def test_run_sets_long_wait_when_plan_rejected():
 
 
 def test_run_keeps_long_wait_false_when_actions_disabled():
-    maybe_sync = MagicMock()
+    run_capital_control = MagicMock()
     pre_trade = MagicMock(return_value=False)
     get_wallet = MagicMock(return_value=10)
     build_plan = MagicMock(return_value=_accepted_plan())
     execute_trade = MagicMock()
     orchestrator = TradingStepOrchestrator(
-        maybe_run_hourly_capital_sync_fn=maybe_sync,
+        run_capital_control_fn=run_capital_control,
         pre_trade_fn=pre_trade,
         get_wallet_deposit_balance_with_decimals_fn=get_wallet,
         build_trade_plan_fn=build_plan,
@@ -134,14 +134,14 @@ def test_run_keeps_long_wait_false_when_actions_disabled():
 
 
 def test_run_executes_trade_when_actions_enabled():
-    maybe_sync = MagicMock()
+    run_capital_control = MagicMock()
     pre_trade = MagicMock(return_value=False)
     get_wallet = MagicMock(return_value=10)
     accepted = _accepted_plan()
     build_plan = MagicMock(return_value=accepted)
     execute_trade = MagicMock()
     orchestrator = TradingStepOrchestrator(
-        maybe_run_hourly_capital_sync_fn=maybe_sync,
+        run_capital_control_fn=run_capital_control,
         pre_trade_fn=pre_trade,
         get_wallet_deposit_balance_with_decimals_fn=get_wallet,
         build_trade_plan_fn=build_plan,
