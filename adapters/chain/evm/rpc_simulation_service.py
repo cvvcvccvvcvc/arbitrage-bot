@@ -24,6 +24,7 @@ class RpcSimulationService:
         self.supply_slot = None
         self.balance_slot = None
         self.last_slot_discovery_attempt = 0.0
+        self.slot_discovery_blocked_by_low_balance = False
 
     @staticmethod
     def find_total_supply_slot(w3, vault_address, known_supply, max_slot):
@@ -53,6 +54,24 @@ class RpcSimulationService:
         shares_hex = None
 
         try:
+            amount_wei = int(test_deposit_amount_with_decimals)
+            if amount_wei <= 0:
+                raise ValueError(
+                    f"test_deposit_amount_with_decimals must be positive, got {amount_wei}"
+                )
+
+            get_balance = getattr(rpc, "get_balance", None)
+            if callable(get_balance):
+                wallet_deposit_with_decimals = int(get_balance("deposit"))
+                if wallet_deposit_with_decimals < amount_wei:
+                    self.slot_discovery_blocked_by_low_balance = True
+                    logger.info(
+                        "Vault slot discovery deferred: wallet deposit balance "
+                        f"{wallet_deposit_with_decimals} is below test amount {amount_wei}."
+                    )
+                    return
+
+            self.slot_discovery_blocked_by_low_balance = False
             current_supply = rpc.vault_contract.functions.totalSupply().call()
             supply_slot = self.find_total_supply_slot(
                 rpc.w3,
@@ -68,12 +87,6 @@ class RpcSimulationService:
 
             # Common OZ ERC20 layout: _balances is at (supply_slot - 2)
             balance_slot = supply_slot - 2
-
-            amount_wei = int(test_deposit_amount_with_decimals)
-            if amount_wei <= 0:
-                raise ValueError(
-                    f"test_deposit_amount_with_decimals must be positive, got {amount_wei}"
-                )
 
             # Verify by running a test simulation
             if rpc.t0_deposit:

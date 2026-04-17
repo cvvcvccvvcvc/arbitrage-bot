@@ -772,6 +772,23 @@ class ArbBot:
         self._balance_slot = state.balance_slot
         self._last_slot_discovery_attempt = state.last_slot_discovery_attempt
 
+    def _wallet_has_balance_for_vault_slot_discovery(self) -> bool:
+        rpc = getattr(self, "rpcClient", None)
+        config = getattr(self, "config", None)
+        if rpc is None or config is None:
+            return False
+
+        get_balance = getattr(rpc, "get_balance", None)
+        if not callable(get_balance):
+            return False
+
+        wallet_deposit_with_decimals = int(get_balance("deposit"))
+        test_amount_with_decimals = self._to_base_units(
+            config.test_deposit_token_amount,
+            rpc.deposit_token_decimals,
+        )
+        return wallet_deposit_with_decimals >= test_amount_with_decimals
+
     def _get_rpc_simulation_service(self) -> RpcSimulationService:
         service = getattr(self, "rpc_simulation_service", None)
         if service is None:
@@ -803,6 +820,21 @@ class ArbBot:
         )
         if plan.action == "ready":
             return True
+
+        simulation_service = getattr(self, "rpc_simulation_service", None)
+        if (
+            simulation_service is not None
+            and getattr(
+                simulation_service, "slot_discovery_blocked_by_low_balance", False
+            )
+            and self._wallet_has_balance_for_vault_slot_discovery()
+        ):
+            logger.info(
+                "Wallet deposit recovered above simulation test amount. "
+                "Retrying vault slot discovery immediately."
+            )
+            self._discover_vault_slots()
+            return self._supply_slot is not None and self._balance_slot is not None
 
         if plan.action == "rediscover":
             logger.warning(
