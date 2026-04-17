@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.models.exchange import SellExecutionResult
+from domain.models.rebalance import RebalanceExecutionResult
 from adapters.exchange.binance.binance_sell_plan_executor import BinanceSellPlanExecutor
 
 
@@ -193,8 +194,8 @@ def test_execute_sell_plan_raises_on_unknown_order_type():
         executor.execute_sell_plan(paired_amnt_returned=1.0, sell_plan=bad_plan)
 
 
-def test_wait_then_single_skips_sell_after_suspicious_balance_growth_retries():
-    balance_values = iter([10.0, 500.0, 500.0, 500.0, 500.0, 500.0, 500.0])
+def test_wait_then_single_executes_when_confirmed_topup_arrives_within_expected_range():
+    balance_values = iter([10.0, 108.0])
     market_sell_calls = []
     rebalance_calls = []
 
@@ -217,49 +218,12 @@ def test_wait_then_single_skips_sell_after_suspicious_balance_growth_retries():
         binance_client=cex,
         scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
         stop_event=SimpleNamespace(is_set=lambda: False),
-        rebalance_fn=lambda *_args, **_kwargs: rebalance_calls.append(True) or True,
-        balance_poll_sec=1,
-        balance_wait_timeout_sec=60,
-        time_fn=lambda: 0.0,
-    )
-
-    result = executor.execute_sell_plan(
-        paired_amnt_returned=100.0,
-        sell_plan=SimpleNamespace(order_type="wait_then_single", quantities=(100.0,)),
-    )
-
-    assert rebalance_calls == [True]
-    assert market_sell_calls == []
-    assert result.sold == 0.0
-    assert result.executed is False
-    assert result.skip_reason == "expected_topup_not_confirmed"
-
-
-def test_wait_then_single_executes_when_non_suspicious_growth_arrives_after_suspicious():
-    balance_values = iter([10.0, 500.0, 500.0, 600.0])
-    market_sell_calls = []
-    rebalance_calls = []
-
-    cex = SimpleNamespace(
-        taker_fee=0.001,
-        paired_token_name="THE",
-        deposit_token_name="USDC",
-        get_price=lambda: 100.0,
-        get_balance=lambda _asset: next(balance_values),
-        market_sell=lambda quantity: market_sell_calls.append(quantity) or SellExecutionResult(
-            sold=quantity,
-            received=quantity * 100.0,
-            sold_asset="THE",
-            received_asset="USDC",
-            raw={"id": 1},
+        rebalance_fn=lambda *_args, **_kwargs: rebalance_calls.append(True) or RebalanceExecutionResult(
+            action="paired_only",
+            reason="paired_rebalanced",
+            submitted=True,
+            paired_sent_amount_token=100.0,
         ),
-    )
-
-    executor = BinanceSellPlanExecutor(
-        binance_client=cex,
-        scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
-        stop_event=SimpleNamespace(is_set=lambda: False),
-        rebalance_fn=lambda *_args, **_kwargs: rebalance_calls.append(True) or True,
         balance_poll_sec=1,
         balance_wait_timeout_sec=60,
         time_fn=lambda: 0.0,
@@ -275,3 +239,109 @@ def test_wait_then_single_executes_when_non_suspicious_growth_arrives_after_susp
     assert result.sold == pytest.approx(100.0)
     assert result.executed is True
     assert result.skip_reason is None
+
+
+def test_wait_then_single_waits_grace_and_executes_after_overshoot():
+    class _Clock:
+        def __init__(self):
+            self.now = 0.0
+
+    clock = _Clock()
+    balance_values = iter([10.0, 120.0, 120.0, 120.0])
+    market_sell_calls = []
+    rebalance_calls = []
+    sleep_calls = []
+
+    def _sleep_stepped(seconds, stop_event):
+        sleep_calls.append(seconds)
+        clock.now += seconds
+
+    cex = SimpleNamespace(
+        taker_fee=0.001,
+        paired_token_name="THE",
+        deposit_token_name="USDC",
+        get_price=lambda: 100.0,
+        get_balance=lambda _asset: next(balance_values),
+        market_sell=lambda quantity: market_sell_calls.append(quantity) or SellExecutionResult(
+            sold=quantity,
+            received=quantity * 100.0,
+            sold_asset="THE",
+            received_asset="USDC",
+            raw={"id": 1},
+        ),
+    )
+
+    executor = BinanceSellPlanExecutor(
+        binance_client=cex,
+        scheduler=SimpleNamespace(sleep_stepped=_sleep_stepped),
+        stop_event=SimpleNamespace(is_set=lambda: False),
+        rebalance_fn=lambda *_args, **_kwargs: rebalance_calls.append(True) or RebalanceExecutionResult(
+            action="paired_only",
+            reason="paired_rebalanced",
+            submitted=True,
+            paired_sent_amount_token=100.0,
+        ),
+        balance_poll_sec=5,
+        balance_wait_timeout_sec=60,
+        rebalance_overshoot_grace_sec=10,
+        time_fn=lambda: clock.now,
+    )
+
+    result = executor.execute_sell_plan(
+        paired_amnt_returned=100.0,
+        sell_plan=SimpleNamespace(order_type="wait_then_single", quantities=(100.0,)),
+    )
+
+    assert rebalance_calls == [True]
+    assert market_sell_calls == [100.0]
+    assert result.sold == pytest.approx(100.0)
+    assert result.executed is True
+    assert result.skip_reason is None
+    assert sleep_calls == [5, 5]
+
+
+def test_wait_then_single_skips_when_confirmed_topup_still_leaves_insufficient_balance():
+    balance_values = iter([0.0, 96.0])
+    market_sell_calls = []
+    rebalance_calls = []
+
+    cex = SimpleNamespace(
+        taker_fee=0.001,
+        paired_token_name="THE",
+        deposit_token_name="USDC",
+        get_price=lambda: 100.0,
+        get_balance=lambda _asset: next(balance_values),
+        market_sell=lambda quantity: market_sell_calls.append(quantity) or SellExecutionResult(
+            sold=quantity,
+            received=quantity * 100.0,
+            sold_asset="THE",
+            received_asset="USDC",
+            raw={"id": 1},
+        ),
+    )
+
+    executor = BinanceSellPlanExecutor(
+        binance_client=cex,
+        scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
+        stop_event=SimpleNamespace(is_set=lambda: False),
+        rebalance_fn=lambda *_args, **_kwargs: rebalance_calls.append(True) or RebalanceExecutionResult(
+            action="paired_only",
+            reason="paired_rebalanced",
+            submitted=True,
+            paired_sent_amount_token=100.0,
+        ),
+        balance_poll_sec=1,
+        balance_wait_timeout_sec=60,
+        time_fn=lambda: 0.0,
+    )
+
+    result = executor.execute_sell_plan(
+        paired_amnt_returned=100.0,
+        sell_plan=SimpleNamespace(order_type="wait_then_single", quantities=(100.0,)),
+    )
+
+    assert rebalance_calls == [True]
+    assert market_sell_calls == []
+    assert result.sold == 0.0
+    assert result.executed is False
+    assert result.skip_reason == "expected_topup_not_confirmed"

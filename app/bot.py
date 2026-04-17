@@ -119,7 +119,7 @@ class ArbBot:
             exchange_client=self.exchange,
             scheduler=self.scheduler,
             stop_event=self.stop_event,
-            rebalance_fn=self.rebalance,
+            rebalance_fn=self.rebalance_with_result,
         )
 
         init_runtime_state(
@@ -797,7 +797,7 @@ class ArbBot:
             get_slots_fn=lambda: (self._supply_slot, self._balance_slot),
         )
 
-    def rebalance(self, only_deposit: bool = False):
+    def rebalance_with_result(self, only_deposit: bool = False):
         wallet_balance = self.rpcClient.get_balance("deposit") / 10**self.rpcClient.deposit_token_decimals
         snapshot = RebalanceSnapshot(
             only_deposit=only_deposit,
@@ -806,8 +806,10 @@ class ArbBot:
             max_deposit_amnt=self.max_deposit_amnt,
         )
         plan = plan_rebalance(snapshot)
-        result = self._get_rebalance_action_service().execute(plan)
-        return result.submitted
+        return self._get_rebalance_action_service().execute(plan)
+
+    def rebalance(self, only_deposit: bool = False):
+        return self.rebalance_with_result(only_deposit=only_deposit).submitted
 
     def _unwind_lp_if_needed(self) -> bool:
         return self._get_lp_unwind_orchestrator().run()

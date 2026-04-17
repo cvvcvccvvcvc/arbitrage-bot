@@ -24,6 +24,9 @@ class ExchangeSellPlanExecutor:
         split_rebalance_wait_sec: int = 5,
         balance_poll_sec: int = 10,
         balance_wait_timeout_sec: int = 3600,
+        rebalance_arrival_ratio: float = 0.95,
+        rebalance_overshoot_ratio: float = 1.05,
+        rebalance_overshoot_grace_sec: int = 10,
         time_fn=time.monotonic,
     ):
         if exchange_client is None:
@@ -39,6 +42,9 @@ class ExchangeSellPlanExecutor:
         self.split_rebalance_wait_sec = split_rebalance_wait_sec
         self.balance_poll_sec = balance_poll_sec
         self.balance_wait_timeout_sec = balance_wait_timeout_sec
+        self.rebalance_arrival_ratio = rebalance_arrival_ratio
+        self.rebalance_overshoot_ratio = rebalance_overshoot_ratio
+        self.rebalance_overshoot_grace_sec = rebalance_overshoot_grace_sec
         self.time_fn = time_fn
 
     @property
@@ -98,14 +104,18 @@ class ExchangeSellPlanExecutor:
         needed_amount: float,
         balance_before: float,
         expected_increase: float,
-        suspicious_growth_multiplier: float = 1.05,
-        max_suspicious_retries: int = 5,
     ) -> bool:
+        expected_increase = max(float(expected_increase), 0.0)
+        if expected_increase <= 0:
+            logger.warning(
+                "Ребаланс не отправил paired на Binance. Продажу пропускаем."
+            )
+            return False
+
         start_ts = self.time_fn()
-        suspicious_mode = False
-        suspicious_retries = 0
-        last_balance = balance_before
-        suspicious_growth_limit = max(float(expected_increase), 0.0) * suspicious_growth_multiplier
+        arrival_growth_min = expected_increase * self.rebalance_arrival_ratio
+        overshoot_growth_limit = expected_increase * self.rebalance_overshoot_ratio
+        overshoot_grace_started_at = None
 
         while True:
             if self.stop_event.is_set():
@@ -115,33 +125,40 @@ class ExchangeSellPlanExecutor:
 
             paired_amount_exchange = self.exchange_client.get_balance("paired")
             elapsed_sec = self.time_fn() - start_ts
+            growth_from_before = paired_amount_exchange - balance_before
             logger.info(
-                f"Ждем пополнения биржи. Сейчас там {paired_amount_exchange:.3f}. "
-                f"Нужно как минимум {needed_amount:.3f}"
+                "Ждем пополнения биржи после ребаланса. "
+                f"Сейчас там {paired_amount_exchange:.3f}. "
+                f"Для продажи нужно {needed_amount:.3f}. "
+                f"Отправили {expected_increase:.3f}, ждем рост >= {arrival_growth_min:.3f}"
             )
 
-            if paired_amount_exchange >= needed_amount:
-                if not suspicious_mode:
-                    growth_from_before = paired_amount_exchange - balance_before
-                    if growth_from_before <= suspicious_growth_limit:
+            if overshoot_grace_started_at is not None:
+                grace_elapsed_sec = self.time_fn() - overshoot_grace_started_at
+                if grace_elapsed_sec >= self.rebalance_overshoot_grace_sec:
+                    if paired_amount_exchange >= needed_amount:
                         return True
-                    suspicious_mode = True
-                    suspicious_retries = 0
-                    last_balance = paired_amount_exchange
+                    logger.warning(
+                        "Пополнение paired после ребаланса подтверждено, "
+                        "но баланса на продажу все еще недостаточно. Продажу пропускаем."
+                    )
+                    return False
+            elif growth_from_before >= arrival_growth_min:
+                if growth_from_before > overshoot_growth_limit:
+                    overshoot_grace_started_at = self.time_fn()
+                    logger.warning(
+                        "Пополнение paired после ребаланса пришло больше ожидаемого. "
+                        f"Рост {growth_from_before:.3f} при отправке {expected_increase:.3f}. "
+                        f"Подождем еще {self.rebalance_overshoot_grace_sec} сек перед продажей."
+                    )
+                elif paired_amount_exchange >= needed_amount:
+                    return True
                 else:
-                    growth_since_last = paired_amount_exchange - last_balance
-                    if 0 < growth_since_last <= suspicious_growth_limit:
-                        return True
-
-                    if growth_since_last > 0:
-                        last_balance = paired_amount_exchange
-                    suspicious_retries += 1
-                    if suspicious_retries >= max_suspicious_retries:
-                        logger.warning(
-                            "Пополнение paired на бирже выглядит нетипичным после ребаланса. "
-                            "Ожидание собственного пополнения исчерпано, продажу пропускаем."
-                        )
-                        return False
+                    logger.warning(
+                        "Пополнение paired после ребаланса подтверждено, "
+                        "но баланса на продажу все еще недостаточно. Продажу пропускаем."
+                    )
+                    return False
 
             if elapsed_sec >= self.balance_wait_timeout_sec:
                 raise TimeoutError(
@@ -150,14 +167,36 @@ class ExchangeSellPlanExecutor:
                     f"waited={elapsed_sec:.1f}s, timeout={self.balance_wait_timeout_sec}s"
                 )
 
-            sleep_seconds = min(
-                self.balance_poll_sec,
-                self.balance_wait_timeout_sec - elapsed_sec,
-            )
+            sleep_seconds = min(self.balance_poll_sec, self.balance_wait_timeout_sec - elapsed_sec)
+            if overshoot_grace_started_at is not None:
+                grace_elapsed_sec = self.time_fn() - overshoot_grace_started_at
+                grace_remaining_sec = max(
+                    self.rebalance_overshoot_grace_sec - grace_elapsed_sec,
+                    0.0,
+                )
+                sleep_seconds = min(sleep_seconds, grace_remaining_sec)
             self.scheduler.sleep_stepped(
                 seconds=sleep_seconds,
                 stop_event=self.stop_event,
             )
+
+    @staticmethod
+    def _extract_expected_rebalance_topup(rebalance_result, fallback_amount: float) -> float:
+        if isinstance(rebalance_result, bool):
+            if not rebalance_result:
+                return 0.0
+            return max(float(fallback_amount), 0.0)
+
+        if getattr(rebalance_result, "submitted", True) is False:
+            return 0.0
+
+        sent_amount = getattr(rebalance_result, "paired_sent_amount_token", None)
+        if sent_amount is None:
+            return max(float(fallback_amount), 0.0)
+        try:
+            return max(float(sent_amount), 0.0)
+        except (TypeError, ValueError):
+            return max(float(fallback_amount), 0.0)
 
     def _wait_for_binance_paired_balance(self, needed_amount: float):
         """Compatibility alias for legacy tests/callers."""
@@ -184,11 +223,14 @@ class ExchangeSellPlanExecutor:
 
     def _sell_with_rebalance_and_wait(self, trade_amount: float) -> SellExecutionResult:
         paired_balance_before = self.exchange_client.get_balance("paired")
-        _ = self.rebalance_fn(only_deposit=True)
+        rebalance_result = self.rebalance_fn(only_deposit=True)
         has_expected_topup = self._wait_for_exchange_paired_balance_after_rebalance(
             needed_amount=trade_amount,
             balance_before=paired_balance_before,
-            expected_increase=trade_amount,
+            expected_increase=self._extract_expected_rebalance_topup(
+                rebalance_result,
+                trade_amount,
+            ),
         )
         if not has_expected_topup:
             return SellExecutionResult(
