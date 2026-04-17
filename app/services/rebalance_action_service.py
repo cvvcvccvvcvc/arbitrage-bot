@@ -2,6 +2,7 @@
 Action service for executing rebalance plan.
 """
 
+from numbers import Real
 from typing import Callable
 
 from domain.models.rebalance import RebalanceExecutionResult, RebalancePlan
@@ -19,6 +20,13 @@ class RebalanceActionService:
         self.exchange = exchange
         self.resolve_deposit_token_price_usd_fn = resolve_deposit_token_price_usd_fn
 
+    @staticmethod
+    def _extract_paired_sent_amount(transfer_result) -> float:
+        amount_token = getattr(transfer_result, "amount_token", 0.0)
+        if not isinstance(amount_token, Real):
+            return 0.0
+        return max(float(amount_token), 0.0)
+
     def execute(self, plan: RebalancePlan) -> RebalanceExecutionResult:
         if plan.action not in {"paired_only", "paired_and_deposit"}:
             raise ValueError(f"Unknown rebalance action: {plan.action}")
@@ -26,9 +34,12 @@ class RebalanceActionService:
         deposit_token_price_usd = (
             self.resolve_deposit_token_price_usd_fn() if plan.requires_deposit_price_usd else None
         )
-        self.rpc.deposit_to_binance(
+        paired_transfer_result = self.rpc.deposit_to_binance(
             deposit_or_paired="paired",
             deposit_token_price_usd=deposit_token_price_usd,
+        )
+        paired_sent_amount_token = self._extract_paired_sent_amount(
+            paired_transfer_result
         )
 
         if plan.action == "paired_only":
@@ -36,6 +47,7 @@ class RebalanceActionService:
                 action="paired_only",
                 reason="paired_rebalanced",
                 submitted=True,
+                paired_sent_amount_token=paired_sent_amount_token,
             )
 
         withdraw_for_rebalance = getattr(self.exchange, "withdraw_token_from_binance", None)
@@ -50,4 +62,5 @@ class RebalanceActionService:
             action="paired_and_deposit",
             reason="full_rebalanced",
             submitted=True,
+            paired_sent_amount_token=paired_sent_amount_token,
         )

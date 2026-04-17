@@ -24,6 +24,10 @@ def _service(resolve_price=None):
 
 def test_execute_paired_only_uses_price_when_required():
     service, rpc, exchange, resolve_price = _service()
+    rpc.deposit_to_binance.return_value = SimpleNamespace(
+        submitted=True,
+        amount_token=12.5,
+    )
     plan = RebalancePlan(
         action="paired_only",
         reason="run",
@@ -42,10 +46,15 @@ def test_execute_paired_only_uses_price_when_required():
     exchange.withdraw_token_from_binance.assert_not_called()
     assert result.submitted is True
     assert result.reason == "paired_rebalanced"
+    assert result.paired_sent_amount_token == 12.5
 
 
 def test_execute_full_rebalance_without_price_uses_none_and_withdraws():
     service, rpc, exchange, resolve_price = _service()
+    rpc.deposit_to_binance.return_value = SimpleNamespace(
+        submitted=True,
+        amount_token=8.25,
+    )
     plan = RebalancePlan(
         action="paired_and_deposit",
         reason="run",
@@ -68,10 +77,15 @@ def test_execute_full_rebalance_without_price_uses_none_and_withdraws():
     )
     assert result.submitted is True
     assert result.reason == "full_rebalanced"
+    assert result.paired_sent_amount_token == 8.25
 
 
 def test_execute_full_rebalance_supports_legacy_withdraw_method():
     rpc = MagicMock()
+    rpc.deposit_to_binance.return_value = SimpleNamespace(
+        submitted=True,
+        amount_token=4.5,
+    )
     exchange = SimpleNamespace(withdraw_for_rebalance=MagicMock())
     resolve_price = MagicMock(return_value=1.0)
     service = RebalanceActionService(
@@ -100,3 +114,4 @@ def test_execute_full_rebalance_supports_legacy_withdraw_method():
         max_deposit_amnt=90.0,
     )
     assert result.submitted is True
+    assert result.paired_sent_amount_token == 4.5

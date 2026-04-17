@@ -28,3 +28,4 @@ class RebalanceExecutionResult:
     action: Literal["paired_only", "paired_and_deposit"]
     reason: str
     submitted: bool
+    paired_sent_amount_token: float = 0.0
