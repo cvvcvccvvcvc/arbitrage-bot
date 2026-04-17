@@ -109,6 +109,36 @@ def test_ensure_vault_slots_ready_retries_discovery_after_interval():
     assert calls["discover"] == 1
 
 
+def test_ensure_vault_slots_ready_retries_immediately_after_low_balance_recovery():
+    bot = ArbBot.__new__(ArbBot)
+    bot._supply_slot = None
+    bot._balance_slot = None
+    bot._slot_rediscovery_interval_sec = 300
+    bot._last_slot_discovery_attempt = time.time()
+    bot.config = SimpleNamespace(test_deposit_token_amount=0.01)
+    bot.rpcClient = SimpleNamespace(
+        deposit_token_decimals=18,
+        get_balance=lambda asset: int(0.02 * 10**18) if asset == "deposit" else 0,
+    )
+    bot.rpc_simulation_service = SimpleNamespace(
+        slot_discovery_blocked_by_low_balance=True
+    )
+
+    calls = {"discover": 0}
+
+    def _discover():
+        calls["discover"] += 1
+        bot._supply_slot = 2
+        bot._balance_slot = 0
+        bot._last_slot_discovery_attempt = time.time()
+        bot.rpc_simulation_service.slot_discovery_blocked_by_low_balance = False
+
+    bot._discover_vault_slots = _discover
+
+    assert bot._ensure_vault_slots_ready() is True
+    assert calls["discover"] == 1
+
+
 def _build_bot_for_plan_test():
     bot = ArbBot.__new__(ArbBot)
     bot.config = SimpleNamespace(

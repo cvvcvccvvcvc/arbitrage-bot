@@ -79,3 +79,18 @@ def test_simulate_trade_returns_expected_components_t1_deposit():
     assert realized_price == pytest.approx(1.0)
     assert deposit_returned_h == pytest.approx(900.0)
     assert paired_returned_h == pytest.approx(100.0)
+
+
+def test_discover_vault_slots_defers_when_wallet_balance_is_below_test_amount():
+    rpc = _make_rpc_for_simulation()
+    rpc.get_balance = MagicMock(return_value=999)
+    rpc.w3 = MagicMock()
+
+    service = RpcSimulationService(rpc=rpc)
+
+    service.discover_vault_slots(test_deposit_amount_with_decimals=1000)
+
+    assert service.slot_discovery_blocked_by_low_balance is True
+    rpc.get_balance.assert_called_once_with("deposit")
+    rpc.vault_contract.functions.totalSupply.assert_not_called()
+    rpc.vault_contract.functions.deposit.assert_not_called()
