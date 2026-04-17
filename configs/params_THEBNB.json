@@ -4,7 +4,7 @@
   "min_expected_pnl": 0.1,
   "short_interval": 30,
   "interval": 60,
-  "long_interval": 600,
+  "long_interval": 180,
   "deposit_ratio_thershold": 0.85,
   "vol_threshold": 2.2,
   "twap_period": 1200,
