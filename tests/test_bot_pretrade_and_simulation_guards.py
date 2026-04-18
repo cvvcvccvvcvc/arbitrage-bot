@@ -13,7 +13,10 @@ from app.bot import ArbBot
 def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
     bot = ArbBot.__new__(ArbBot)
     bot.price_stream = SimpleNamespace(ensure_running=lambda: None)
-    bot.capital_policy = SimpleNamespace(check_for_updates=lambda: False)
+    bot.capital_policy = SimpleNamespace(
+        check_for_updates=lambda: False,
+        max_deposit_amnt=1000.0,
+    )
     bot.scheduler = SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None)
     bot.stop_event = object()
 
@@ -39,12 +42,13 @@ def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
     bot.zero_discrep_counter = 0
     bot.long_wait = False
 
-    bot.get_current_deposit_ratio = lambda: 0.5
+    bot.deposit_ratio_check_logger = SimpleNamespace(log_check=lambda **_kwargs: None)
     bot.reset_state = lambda: "ok"
     bot.rpcClient = SimpleNamespace(
         deposit_token_decimals=18,
         get_balance=lambda asset: 2 * 10**18 if asset == "deposit" else 0,
         get_price=lambda: 1.0,
+        get_total_amounts_in_vault=lambda: (50.0, 50.0),
     )
     bot.BinanceClient = SimpleNamespace(
         deposit_token_name="USDC",
@@ -137,6 +141,51 @@ def test_ensure_vault_slots_ready_retries_immediately_after_low_balance_recovery
 
     assert bot._ensure_vault_slots_ready() is True
     assert calls["discover"] == 1
+
+
+def test_measure_deposit_ratio_for_pre_trade_logs_snapshot():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(
+        symbol="THEUSDT",
+        deposit_ratio_thershold=0.98,
+    )
+    bot.capital_policy = SimpleNamespace(max_deposit_amnt=1500.0)
+    bot.rpcClient = SimpleNamespace(
+        get_total_amounts_in_vault=lambda: (75.0, 25.0),
+    )
+    bot.exchange = SimpleNamespace(get_price=lambda: 2.0)
+    bot.deposit_ratio_check_logger = SimpleNamespace(log_check=MagicMock())
+
+    ratio = bot._measure_deposit_ratio_for_pre_trade()
+
+    assert ratio == 0.6
+    bot.deposit_ratio_check_logger.log_check.assert_called_once_with(
+        deposit_ratio=0.6,
+        vault_deposit_amount=75.0,
+        vault_paired_amount=25.0,
+        paired_price_in_deposit=2.0,
+        capital_target=1500.0,
+    )
+
+
+def test_measure_deposit_ratio_for_pre_trade_skips_logging_when_disabled():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(
+        symbol="THEUSDT",
+        deposit_ratio_thershold=0.98,
+        enable_deposit_ratio_check_logging=False,
+    )
+    bot.capital_policy = SimpleNamespace(max_deposit_amnt=1500.0)
+    bot.rpcClient = SimpleNamespace(
+        get_total_amounts_in_vault=lambda: (75.0, 25.0),
+    )
+    bot.exchange = SimpleNamespace(get_price=lambda: 2.0)
+    bot.deposit_ratio_check_logger = SimpleNamespace(log_check=MagicMock())
+
+    ratio = bot._measure_deposit_ratio_for_pre_trade()
+
+    assert ratio == 0.6
+    bot.deposit_ratio_check_logger.log_check.assert_not_called()
 
 
 def _build_bot_for_plan_test():

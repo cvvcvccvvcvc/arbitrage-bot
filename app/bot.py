@@ -9,6 +9,10 @@ from loguru import logger
 from adapters.chain.evm.rpc_simulation_service import RpcSimulationService
 from adapters.config.file_capital_policy import FileCapitalPolicyReader
 from adapters.exchange.binance.exchange_sell_plan_executor import ExchangeSellPlanExecutor
+from adapters.observability.deposit_ratio_check_logger import (
+    SharedDepositRatioCheckLogger,
+)
+from app.models.deposit_ratio import DepositRatioSnapshot
 from app.models.trade_runtime import TradeInfo
 from app.composition.bot_runtime_wiring import (
     init_runtime_state,
@@ -130,7 +134,9 @@ class ArbBot:
         )
         wire_runtime_services(
             bot=self,
-            capital_sync_deadband_usd=CAPITAL_SYNC_DEADBAND_USD,
+            capital_sync_deadband_usd=float(
+                getattr(self.config, "capital_sync_deadband_usd", CAPITAL_SYNC_DEADBAND_USD)
+            ),
             rebalance_retry_sleep_sec=REBALANCE_RETRY_SLEEP_SEC,
             min_lp_balance_with_decimals=MIN_LP_BALANCE_WITH_DECIMALS,
             gas_post_withdraw_sleep_sec=GAS_POST_WITHDRAW_SLEEP_SEC,
@@ -345,6 +351,12 @@ class ArbBot:
         """Sync wallet<->exchange deposit capital around the current policy target."""
         return self._get_capital_sync_orchestrator().run()
 
+    def _get_capital_sync_deadband_usd(self) -> float:
+        config = getattr(self, "config", None)
+        return float(
+            getattr(config, "capital_sync_deadband_usd", CAPITAL_SYNC_DEADBAND_USD)
+        )
+
     def _get_capital_sync_action_service(self) -> CapitalSyncActionService:
         service = getattr(self, "capital_sync_action_service", None)
         if service is None:
@@ -359,6 +371,7 @@ class ArbBot:
         return service
 
     def _get_capital_sync_orchestrator(self) -> CapitalSyncOrchestrator:
+        capital_sync_deadband_usd = self._get_capital_sync_deadband_usd()
         service = getattr(self, "capital_sync_orchestrator", None)
         if service is None:
             service = CapitalSyncOrchestrator(
@@ -369,7 +382,7 @@ class ArbBot:
                 resolve_deposit_token_price_usd_fn=self._get_deposit_token_price_usd,
                 get_target_usd_fn=lambda: self.max_deposit_amnt,
                 is_stable_token_fn=self._is_stable_token,
-                deadband_usd=CAPITAL_SYNC_DEADBAND_USD,
+                deadband_usd=capital_sync_deadband_usd,
             )
             self.capital_sync_orchestrator = service
         else:
@@ -380,7 +393,7 @@ class ArbBot:
             service.resolve_deposit_token_price_usd_fn = self._get_deposit_token_price_usd
             service.get_target_usd_fn = lambda: self.max_deposit_amnt
             service.is_stable_token_fn = self._is_stable_token
-            service.deadband_usd = CAPITAL_SYNC_DEADBAND_USD
+            service.deadband_usd = capital_sync_deadband_usd
         return service
 
     def _get_reserve_recovery_action_service(self) -> ReserveRecoveryActionService:
@@ -650,7 +663,7 @@ class ArbBot:
             set_balance_state_fn=lambda value: setattr(self, "balance_state", value),
             run_volatility_gate_fn=lambda: self._run_volatility_gate(),
             reset_state_fn=lambda: self.reset_state(),
-            get_current_deposit_ratio_fn=lambda: self.get_current_deposit_ratio(),
+            get_current_deposit_ratio_fn=self._measure_deposit_ratio_for_pre_trade,
             sleep_fn=lambda seconds: self._sleep_with_capital_control(seconds),
             ensure_wallet_deposit_minimum_fn=lambda: self._ensure_wallet_deposit_minimum(),
             try_recover_unhealthy_balance_state_fn=lambda: self._try_recover_unhealthy_balance_state(),
@@ -964,13 +977,45 @@ class ArbBot:
     def stop(self):
         self.stop_event.set()
 
-    def get_current_deposit_ratio(self):
+    def _get_deposit_ratio_check_logger(self) -> SharedDepositRatioCheckLogger:
+        service = getattr(self, "deposit_ratio_check_logger", None)
+        if service is None:
+            service = SharedDepositRatioCheckLogger(
+                symbol=self.config.symbol,
+                threshold=self.config.deposit_ratio_thershold,
+            )
+            self.deposit_ratio_check_logger = service
+        return service
+
+    def get_current_deposit_ratio_snapshot(self) -> DepositRatioSnapshot:
         total_deposit_amount, total_paired_amount = self.rpcClient.get_total_amounts_in_vault()
         price = self.exchange.get_price()
         denominator = total_paired_amount * price + total_deposit_amount
         if denominator <= 0:
-            return 1.0
-        return total_deposit_amount / denominator
+            deposit_ratio = 1.0
+        else:
+            deposit_ratio = total_deposit_amount / denominator
+        return DepositRatioSnapshot(
+            deposit_ratio=float(deposit_ratio),
+            vault_deposit_amount=float(total_deposit_amount),
+            vault_paired_amount=float(total_paired_amount),
+            paired_price_in_deposit=float(price),
+        )
+
+    def get_current_deposit_ratio(self):
+        return self.get_current_deposit_ratio_snapshot().deposit_ratio
+
+    def _measure_deposit_ratio_for_pre_trade(self) -> float:
+        snapshot = self.get_current_deposit_ratio_snapshot()
+        if bool(getattr(self.config, "enable_deposit_ratio_check_logging", True)):
+            self._get_deposit_ratio_check_logger().log_check(
+                deposit_ratio=snapshot.deposit_ratio,
+                vault_deposit_amount=snapshot.vault_deposit_amount,
+                vault_paired_amount=snapshot.vault_paired_amount,
+                paired_price_in_deposit=snapshot.paired_price_in_deposit,
+                capital_target=self.max_deposit_amnt,
+            )
+        return snapshot.deposit_ratio
 
     def discrepency_checker(self):
         while not self.stop_event.is_set():

@@ -13,6 +13,7 @@ def _config():
         additional_pair=None,
         symbol="THEUSDC",
         max_deposit_amnt=1000.0,
+        capital_sync_deadband_usd=321.0,
         min_deposit_wallet_to_rebalance=1.0,
         min_paired_pct_binance=0.01,
         test_deposit_token_amount=0.01,
@@ -61,6 +62,7 @@ def test_init_wires_services_and_skips_reset_when_initial_reset_false(monkeypatc
     assert hasattr(bot, "run_forever_orchestrator")
     assert hasattr(bot, "trade_plan_orchestrator")
     assert hasattr(bot, "gas_topup_orchestrator")
+    assert bot.capital_sync_orchestrator.deadband_usd == 321.0
     discover_mock.assert_called_once()
     reset_mock.assert_not_called()
 

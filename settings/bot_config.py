@@ -48,12 +48,14 @@ class BotConfig:
     futures_share:float
     deposit_token_decimals: int
     paired_token_decimals: int
+    capital_sync_deadband_usd: float = 495.0
     skip_vol_check: bool = False
     enable_action_execution: bool = False
     wrapped_native_deposit: bool = False
     native_gas_reserve: float = 0.0
     exchange_deposit_token_reserve: float = 0.0
     enable_trade_csv_logging: bool = False
+    enable_deposit_ratio_check_logging: bool = True
 
 
 def load_bot_config() -> BotConfig:
