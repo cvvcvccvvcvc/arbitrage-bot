@@ -15,7 +15,7 @@ def test_run_skip_symbol_executes_skip_plan():
         get_secondary_paired_balance=MagicMock(),
         paired_token_name="THE",
     )
-    exchange = SimpleNamespace(symbol="THEUSDC")
+    exchange = SimpleNamespace(symbol="THEBNB")
     action_service = SimpleNamespace(
         execute=MagicMock(return_value=SimpleNamespace(reason="skip_for_symbol", state="ok"))
     )
@@ -25,7 +25,7 @@ def test_run_skip_symbol_executes_skip_plan():
         action_service=action_service,
     )
 
-    state = orchestrator.run(symbol="THEUSDC")
+    state = orchestrator.run(symbol="THEBNB")
 
     assert state == "ok"
     action_service.execute.assert_called_once()

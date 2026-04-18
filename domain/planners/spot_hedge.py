@@ -4,7 +4,7 @@ Pure planner for bot-level spot hedge decisions.
 
 from domain.models.spot_hedge import SpotHedgePlan
 
-_HEDGE_SKIP_SYMBOLS = {"THEUSDC", "THEETH"}
+_HEDGE_SKIP_SYMBOLS = {"THEUSDC", "THEETH", "THEBNB"}
 
 
 def should_skip_spot_hedge(symbol: str) -> bool:
