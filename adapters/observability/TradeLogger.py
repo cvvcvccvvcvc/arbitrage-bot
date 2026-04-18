@@ -17,6 +17,9 @@ class TradeLogger:
         self.network = config.network
 
         self.log_dir_path = config.log_dir_path
+        self.enable_trade_csv_logging = bool(
+            getattr(config, "enable_trade_csv_logging", False)
+        )
         self.last_gas_total_cost = 0
 
     @classmethod
@@ -198,6 +201,9 @@ class TradeLogger:
         return trade_details, no_wait
     
     def write_row(self, trade_details): # not tested
+        if not self.enable_trade_csv_logging or not self.log_dir_path:
+            return
+
         log_dir = os.path.dirname(self.log_dir_path)
         if log_dir and not os.path.exists(log_dir):
             try:

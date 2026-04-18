@@ -53,6 +53,7 @@ class BotConfig:
     wrapped_native_deposit: bool = False
     native_gas_reserve: float = 0.0
     exchange_deposit_token_reserve: float = 0.0
+    enable_trade_csv_logging: bool = False
 
 
 def load_bot_config() -> BotConfig:

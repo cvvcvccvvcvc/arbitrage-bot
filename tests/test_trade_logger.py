@@ -17,8 +17,14 @@ def _make_logger(
     gas_price_usd=300.0,
     mark_price=10.0,
     fail_mark_price=False,
+    enable_trade_csv_logging=False,
+    log_dir_path="trade_logs/test.csv",
 ):
-    config = SimpleNamespace(network=network, log_dir_path="trade_logs/test.csv")
+    config = SimpleNamespace(
+        network=network,
+        log_dir_path=log_dir_path,
+        enable_trade_csv_logging=enable_trade_csv_logging,
+    )
     rpc = SimpleNamespace(
         deposit_token_decimals=18,
         paired_token_decimals=18,
@@ -194,3 +200,60 @@ def test_prepare_data_non_stable_uses_usdc_fallback_for_deposit_price():
     assert trade_details[14] == pytest.approx(20000.0)
     assert "ETHUSDT" in price_calls
     assert "ETHUSDC" in price_calls
+
+
+def test_log_trade_does_not_create_csv_when_disabled(tmp_path):
+    logger = _make_logger(
+        enable_trade_csv_logging=False,
+        log_dir_path=str(tmp_path / "trades.csv"),
+    )
+    trade_info = _trade_info(
+        gas_receipt={"gasUsed": 100_000, "effectiveGasPrice": 2_000_000_000}
+    )
+    sell_order = SellExecutionResult(
+        sold=10.0,
+        received=100.0,
+        sold_asset="THE",
+        received_asset="USDT",
+        raw=None,
+    )
+
+    no_wait = logger.log_trade(
+        deposit_amount=1000.0,
+        sell_order=sell_order,
+        trade_info=trade_info,
+        expected_discrepancy_pct=0.0,
+        balance_snapshot=_snapshot(),
+    )
+
+    assert no_wait is False
+    assert logger.last_gas_total_cost == pytest.approx(0.12)
+    assert not (tmp_path / "trades.csv").exists()
+
+
+def test_log_trade_creates_csv_when_enabled(tmp_path):
+    logger = _make_logger(
+        enable_trade_csv_logging=True,
+        log_dir_path=str(tmp_path / "trades.csv"),
+    )
+    trade_info = _trade_info(gas_receipt={"gasUsed": 120_000})
+    sell_order = SellExecutionResult(
+        sold=10.0,
+        received=100.0,
+        sold_asset="THE",
+        received_asset="USDT",
+        raw=None,
+    )
+
+    logger.log_trade(
+        deposit_amount=1000.0,
+        sell_order=sell_order,
+        trade_info=trade_info,
+        expected_discrepancy_pct=0.0,
+        balance_snapshot=_snapshot(),
+    )
+
+    csv_path = tmp_path / "trades.csv"
+    assert csv_path.exists()
+    rows = csv_path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(rows) == 2
