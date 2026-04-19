@@ -103,4 +103,5 @@ class SpotHedgeSellExecutionResult:
     quantity: float
     notional_usd: float
     submitted: bool
+    remaining_quantity: float = 0.0
     sell_result: Optional[SellExecutionResult] = None

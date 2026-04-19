@@ -131,9 +131,10 @@ def wire_runtime_services(
     )
     bot.spot_hedge_action_service = SpotHedgeActionService(
         exchange=bot.exchange,
-        rebalance_fn=bot.rebalance,
+        rebalance_with_result_fn=bot.rebalance_with_result,
         sleep_fn=lambda seconds: bot._sleep(seconds),
-        retry_sleep_sec=rebalance_retry_sleep_sec,
+        balance_wait_timeout_sec=rebalance_retry_sleep_sec,
+        get_wallet_paired_balance_fn=bot._get_total_wallet_paired_balance_for_spot_hedge,
     )
     bot.spot_hedge_orchestrator = SpotHedgeOrchestrator(
         rpc=bot.rpcClient,

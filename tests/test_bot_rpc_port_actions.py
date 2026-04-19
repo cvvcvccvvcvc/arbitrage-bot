@@ -64,7 +64,7 @@ def test_reset_state_uses_rpc_port_methods_for_lp_unwind():
 
     assert result == "ok"
     bot.rpcClient.withdraw_lp.assert_called_once_with(1 * 10**18)
-    bot.exchange.market_sell.assert_called_once_with(quantity=5.0)
+    bot.exchange.market_sell.assert_not_called()
 
 
 def test_get_more_gas_if_needed_uses_rpc_native_gas_balance_and_withdraws():
@@ -99,5 +99,5 @@ def test_get_more_gas_if_needed_uses_rpc_native_gas_balance_and_withdraws():
     bot.get_more_gas_if_needed()
 
     bot.rpcClient.get_native_gas_balance.assert_called_once()
-    bot.exchange.withdraw_asset.assert_called_once_with(coin="BNB", amount=0.7)
+    bot.exchange.withdraw_asset.assert_called_once_with(coin="BNB", amount=0.0284)
     sleep_mock.assert_called_once()

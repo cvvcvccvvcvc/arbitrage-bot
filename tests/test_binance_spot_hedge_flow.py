@@ -42,10 +42,49 @@ def test_spot_hedge_plan_and_execute_sell_flow():
     result = client.execute_spot_hedge_sell(decision)
     assert result.submitted is True
     assert result.action == "sell"
+    assert result.remaining_quantity == pytest.approx(0.0)
     assert len(sell_calls) == 1
     assert sell_calls[0] == pytest.approx(1.5)
     assert result.sell_result is not None
     assert result.sell_result.sold == pytest.approx(1.5)
+
+
+def test_spot_hedge_execute_sells_only_available_spot_balance():
+    client = BinanceTradingService.__new__(BinanceTradingService)
+    client.deposit_token_name = "USDC"
+    client.paired_token_name = "THE"
+
+    def _get_balance(deposit_or_paired, spot_or_futures="spot", specific_symbol=None):
+        if deposit_or_paired == "paired" and spot_or_futures == "spot":
+            return 5.0
+        if deposit_or_paired == "paired" and spot_or_futures == "futures":
+            return -1.0
+        raise AssertionError("unexpected get_balance call")
+
+    sell_calls = []
+
+    client.get_balance = _get_balance
+    client.get_price = lambda specific_symbol=None: 10.0
+    client.market_sell = lambda quantity: sell_calls.append(quantity) or SellExecutionResult(
+        sold=quantity,
+        received=quantity * 10.0,
+        sold_asset="THE",
+        received_asset="USDC",
+        raw={"id": 1},
+    )
+
+    decision = client.plan_spot_hedge_sell_if_needed(wallet_paired_balance=3.0)
+    assert decision.action == "sell"
+    assert decision.quantity == pytest.approx(7.0)
+
+    result = client.execute_spot_hedge_sell(decision)
+
+    assert result.submitted is True
+    assert result.action == "sell"
+    assert result.reason == "partial_spot_only"
+    assert result.remaining_quantity == pytest.approx(2.0)
+    assert len(sell_calls) == 1
+    assert sell_calls[0] == pytest.approx(5.0)
 
 
 def test_spot_hedge_wrapper_skips_when_no_positive_diff():

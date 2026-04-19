@@ -40,9 +40,9 @@ class SpotHedgeOrchestrator:
             secondary_wallet_paired_balance=wallet_paired_balance_second,
         )
         result = self.action_service.execute(plan)
-        if result.reason.startswith("hedge_failed:"):
+        if result.state == "changed":
             logger.warning(
-                f"Error in hedge_spot_if_needed: {result.reason.split(':', 1)[1]}. "
-                f"Likely low {self.rpc.paired_token_name} reserve on exchange. Rebalancing."
+                "Spot hedge changed state and may need another cycle. "
+                f"Reason: {result.reason}"
             )
         return result.state

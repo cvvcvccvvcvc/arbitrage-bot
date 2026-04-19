@@ -36,28 +36,10 @@ class LpUnwindActionService:
                 sell_attempted=False,
             )
 
-        sell_attempted = False
-        try:
-            sell_attempted = True
-            self.exchange.market_sell(
-                quantity=round(
-                    paired_returned / 10**self.rpc.paired_token_decimals,
-                    4,
-                )
-            )
-        except Exception as e:
-            return LpUnwindExecutionResult(
-                action="withdraw_and_sell",
-                reason=f"sell_failed:{e}",
-                submitted=True,
-                paired_returned_with_decimals=paired_returned,
-                sell_attempted=sell_attempted,
-            )
-
         return LpUnwindExecutionResult(
             action="withdraw_and_sell",
             reason="ok",
             submitted=True,
             paired_returned_with_decimals=paired_returned,
-            sell_attempted=sell_attempted,
+            sell_attempted=False,
         )

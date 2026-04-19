@@ -44,22 +44,25 @@ def test_execute_withdraw_and_sell_success():
 
     rpc.withdraw_lp.assert_called_once_with(1 * 10**18)
     rpc.fetch_output.assert_called_once()
-    exchange.market_sell.assert_called_once_with(quantity=5.0)
+    exchange.market_sell.assert_not_called()
     assert result.submitted is True
     assert result.reason == "ok"
     assert result.paired_returned_with_decimals == 5 * 10**18
+    assert result.sell_attempted is False
 
 
-def test_execute_sell_failure_returns_submitted_with_reason():
+def test_execute_withdraw_success_keeps_sell_for_spot_hedge_path():
     service, rpc, exchange = _service()
     rpc.withdraw_lp.return_value = MagicMock()
     rpc.fetch_output.return_value = {"0xpaired": 5 * 10**18}
-    exchange.market_sell.side_effect = RuntimeError("min notional")
 
     result = service.execute(_plan())
 
     assert result.submitted is True
-    assert result.reason.startswith("sell_failed:")
+    assert result.reason == "ok"
+    assert result.paired_returned_with_decimals == 5 * 10**18
+    assert result.sell_attempted is False
+    exchange.market_sell.assert_not_called()
 
 
 def test_execute_withdraw_failure_returns_not_submitted():

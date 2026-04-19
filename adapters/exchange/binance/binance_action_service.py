@@ -2,6 +2,7 @@
 Action-side Binance service: order execution and withdrawals.
 """
 
+import math
 from decimal import Decimal
 
 from loguru import logger
@@ -411,18 +412,44 @@ class BinanceActionService:
                 quantity=decision.quantity,
                 notional_usd=decision.notional_usd,
                 submitted=False,
+                remaining_quantity=0.0,
                 sell_result=None,
             )
 
-        logger.debug(f"${decision.notional_usd:.2f} > 6")
+        spot_paired_balance = max(float(self.get_balance("paired")), 0.0)
+        sell_now = math.floor(min(decision.quantity, spot_paired_balance) * 10**4) / 10**4
+        sell_now_notional_usd = (
+            sell_now * decision.notional_usd / decision.quantity if decision.quantity > 0 else 0.0
+        )
+
+        if sell_now <= 0 or (
+            sell_now_notional_usd <= 6.0 and sell_now < decision.quantity
+        ):
+            return SpotHedgeSellExecutionResult(
+                action="skip",
+                reason="rebalance_required",
+                quantity=decision.quantity,
+                notional_usd=decision.notional_usd,
+                submitted=False,
+                remaining_quantity=decision.quantity,
+                sell_result=None,
+            )
+
+        logger.debug(
+            f"${decision.notional_usd:.2f} > 6. "
+            f"На spot есть {spot_paired_balance:.4f} {self.paired_token_name}, "
+            f"сейчас продаем {sell_now:.4f}"
+        )
         try:
-            sell_result = self.market_sell(quantity=decision.quantity)
+            sell_result = self.market_sell(quantity=sell_now)
+            remaining_quantity = max(decision.quantity - float(sell_result.sold), 0.0)
             return SpotHedgeSellExecutionResult(
                 action="sell",
-                reason=decision.reason,
+                reason="ok" if remaining_quantity <= 0 else "partial_spot_only",
                 quantity=decision.quantity,
                 notional_usd=decision.notional_usd,
                 submitted=True,
+                remaining_quantity=remaining_quantity,
                 sell_result=sell_result,
             )
         except Exception as e:
@@ -433,6 +460,7 @@ class BinanceActionService:
                 quantity=decision.quantity,
                 notional_usd=decision.notional_usd,
                 submitted=False,
+                remaining_quantity=decision.quantity,
                 sell_result=None,
             )
 

@@ -463,15 +463,18 @@ class ArbBot:
         if service is None:
             service = SpotHedgeActionService(
                 exchange=self.exchange,
-                rebalance_fn=self.rebalance,
+                rebalance_with_result_fn=self.rebalance_with_result,
                 sleep_fn=lambda seconds: self._sleep(seconds),
-                retry_sleep_sec=REBALANCE_RETRY_SLEEP_SEC,
+                balance_wait_timeout_sec=REBALANCE_RETRY_SLEEP_SEC,
+                get_wallet_paired_balance_fn=self._get_total_wallet_paired_balance_for_spot_hedge,
             )
             self.spot_hedge_action_service = service
         else:
             service.exchange = self.exchange
-            service.rebalance_fn = self.rebalance
+            service.rebalance_with_result_fn = self.rebalance_with_result
             service.sleep_fn = lambda seconds: self._sleep(seconds)
+            service.balance_wait_timeout_sec = REBALANCE_RETRY_SLEEP_SEC
+            service.get_wallet_paired_balance_fn = self._get_total_wallet_paired_balance_for_spot_hedge
         return service
 
     def _get_spot_hedge_orchestrator(self) -> SpotHedgeOrchestrator:
@@ -885,6 +888,14 @@ class ArbBot:
 
     def _maybe_hedge_spot_position(self):
         return self._get_spot_hedge_orchestrator().run(symbol=self.config.symbol)
+
+    def _get_total_wallet_paired_balance_for_spot_hedge(self) -> float:
+        wallet_paired_balance = self.rpcClient.get_balance("paired") / 10**self.rpcClient.paired_token_decimals
+        if "THE" not in self.exchange.symbol:
+            return wallet_paired_balance
+        return wallet_paired_balance + (
+            self.rpcClient.get_secondary_paired_balance() / 10**self.rpcClient.paired_token_decimals
+        )
 
     def _ensure_reserves_state(self):
         return self._get_reserve_state_orchestrator().run()
