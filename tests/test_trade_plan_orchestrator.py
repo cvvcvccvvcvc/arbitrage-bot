@@ -3,6 +3,8 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.trade_plan_orchestrator import TradePlanningInput, TradePlanOrchestrator
@@ -48,6 +50,30 @@ def test_build_plan_rejects_when_discrepancy_below_threshold_without_simulation(
 
     assert decision.accepted is False
     assert decision.skip_reason == "below_discrepancy_threshold"
+    simulate_trade.assert_not_called()
+    resolve_price.assert_not_called()
+
+
+def test_build_plan_keeps_taker_fee_in_market_snapshot():
+    rpc = SimpleNamespace(deposit_token_decimals=18, get_price=lambda: 1.0)
+    exchange = SimpleNamespace(taker_fee=0.001, get_price=lambda specific_symbol=None: 1.01)
+    simulate_trade = MagicMock()
+    resolve_price = MagicMock(return_value=1.0)
+
+    service = TradePlanOrchestrator(
+        rpc=rpc,
+        exchange=exchange,
+        simulate_trade_fn=simulate_trade,
+        resolve_deposit_token_price_usd_fn=resolve_price,
+        to_base_units_fn=_to_base_units,
+        from_base_units_fn=_from_base_units,
+    )
+
+    decision = service.build_plan(_input(discrepancy_global_threshold=1.0))
+
+    assert decision.accepted is False
+    assert decision.market.binance_price == pytest.approx(1.01)
+    assert decision.market.binance_net_sell_price == pytest.approx(1.00899)
     simulate_trade.assert_not_called()
     resolve_price.assert_not_called()
 

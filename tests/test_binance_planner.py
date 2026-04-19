@@ -294,8 +294,6 @@ def test_plan_market_sell_route_for_additional_pair_has_two_legs():
         additional_pair="ETHUSDT",
         main_pair="THEUSDT",
         additional_token_name="USDT",
-        taker_fee_main=0.001,
-        taker_fee_additional=0.002,
     )
 
     assert len(plan.legs) == 2
@@ -303,11 +301,11 @@ def test_plan_market_sell_route_for_additional_pair_has_two_legs():
     assert first_leg.symbol == "THEUSDT"
     assert first_leg.asset_to_sell == "THE"
     assert first_leg.amount_source == "input"
-    assert first_leg.amount_multiplier == pytest.approx(0.999)
+    assert first_leg.amount_multiplier == pytest.approx(1.0)
     assert second_leg.symbol == "ETHUSDT"
     assert second_leg.asset_to_sell == "USDT"
     assert second_leg.amount_source == "previous_received"
-    assert second_leg.amount_multiplier == pytest.approx(0.998)
+    assert second_leg.amount_multiplier == pytest.approx(1.0)
 
 
 def test_plan_market_sell_route_for_additional_pair_requires_fields():

@@ -190,6 +190,10 @@ def plan_market_sell_route(
     taker_fee_main: float = 0.0,
     taker_fee_additional: float = 0.0,
 ) -> SellRoutePlan:
+    # Fee is modeled in trade planning. Execution should forward full proceeds
+    # between legs and let Binance charge commission according to account settings.
+    del taker_fee_main, taker_fee_additional
+
     if additional_pair:
         if not main_pair:
             raise ValueError("main_pair is required when additional_pair is enabled")
@@ -201,13 +205,13 @@ def plan_market_sell_route(
                     symbol=str(main_pair),
                     asset_to_sell=paired_token_name,
                     amount_source="input",
-                    amount_multiplier=1 - taker_fee_main,
+                    amount_multiplier=1.0,
                 ),
                 SellRouteLeg(
                     symbol=str(additional_pair),
                     asset_to_sell=str(additional_token_name),
                     amount_source="previous_received",
-                    amount_multiplier=1 - taker_fee_additional,
+                    amount_multiplier=1.0,
                 ),
             )
         )
