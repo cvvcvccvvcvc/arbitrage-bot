@@ -15,4 +15,5 @@ agent_docs/*
 .venv
 .venv/*
 scripts/*
+!scripts/discover_ichi_vaults.py
 CLAUDE.md
