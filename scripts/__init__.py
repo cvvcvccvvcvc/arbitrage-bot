@@ -1,1 +1,1 @@
-# Scripts package
+"""Utility scripts package."""

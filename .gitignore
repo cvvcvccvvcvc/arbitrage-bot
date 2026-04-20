@@ -8,6 +8,7 @@ logs_*.txt
 docs/*
 tests/*
 !tests/conftest.py
+!tests/test_capital_manager.py
 !tests/test_wrapped_native_deposit.py
 agent_docs/*
 .claude/*

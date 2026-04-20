@@ -47,6 +47,8 @@ from loguru import logger
 MIN_CONVERSION_AMOUNT = 50
 BNB_MIN_USD_VALUE = 3
 BNB_BUY_USD_AMOUNT = 7
+AVNTUSDC_MIN_TARGET_USD = 3000
+AVNTUSDC_MAX_DEPOSIT_RATIO = 0.8
 
 DEFAULT_POLICY_PATH = "/shared/capital_targets.json"
 
@@ -234,39 +236,66 @@ def calculate_capital_targets(
         symbols: list[str],
         deposit_ratios: dict[str, float]
     ) -> dict[str, float]:
-
     alpha = 3
 
-    weights = {}
-    sum_dep_r = 0
-    for s in symbols:
-        r = deposit_ratios.get(s, 0.0)
-        if r >= 0.95:
-            continue
-    
-        dep_r = 1/(r) #- 1/(0.75)
+    def _calculate_weights(*, excluded_symbols: set[str] | None = None) -> dict[str, float]:
+        excluded_symbols = excluded_symbols or set()
+        weights = {}
+        sum_dep_r = 0.0
 
-        sum_dep_r += dep_r**alpha
-    
-    
-    for s in symbols:
-        r = deposit_ratios.get(s, 0.0)
+        for s in symbols:
+            if s in excluded_symbols:
+                continue
 
-        if r >= 0.95:
-            weights[s] = 0
-            continue
-        dep_r = 1/(r) #- 1/(0.75)
-        weights[s] = dep_r**alpha / sum_dep_r
+            r = deposit_ratios.get(s, 0.0)
+            if r >= 0.95:
+                continue
 
+            dep_r = 1 / r
+            sum_dep_r += dep_r**alpha
 
-    total_weight = sum(weights.values())
-    if total_weight <= 0:
-        return {s: 0 for s in symbols}
+        for s in symbols:
+            r = deposit_ratios.get(s, 0.0)
 
-    targets = {
-        s: round(total_capital * weights[s] / total_weight, 2)
-        for s in symbols
-    }
+            if s in excluded_symbols or r >= 0.95:
+                weights[s] = 0
+                continue
+
+            dep_r = 1 / r
+            weights[s] = dep_r**alpha / sum_dep_r
+
+        return weights
+
+    def _targets_from_weights(weights: dict[str, float]) -> dict[str, float]:
+        total_weight = sum(weights.values())
+        if total_weight <= 0:
+            return {s: 0 for s in symbols}
+
+        return {
+            s: round(total_capital * weights[s] / total_weight, 2)
+            for s in symbols
+        }
+
+    weights = _calculate_weights()
+    targets = _targets_from_weights(weights)
+
+    avnt_target = targets.get("AVNTUSDC", 0.0)
+    avnt_ratio = deposit_ratios.get("AVNTUSDC", 0.0)
+    should_skip_avnt = (
+        avnt_target > 0
+        and (
+            avnt_target <= AVNTUSDC_MIN_TARGET_USD
+            or avnt_ratio >= AVNTUSDC_MAX_DEPOSIT_RATIO
+        )
+    )
+    if should_skip_avnt:
+        logger.info(
+            "Skipping AVNTUSDC capital allocation: "
+            f"target={avnt_target:.2f}, deposit_ratio={avnt_ratio:.4f}, "
+            f"requires target > {AVNTUSDC_MIN_TARGET_USD} and deposit_ratio < {AVNTUSDC_MAX_DEPOSIT_RATIO:.2f}"
+        )
+        weights = _calculate_weights(excluded_symbols={"AVNTUSDC"})
+        targets = _targets_from_weights(weights)
 
     logger.info(f"Capital weights: {weights}")
     logger.info(f"Capital targets: {targets}")
