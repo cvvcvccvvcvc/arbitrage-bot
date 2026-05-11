@@ -18,3 +18,7 @@ agent_docs/*
 scripts/*
 !scripts/discover_ichi_vaults.py
 CLAUDE.md
+trade_logs
+AGENTS.md
+tmp_charts
+dep_ratios.jsonl
