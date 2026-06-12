@@ -17,7 +17,7 @@
   "futures_share": 0.5,
   "gas_amount_buy": 10,
   "vol_window_seconds": 600,
-  "max_deposit_amnt": 4000,
+  "max_deposit_amnt": 8000,
   "capital_sync_deadband_usd": 100.0,
   "enable_deposit_ratio_check_logging": true,
   "symbol": "THEBNB",
