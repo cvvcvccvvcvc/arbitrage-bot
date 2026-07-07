@@ -4,6 +4,7 @@ Unit tests for hourly capital sync helpers.
 import os
 import sys
 import unittest
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -11,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters.chain.evm.rpcClient import rpcClient
 from adapters.exchange.binance.binance_trading_service import BinanceTradingService
 from app.bot import ArbBot
-from domain.models.exchange import RebalanceWithdrawDecision
+from domain.models.exchange import OrderFill, RebalanceWithdrawDecision, SymbolMeta
 from app.ports.rpc_models import ExcessDepositTransferExecutionResult
 
 
@@ -190,6 +191,92 @@ class TestWithdrawForPolicySync(unittest.TestCase):
         self.assertIn("ETHUSDT", price_calls)
         self.assertIn("ETHUSDC", price_calls)
         self.client.gateway.withdraw.assert_called_once()
+
+
+class TestPolicySyncDepositFunding(unittest.TestCase):
+    def _make_client(self, deposit_token="ETH", balances=None, price=2000.0):
+        balances = balances or {}
+        client = object.__new__(BinanceTradingService)
+        client.deposit_token_name = deposit_token
+        calls = []
+
+        def get_balance(deposit_or_paired=None, spot_or_futures="spot", specific_symbol=None):
+            del deposit_or_paired, spot_or_futures
+            return float(balances.get(specific_symbol, 0.0))
+
+        def get_symbol_meta(symbol):
+            quote_asset = symbol.removeprefix(deposit_token)
+            return SymbolMeta(
+                symbol=symbol,
+                base_asset=deposit_token,
+                quote_asset=quote_asset,
+                step_size=Decimal("0.000001"),
+                quote_precision=2,
+            )
+
+        def deal_on_exchange(symbol, quantity, asset_to_sell):
+            calls.append((symbol, quantity, asset_to_sell))
+            return OrderFill(
+                sold=float(quantity),
+                received=float(quantity) / price,
+                sold_asset=asset_to_sell,
+                received_asset=deposit_token,
+                raw={"symbol": symbol, "quote": asset_to_sell},
+            )
+
+        client.get_balance = get_balance
+        client.get_symbol_meta = get_symbol_meta
+        client.deal_on_exchange = deal_on_exchange
+        return client, calls
+
+    def test_fund_deposit_token_for_policy_sync_uses_usdt_first(self):
+        client, calls = self._make_client(balances={"USDT": 2000.0, "USDC": 2000.0})
+
+        result = client.fund_deposit_token_for_policy_sync(amount_usd=1200.0)
+
+        self.assertEqual(result.action, "buy")
+        self.assertTrue(result.submitted)
+        self.assertAlmostEqual(result.usd_amount, 1200.0)
+        self.assertEqual(result.quote_asset, "USDT")
+        self.assertEqual(calls, [("ETHUSDT", 1200.0, "USDT")])
+
+    def test_fund_deposit_token_for_policy_sync_falls_back_to_usdc(self):
+        client, calls = self._make_client(balances={"USDT": 0.0, "USDC": 2000.0})
+
+        result = client.fund_deposit_token_for_policy_sync(amount_usd=1200.0)
+
+        self.assertEqual(result.action, "buy")
+        self.assertTrue(result.submitted)
+        self.assertAlmostEqual(result.usd_amount, 1200.0)
+        self.assertEqual(result.quote_asset, "USDC")
+        self.assertEqual(calls, [("ETHUSDC", 1200.0, "USDC")])
+
+    def test_fund_deposit_token_for_policy_sync_splits_available_quotes(self):
+        client, calls = self._make_client(balances={"USDT": 900.0, "USDC": 1000.0})
+
+        result = client.fund_deposit_token_for_policy_sync(amount_usd=1200.0)
+
+        self.assertEqual(result.action, "buy")
+        self.assertTrue(result.submitted)
+        self.assertAlmostEqual(result.usd_amount, 1200.0)
+        self.assertEqual(result.quote_asset, "USDT+USDC")
+        self.assertEqual(
+            calls,
+            [
+                ("ETHUSDT", 899.09, "USDT"),
+                ("ETHUSDC", 300.91, "USDC"),
+            ],
+        )
+
+    def test_fund_deposit_token_for_policy_sync_skips_without_quotes(self):
+        client, calls = self._make_client(balances={"USDT": 0.0, "USDC": 0.0})
+
+        result = client.fund_deposit_token_for_policy_sync(amount_usd=1200.0)
+
+        self.assertEqual(result.action, "skip")
+        self.assertEqual(result.reason, "insufficient_quote_balance")
+        self.assertFalse(result.submitted)
+        self.assertEqual(calls, [])
 
 
 class TestLegacyWithdrawFromBinance(unittest.TestCase):

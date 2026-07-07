@@ -5,10 +5,12 @@ Exchange capability contracts (ports) for dependency inversion.
 from typing import Any, Protocol, runtime_checkable
 
 from domain.models.exchange import (
+    DepositFundingExecutionResult,
     OrderFill,
     RebalanceWithdrawExecutionResult,
     SellExecutionResult,
     SpotHedgeSellExecutionResult,
+    WithdrawDecision,
 )
 
 
@@ -55,6 +57,24 @@ class ExchangeActionPort(Protocol):
         deadband_usd=100,
         min_withdraw_usd=100,
     ) -> dict[str, Any]: ...
+
+    def plan_policy_sync_withdraw(
+        self,
+        deposit_or_paired,
+        wallet_balance,
+        target_usd,
+        deadband_usd=100,
+        min_withdraw_usd=100,
+    ) -> WithdrawDecision: ...
+
+    def execute_policy_sync_withdraw(self, decision: WithdrawDecision) -> dict[str, Any]: ...
+
+    def fund_deposit_token_for_policy_sync(
+        self,
+        *,
+        amount_usd: float,
+        min_order_usd: float = 10.0,
+    ) -> DepositFundingExecutionResult: ...
 
     def hedge_spot_if_needed(self, wallet_paired_balance) -> SpotHedgeSellExecutionResult: ...
 

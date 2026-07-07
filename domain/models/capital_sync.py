@@ -30,6 +30,14 @@ class CapitalSyncPlan:
 
 
 @dataclass(frozen=True)
+class DepositFundingPlan:
+    action: Literal["skip", "buy"]
+    reason: str
+    amount_usd: float
+    missing_after_exchange_usd: float
+
+
+@dataclass(frozen=True)
 class CapitalSyncExecutionResult:
     action: str
     reason: str

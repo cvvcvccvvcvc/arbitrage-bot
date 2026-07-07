@@ -97,6 +97,17 @@ class RebalanceWithdrawExecutionResult:
 
 
 @dataclass(frozen=True)
+class DepositFundingExecutionResult:
+    action: str
+    reason: str
+    submitted: bool
+    token_amount: float
+    usd_amount: float
+    quote_asset: Optional[str] = None
+    raw: Optional[Any] = None
+
+
+@dataclass(frozen=True)
 class SpotHedgeSellExecutionResult:
     action: str
     reason: str

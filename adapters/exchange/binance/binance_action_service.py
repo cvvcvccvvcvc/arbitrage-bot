@@ -13,8 +13,10 @@ from adapters.exchange.binance.planner import (
     plan_spot_hedge_sell,
     plan_withdraw_for_rebalance,
     plan_withdraw_for_policy_sync,
+    round_quote,
 )
 from domain.models.exchange import (
+    DepositFundingExecutionResult,
     HedgeSellDecision,
     OrderFill,
     RebalanceWithdrawDecision,
@@ -27,6 +29,8 @@ from domain.models.exchange import (
 
 class BinanceActionService:
     STABLE_DEPOSIT_TOKENS = {"USDT", "USDC"}
+    POLICY_SYNC_FUNDING_QUOTES = ("USDT", "USDC")
+    POLICY_SYNC_MIN_BUY_USD = 10.0
 
     def _init_action_service(self, *, gateway, order_executor) -> None:
         self.gateway = gateway
@@ -132,6 +136,119 @@ class BinanceActionService:
     def deal_on_binance(self, symbol, quantity, asset_to_sell) -> OrderFill:
         """Compatibility wrapper for legacy call sites."""
         return self.deal_on_exchange(symbol=symbol, quantity=quantity, asset_to_sell=asset_to_sell)
+
+    def _safe_policy_sync_quote_amount(
+        self,
+        *,
+        quote_asset: str,
+        requested_quote_amount: float,
+        symbol: str,
+    ) -> Decimal:
+        quote_free = Decimal(
+            str(self.get_balance(deposit_or_paired=None, specific_symbol=quote_asset))
+        )
+        safe_quote_free = quote_free * Decimal("0.999") - Decimal("0.01")
+        if safe_quote_free <= 0:
+            return Decimal("0")
+
+        requested = Decimal(str(max(float(requested_quote_amount), 0.0)))
+        symbol_meta = self.get_symbol_meta(symbol)
+        return round_quote(min(requested, safe_quote_free), symbol_meta.quote_precision)
+
+    def fund_deposit_token_for_policy_sync(
+        self,
+        *,
+        amount_usd: float,
+        min_order_usd: float = POLICY_SYNC_MIN_BUY_USD,
+    ) -> DepositFundingExecutionResult:
+        deposit_token = str(self.deposit_token_name or "").upper()
+        if self._is_stable_token(deposit_token):
+            return DepositFundingExecutionResult(
+                action="skip",
+                reason="stable_deposit_token",
+                submitted=False,
+                token_amount=0.0,
+                usd_amount=0.0,
+            )
+
+        remaining_usd = Decimal(str(max(float(amount_usd), 0.0)))
+        min_order = Decimal(str(float(min_order_usd)))
+        if remaining_usd < min_order:
+            return DepositFundingExecutionResult(
+                action="skip",
+                reason="below_min_buy",
+                submitted=False,
+                token_amount=0.0,
+                usd_amount=0.0,
+            )
+
+        total_spent = 0.0
+        total_received = 0.0
+        raw_orders = []
+        used_quotes = []
+
+        for quote_asset in self.POLICY_SYNC_FUNDING_QUOTES:
+            if remaining_usd < min_order:
+                break
+
+            symbol = f"{deposit_token}{quote_asset}"
+            try:
+                quote_amount = self._safe_policy_sync_quote_amount(
+                    quote_asset=quote_asset,
+                    requested_quote_amount=float(remaining_usd),
+                    symbol=symbol,
+                )
+            except Exception as e:
+                logger.warning(
+                    f"[Capital Sync] Unable to prepare {symbol} buy for "
+                    f"{deposit_token} funding: {e}"
+                )
+                continue
+
+            if quote_amount < min_order:
+                logger.info(
+                    f"[Capital Sync] {quote_asset} balance too small for "
+                    f"{deposit_token} funding: effective={float(quote_amount):.2f}, "
+                    f"min={float(min_order_usd):.2f}"
+                )
+                continue
+
+            try:
+                fill = self.deal_on_exchange(
+                    symbol=symbol,
+                    quantity=float(quote_amount),
+                    asset_to_sell=quote_asset,
+                )
+            except Exception as e:
+                logger.warning(
+                    f"[Capital Sync] Failed to buy {deposit_token} via {symbol}: {e}"
+                )
+                continue
+
+            total_spent += float(fill.sold)
+            total_received += float(fill.received)
+            raw_orders.append(fill.raw)
+            used_quotes.append(quote_asset)
+            remaining_usd = max(Decimal("0"), remaining_usd - Decimal(str(fill.sold)))
+
+        if total_spent <= 0:
+            return DepositFundingExecutionResult(
+                action="skip",
+                reason="insufficient_quote_balance",
+                submitted=False,
+                token_amount=0.0,
+                usd_amount=0.0,
+            )
+
+        return DepositFundingExecutionResult(
+            action="buy",
+            reason="ok",
+            submitted=True,
+            token_amount=total_received,
+            usd_amount=total_spent,
+            quote_asset="+".join(used_quotes),
+            raw=raw_orders,
+        )
 
     def withdraw_asset(self, coin, amount, address=None, network=None):
         return self.gateway.withdraw(
