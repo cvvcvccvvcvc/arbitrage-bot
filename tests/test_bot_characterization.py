@@ -8,7 +8,9 @@ from unittest.mock import MagicMock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.bot import ArbBot
+from app.models.deposit_ratio import DepositRatioSnapshot
 from app.ports.rpc_models import ExcessDepositTransferExecutionResult
+from app.services.orphan_spot_cleanup_orchestrator import OrphanSpotCleanupResult
 
 
 def _make_sleep_scheduler():
@@ -120,10 +122,18 @@ def test_sleep_with_capital_control_stops_immediately_when_stop_requested():
 
 def test_pre_trade_recovers_from_failed_balance_state_via_rebalance():
     bot = ArbBot.__new__(ArbBot)
-    bot.config = SimpleNamespace(deposit_ratio_thershold=0.98)
+    bot.config = SimpleNamespace(
+        deposit_ratio_thershold=0.98,
+        enable_deposit_ratio_check_logging=False,
+    )
     bot.capital_policy = SimpleNamespace(check_for_updates=lambda: False)
     bot._run_volatility_gate = lambda: False
-    bot.get_current_deposit_ratio = lambda: 0.5
+    bot.get_current_deposit_ratio_snapshot = lambda: DepositRatioSnapshot(
+        deposit_ratio=0.5,
+        vault_deposit_amount=100.0,
+        vault_paired_amount=0.0,
+        paired_price_in_deposit=1.0,
+    )
     bot._ensure_wallet_deposit_minimum = lambda: False
     bot.balance_state = False
     bot.long_wait = False
@@ -163,6 +173,49 @@ def test_try_recover_unhealthy_balance_state_stops_when_rebalance_raises():
     assert bot.long_wait is True
     assert bot.balance_state is False
     bot.rebalance.assert_called_once_with()
+
+
+def test_orphan_spot_cleanup_skips_non_theusdt_symbols():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(symbol="THEBNB")
+    bot.orphan_spot_cleanup_orchestrator = SimpleNamespace(
+        run=MagicMock(side_effect=AssertionError("cleanup should not run"))
+    )
+
+    assert bot._run_orphan_spot_cleanup() is False
+
+
+def test_orphan_spot_cleanup_applies_wait_flags_for_theusdt():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(symbol="THEUSDT")
+    bot.exchange = SimpleNamespace()
+    bot.short_wait = False
+    bot.long_wait = True
+    bot.no_wait = False
+    bot.balance_state = "ok"
+    bot.orphan_spot_cleanup_orchestrator = SimpleNamespace(
+        exchange=None,
+        run=MagicMock(
+            return_value=OrphanSpotCleanupResult(
+                action="track",
+                reason="first_seen",
+                submitted=False,
+                should_stop=True,
+                set_short_wait=True,
+                set_long_wait=False,
+                set_no_wait=None,
+                new_balance_state=None,
+                quantity=1000.0,
+                notional_usd=50.0,
+            )
+        ),
+    )
+
+    assert bot._run_orphan_spot_cleanup() is True
+    assert bot.short_wait is True
+    assert bot.long_wait is False
+    assert bot.no_wait is False
+    bot.orphan_spot_cleanup_orchestrator.run.assert_called_once_with(enabled=True)
 
 
 def test_ensure_wallet_deposit_minimum_forces_reset_retry_when_lp_exists():
@@ -304,7 +357,7 @@ def test_get_more_gas_if_needed_withdraws_existing_exchange_gas_without_buy():
     bot.get_more_gas_if_needed()
 
     deal_on_exchange.assert_not_called()
-    withdraw_asset.assert_called_once_with(coin="BNB", amount=0.035)
+    withdraw_asset.assert_called_once_with(coin="BNB", amount=0.0284)
     sleep_mock.assert_called_once_with(120, bot.stop_event)
 
 

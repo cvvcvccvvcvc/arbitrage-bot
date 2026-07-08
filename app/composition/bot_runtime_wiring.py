@@ -9,6 +9,7 @@ from app.services.gas_topup_action_service import GasTopUpActionService
 from app.services.gas_topup_orchestrator import GasTopUpOrchestrator
 from app.services.lp_unwind_action_service import LpUnwindActionService
 from app.services.lp_unwind_orchestrator import LpUnwindOrchestrator
+from app.services.orphan_spot_cleanup_orchestrator import OrphanSpotCleanupOrchestrator
 from app.services.rebalance_action_service import RebalanceActionService
 from app.services.run_forever_orchestrator import RunForeverOrchestrator
 from app.services.reset_state_action_service import ResetStateActionService
@@ -140,6 +141,10 @@ def wire_runtime_services(
         rpc=bot.rpcClient,
         exchange=bot.exchange,
         action_service=bot.spot_hedge_action_service,
+    )
+    bot.orphan_spot_cleanup_orchestrator = OrphanSpotCleanupOrchestrator(
+        exchange=bot.exchange,
+        get_wallet_paired_balance_fn=bot._get_total_wallet_paired_balance_for_spot_hedge,
     )
     bot.rebalance_action_service = RebalanceActionService(
         rpc=bot.rpcClient,

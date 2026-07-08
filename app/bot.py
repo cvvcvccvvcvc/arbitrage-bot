@@ -28,6 +28,7 @@ from app.services.gas_topup_action_service import GasTopUpActionService
 from app.services.gas_topup_orchestrator import GasTopUpOrchestrator
 from app.services.lp_unwind_action_service import LpUnwindActionService
 from app.services.lp_unwind_orchestrator import LpUnwindOrchestrator
+from app.services.orphan_spot_cleanup_orchestrator import OrphanSpotCleanupOrchestrator
 from app.services.pre_trade_orchestrator import PreTradeOrchestrator
 from app.services.rebalance_action_service import RebalanceActionService
 from app.services.run_forever_orchestrator import RunForeverOrchestrator
@@ -76,6 +77,7 @@ GAS_THRESHOLD_USD_SONIC = 0.2
 GAS_PURCHASE_USD = 9.0
 GAS_WITHDRAW_SHARE = 0.7
 GAS_POST_WITHDRAW_SLEEP_SEC = 120
+ORPHAN_SPOT_CLEANUP_SYMBOLS = {"THEUSDT"}
 
 
 class ArbBot:
@@ -178,6 +180,8 @@ class ArbBot:
             self.spot_hedge_action_service.exchange = value
         if hasattr(self, "spot_hedge_orchestrator"):
             self.spot_hedge_orchestrator.exchange = value
+        if hasattr(self, "orphan_spot_cleanup_orchestrator"):
+            self.orphan_spot_cleanup_orchestrator.exchange = value
         if hasattr(self, "rebalance_action_service"):
             self.rebalance_action_service.exchange = value
         if hasattr(self, "trade_plan_orchestrator"):
@@ -215,6 +219,8 @@ class ArbBot:
             self.spot_hedge_action_service.exchange = value
         if hasattr(self, "spot_hedge_orchestrator"):
             self.spot_hedge_orchestrator.exchange = value
+        if hasattr(self, "orphan_spot_cleanup_orchestrator"):
+            self.orphan_spot_cleanup_orchestrator.exchange = value
         if hasattr(self, "rebalance_action_service"):
             self.rebalance_action_service.exchange = value
         if hasattr(self, "trade_plan_orchestrator"):
@@ -492,6 +498,19 @@ class ArbBot:
             service.action_service = self._get_spot_hedge_action_service()
         return service
 
+    def _get_orphan_spot_cleanup_orchestrator(self) -> OrphanSpotCleanupOrchestrator:
+        service = getattr(self, "orphan_spot_cleanup_orchestrator", None)
+        if service is None:
+            service = OrphanSpotCleanupOrchestrator(
+                exchange=self.exchange,
+                get_wallet_paired_balance_fn=self._get_total_wallet_paired_balance_for_spot_hedge,
+            )
+            self.orphan_spot_cleanup_orchestrator = service
+        else:
+            service.exchange = self.exchange
+            service.get_wallet_paired_balance_fn = self._get_total_wallet_paired_balance_for_spot_hedge
+        return service
+
     def _get_rebalance_action_service(self) -> RebalanceActionService:
         service = getattr(self, "rebalance_action_service", None)
         if service is None:
@@ -656,8 +675,27 @@ class ArbBot:
         return result.should_stop
 
     def pre_trade_things(self):
+        if self._run_orphan_spot_cleanup():
+            return True
         result = self._get_pre_trade_orchestrator().run()
         self.balance_state = result.balance_state
+        return result.should_stop
+
+    def _run_orphan_spot_cleanup(self) -> bool:
+        symbol = str(getattr(getattr(self, "config", None), "symbol", "") or "").upper()
+        enabled = symbol in ORPHAN_SPOT_CLEANUP_SYMBOLS
+        if not enabled:
+            return False
+
+        result = self._get_orphan_spot_cleanup_orchestrator().run(enabled=enabled)
+        if result.set_short_wait is not None:
+            self.short_wait = result.set_short_wait
+        if result.set_long_wait is not None:
+            self.long_wait = result.set_long_wait
+        if result.set_no_wait is not None:
+            self.no_wait = result.set_no_wait
+        if result.new_balance_state is not None:
+            self.balance_state = result.new_balance_state
         return result.should_stop
 
     def _get_pre_trade_orchestrator(self) -> PreTradeOrchestrator:
