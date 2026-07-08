@@ -22,11 +22,11 @@ class ExchangeSellPlanExecutor:
         rebalance_fn,
         min_notional_usd: float = 6.0,
         split_rebalance_wait_sec: int = 5,
-        balance_poll_sec: int = 10,
+        balance_poll_sec: int = 2,
         balance_wait_timeout_sec: int = 3600,
         rebalance_arrival_ratio: float = 0.95,
         rebalance_overshoot_ratio: float = 1.05,
-        rebalance_overshoot_grace_sec: int = 10,
+        rebalance_overshoot_grace_sec: int = 5,
         time_fn=time.monotonic,
     ):
         if exchange_client is None:

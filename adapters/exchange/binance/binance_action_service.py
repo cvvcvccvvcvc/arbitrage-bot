@@ -31,6 +31,8 @@ class BinanceActionService:
     STABLE_DEPOSIT_TOKENS = {"USDT", "USDC"}
     POLICY_SYNC_FUNDING_QUOTES = ("USDT", "USDC")
     POLICY_SYNC_MIN_BUY_USD = 10.0
+    ROUTE_INTERMEDIATE_BALANCE_FACTOR = 0.999
+    ROUTE_INTERMEDIATE_ABSOLUTE_BUFFER = 0.01
 
     def _init_action_service(self, *, gateway, order_executor) -> None:
         self.gateway = gateway
@@ -64,6 +66,40 @@ class BinanceActionService:
             f"Tried pairs: {symbols_to_try[0]}, {symbols_to_try[1]}"
         ) from last_error
 
+    def _resolve_sell_route_leg_amount(self, *, leg, input_quantity, deal_results) -> float:
+        if leg.amount_source == "input":
+            return float(input_quantity) * float(leg.amount_multiplier)
+
+        if leg.amount_source != "previous_received":
+            raise ValueError(f"Unknown route leg amount_source: {leg.amount_source}")
+
+        if not deal_results:
+            raise RuntimeError("Route leg requires previous result, but none exists")
+
+        planned_amount = (
+            float(deal_results[-1].received)
+            * float(leg.amount_multiplier)
+            * self.ROUTE_INTERMEDIATE_BALANCE_FACTOR
+        )
+        try:
+            free_balance = float(
+                self.get_balance(
+                    deposit_or_paired=None,
+                    specific_symbol=leg.asset_to_sell,
+                )
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to fetch intermediate {leg.asset_to_sell} balance before route leg: {e}"
+            )
+            return max(planned_amount, 0.0)
+
+        safe_free_balance = max(
+            free_balance - self.ROUTE_INTERMEDIATE_ABSOLUTE_BUFFER,
+            0.0,
+        )
+        return max(min(planned_amount, safe_free_balance), 0.0)
+
     def market_sell(self, quantity) -> SellExecutionResult:
         route_plan = plan_market_sell_route(
             symbol=self.symbol,
@@ -77,14 +113,11 @@ class BinanceActionService:
 
         deal_results: list[OrderFill] = []
         for leg in route_plan.legs:
-            if leg.amount_source == "input":
-                leg_amount = quantity * leg.amount_multiplier
-            elif leg.amount_source == "previous_received":
-                if not deal_results:
-                    raise RuntimeError("Route leg requires previous result, but none exists")
-                leg_amount = deal_results[-1].received * leg.amount_multiplier
-            else:
-                raise ValueError(f"Unknown route leg amount_source: {leg.amount_source}")
+            leg_amount = self._resolve_sell_route_leg_amount(
+                leg=leg,
+                input_quantity=quantity,
+                deal_results=deal_results,
+            )
 
             deal_result = self.deal_on_binance(
                 symbol=leg.symbol,

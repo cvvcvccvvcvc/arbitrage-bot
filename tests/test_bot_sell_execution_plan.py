@@ -34,6 +34,21 @@ def test_plan_sell_execution_single_when_balance_is_enough():
     assert plan.quantities == pytest.approx((10.0,))
 
 
+def test_sell_executor_uses_fast_rebalance_polling_defaults():
+    executor = BinanceSellPlanExecutor(
+        binance_client=SimpleNamespace(
+            taker_fee=0.001,
+            get_price=lambda: 100.0,
+        ),
+        scheduler=SimpleNamespace(sleep_stepped=lambda *_args, **_kwargs: None),
+        stop_event=object(),
+        rebalance_fn=lambda *_args, **_kwargs: True,
+    )
+
+    assert executor.balance_poll_sec == 2
+    assert executor.rebalance_overshoot_grace_sec == 5
+
+
 def test_plan_sell_execution_split_when_both_legs_above_min_notional():
     executor = BinanceSellPlanExecutor(
         binance_client=SimpleNamespace(
