@@ -4,6 +4,7 @@ __pycache__
 
 trade_logs/*
 logs_*.txt
+binance_logs/
 .DS_Store
 docs/*
 tests/*
