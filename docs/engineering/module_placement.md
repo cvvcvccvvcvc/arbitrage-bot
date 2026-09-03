@@ -20,7 +20,7 @@ kind of responsibility.
 | Metrics or append-only operational output | `adapters/observability/` | trade CSV, deposit-ratio JSONL |
 | Process startup or signal handling | `app/runners/` | production runner |
 | Concrete dependency construction | `app/composition/` | bot runtime wiring |
-| Manual operator/research utility | `scripts/` | balance report, vault discovery |
+| Manual read-only operator utility | `scripts/` | consolidated balance report |
 
 ## Decision checklist
 
@@ -63,5 +63,5 @@ quantity normalizer belongs in the Binance adapter.
 Files in `scripts/` may import production modules, but production modules must
 not import scripts. A script that becomes scheduled, stateful, or operationally
 critical should become a separately owned service or an app runner with tests.
-The `capital_manager` has crossed that boundary and is intentionally being
-separated; see [Capital manager boundary](../docs/capital-manager.md).
+The capital manager has crossed that boundary and lives in a separate
+repository; see [Capital manager boundary](../capital-manager.md).

@@ -39,11 +39,10 @@ The RPC variable name is derived exactly as `{network}_RPC`. Tracked
 configurations use uppercase network names, so the variables above are also
 uppercase.
 
-### Utilities and research
+### Operator utilities
 
-`SUBGRAPH_API_KEY` is used by `scripts/discover_ichi_vaults.py`; it is not read
-by the bot. Utility scripts may share Binance and RPC credentials, but they are
-not imported into production startup.
+Read-only utilities under `scripts/` may use the same Binance and RPC variables,
+but they are not part of the bot runtime configuration contract.
 
 Copy `.env.example` to `.env`. Never commit `.env`, private keys, API secrets,
 or RPC URLs containing credentials.
@@ -224,7 +223,7 @@ The file adapter expects one JSON object with non-negative numeric targets:
 - A bad update keeps the last valid in-memory target.
 
 The cross-service ownership and atomic-write requirement are in
-[Capital manager boundary](../docs/capital-manager.md).
+[Capital manager boundary](../capital-manager.md).
 
 ## Safe configuration workflow
 
@@ -240,5 +239,5 @@ Before a live start:
 7. re-enable actions only as an explicit deployment change.
 
 Changing a tracked pair file changes live behavior and should receive the same
-review as code. See [Server operations](../docs/operations.md) for the complete
+review as code. See [Server operations](../operations.md) for the complete
 preflight and rollback sequence.

@@ -168,7 +168,7 @@ Persistent mutable files are operational state, not source:
 - local logs and generated artifacts.
 
 Their locations and failure behavior are documented in
-[Server operations](../docs/operations.md).
+[Server operations](../operations.md).
 
 ## Compatibility surface
 

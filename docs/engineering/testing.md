@@ -11,9 +11,8 @@ python_files = test_*.py
 ```
 
 The current suite is intentionally fast and isolated from live Binance/RPC
-systems. As of 2026-09-03 it contains 69 test modules and collects 387 tests.
-The count is a maintenance snapshot, not an acceptance condition; exit status
-and behavior assertions are what matter.
+systems. Avoid hard-coding suite counts here; test collection is the source of
+truth as the codebase changes.
 
 Run the complete suite with:
 
@@ -166,5 +165,5 @@ requires `pytest tests/` before deployment.
 Automated tests cannot validate live addresses, RPC chain identity, Binance
 deposit routing, balances, or allowances. After a green suite, follow the
 read-only and action-disabled preflight in
-[Server operations](../docs/operations.md). A passing test suite is necessary,
+[Server operations](../operations.md). A passing test suite is necessary,
 not sufficient, for enabling capital-moving actions.

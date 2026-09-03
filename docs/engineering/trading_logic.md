@@ -250,4 +250,4 @@ locking protects concurrent writers. Logging failure produces a warning and
 does not stop trading.
 
 Operational file locations, first-start checks, and rollback are covered in
-[Server operations](../docs/operations.md).
+[Server operations](../operations.md).

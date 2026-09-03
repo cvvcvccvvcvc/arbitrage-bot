@@ -13,9 +13,7 @@ addressing, units, and token routing as safety-critical code.
 ## Canonical documentation
 
 Read [docs/README.md](docs/README.md) first, then only the guide relevant to the
-change. Current behavior is documented in `README.md`, `agent_docs/`,
-`docs/operations.md`, and `docs/capital-manager.md`. Files explicitly marked
-historical or research are context, not architectural authority.
+change. Current behavior is documented in `README.md` and `docs/`.
 
 When code and documentation disagree, verify behavior in code and tests, then
 update the canonical document in the same change. Do not add a second account
@@ -39,8 +37,8 @@ of the same subsystem.
   `ExchangeTradingService`, `BinanceTradingService`, `ExchangePort`, and
   `RpcPort` rather than extending legacy names.
 
-See [Architecture](agent_docs/architecture.md) and
-[Trading runtime](agent_docs/trading_logic.md) for the actual dependency and
+See [Architecture](docs/engineering/architecture.md) and
+[Trading runtime](docs/engineering/trading_logic.md) for the actual dependency and
 execution flow.
 
 ## Change discipline
@@ -62,7 +60,7 @@ implementation expects an Algebra-style pool exposing `globalState()`.
 ## Commands
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python main.py
 pytest tests/
 pytest tests/test_plan_logic.py tests/test_binance_planner.py tests/test_rpc_planner.py

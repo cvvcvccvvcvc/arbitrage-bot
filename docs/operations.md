@@ -20,7 +20,7 @@ capital-moving deployment steps.
 The repository provides a minimal Dockerfile:
 
 - base image: Python 3.11 slim;
-- dependencies: `requirements.txt`;
+- runtime dependencies: `requirements.txt`;
 - entrypoint: `python main.py`;
 - no built-in health endpoint, supervisor, secret store, or volume declaration.
 
@@ -113,6 +113,10 @@ Complete all checks before starting a container with actions enabled.
 
 ### Wallet and exchange
 
+- Install operator-only dependencies with
+  `pip install -r requirements-ops.txt`, then run
+  `python scripts/arbitrage_balance_report.py`. Use `--json` for machine-readable
+  output and `--config-glob` to limit the selected pair files.
 - Read wallet native, deposit, paired, and LP balances.
 - Confirm gas balance is sufficient for approve, deposit, withdraw, and recovery
   transactions.
@@ -120,6 +124,11 @@ Complete all checks before starting a container with actions enabled.
 - Read Binance deposit, paired spot, and paired futures balances.
 - Confirm there is no unexplained orphan paired inventory.
 - Confirm the Binance deposit destination is active for the configured network.
+
+The balance report is best-effort: LP tokens and assets without a live Binance
+USD quote are listed but excluded from the total. Review its `Errors`,
+`Unsummed Assets`, and `Excluded Assets` sections before using the total for a
+capital decision.
 
 ### Shared policy and output
 

@@ -31,10 +31,10 @@ All six configurations currently skip the volatility gate. The volatility and
 TWAP components remain implemented and tested, but they are dormant unless a
 pair sets `skip_vol_check` to `false`.
 
-The `capital_manager` is intentionally outside the bot's runtime boundary. A
-legacy script remains for transition/reference, but the intended destination
-is a separately deployed service and, preferably, a separate repository. The
-only shared contract is a small JSON policy file. See
+The capital manager is intentionally outside the bot's runtime boundary and
+lives in a separate sibling repository. It has its own dependencies, tests,
+configuration, and release lifecycle. The only shared contract is a small JSON
+policy file. See
 [Capital manager boundary](docs/capital-manager.md).
 
 ## How one iteration works
@@ -52,7 +52,7 @@ only shared contract is a small JSON policy file. See
 
 Planning and execution are separate by design. Domain planners are pure;
 capital-moving effects live behind exchange and RPC ports. The detailed flow
-is documented in [Trading runtime](agent_docs/trading_logic.md).
+is documented in [Trading runtime](docs/engineering/trading_logic.md).
 
 ## Local setup
 
@@ -62,7 +62,7 @@ pinned dependencies:
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 ```
 
@@ -82,7 +82,7 @@ python main.py
 Configuration loading is strict: the selected file must exist at
 `configs/params_${pair}.json`; missing required fields and unknown extra fields
 fail startup. Environment variables and every field are described in
-[Configuration reference](agent_docs/configuration.md).
+[Configuration reference](docs/engineering/configuration.md).
 
 ## Verification
 
@@ -99,7 +99,7 @@ pytest tests/test_plan_logic.py tests/test_binance_planner.py tests/test_rpc_pla
 ```
 
 The test strategy and targeted suites are listed in
-[Testing](agent_docs/testing.md).
+[Testing](docs/engineering/testing.md).
 
 ## Runtime files
 
@@ -123,11 +123,8 @@ domain/                 pure planners and immutable decision models
 adapters/               Binance, EVM, market-data, config, observability
 configs/                tracked per-pair runtime parameters
 tests/                  unit and orchestration tests
-scripts/                operator/research utilities, not bot runtime
-agent_docs/             canonical engineering reference
-docs/                   operator guides, decisions, history, research
-notebooks/              exploratory work with cleared outputs
+scripts/                read-only operator utilities, not bot runtime
+docs/                   operator and engineering documentation
 ```
 
-Start with the [documentation index](docs/README.md). It identifies which files
-describe current behavior and which are historical or research records.
+Start with the [documentation index](docs/README.md).

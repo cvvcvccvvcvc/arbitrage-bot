@@ -11,13 +11,12 @@ The bot and manager communicate only through explicit files in a shared runtime
 volume. They must not share Python imports, in-memory state, database internals,
 or release cadence.
 
-## Current transition state
+## Current repository state
 
-`scripts/capital_manager.py` and its tests remain in this repository as legacy
-transition/reference material. The bot does not import the script, and the
-Docker build context excludes `scripts/`. Do not grow new manager behavior in
-the bot codebase. Changes required for extraction should preserve the file
-contract first, then happen in the future manager repository.
+The manager source and tests live in the sibling `capital-manager` repository
+and are no longer duplicated here. The bot repository owns only the reader,
+reconciliation behavior, and this cross-service contract. Manager behavior and
+deployment changes belong in that separate repository.
 
 This separation is intentionally not represented by another branch. A branch
 would keep ownership, deployment, and history coupled and would eventually
@@ -167,9 +166,9 @@ Failing to read a new policy is fail-static, not fail-closed: a bot can continue
 with the previous target. External monitoring of policy age and bot activity is
 therefore required.
 
-## Extraction acceptance criteria
+## Operational readiness criteria
 
-The separate manager repository is ready when it has:
+Before deploying the separate manager, confirm that it has:
 
 - a documented copy of this contract and compatibility tests using bot-like
   fixtures;
@@ -182,6 +181,3 @@ The separate manager repository is ready when it has:
 - tests for missing/stale telemetry and partially failed data sources;
 - an operator runbook for restore and emergency stop;
 - no import dependency on this repository.
-
-Until those criteria are met, treat `scripts/capital_manager.py` as transitional
-and avoid coupling new bot behavior to it.
