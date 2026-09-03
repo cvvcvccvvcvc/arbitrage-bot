@@ -10,15 +10,6 @@ gas.
 Treat transaction construction, order execution, withdrawals, capital sync,
 addressing, units, and token routing as safety-critical code.
 
-## Canonical documentation
-
-Read [docs/README.md](docs/README.md) first, then only the guide relevant to the
-change. Current behavior is documented in `README.md` and `docs/`.
-
-When code and documentation disagree, verify behavior in code and tests, then
-update the canonical document in the same change. Do not add a second account
-of the same subsystem.
-
 ## Architectural constraints
 
 - Keep decisions deterministic and side-effect free in `domain/planners/`.
@@ -41,21 +32,47 @@ See [Architecture](docs/engineering/architecture.md) and
 [Trading runtime](docs/engineering/trading_logic.md) for the actual dependency and
 execution flow.
 
-## Change discipline
+## Engineering method
 
-1. Identify the owning layer and existing typed contract.
-2. Prefer simplifying an existing path over adding a parallel path or flag.
+1. Read the current code and only the relevant document before proposing a
+   change. Distinguish measured current behavior from assumptions.
+2. Choose the smallest complete change that satisfies the current use case.
+   Prefer simplifying an existing path over adding a parallel path or flag.
 3. Preserve amounts in base units at chain boundaries and make conversions
    explicit.
-4. Keep waits bounded and stop-aware; long waits must continue capital-policy
+4. Fail with a concrete message on invalid inputs, mismatched contracts, or
+   empty results. Never convert a wiring error into a smaller successful
+   dataset or a silent no-op.
+5. Keep waits bounded and stop-aware; long waits must continue capital-policy
    checks when appropriate.
-5. Add or update the narrowest relevant tests, then run the complete suite for
+6. Add or update the narrowest relevant tests, then run the complete suite for
    changes that can affect runtime behavior.
-6. Never commit `.env`, keys, runtime logs, shared policy state, generated
-   datasets, reports, charts, or notebook outputs.
+7. Review the final diff for unnecessary branching, duplicated data, stale
+   documentation, and unrelated changes.
+8. Keep the repository root clean. Generated files, logs, and runtime state
+   belong in ignored directories.
 
-Do not casually generalize `RpcReadService.get_price()`: the current
-implementation expects an Algebra-style pool exposing `globalState()`.
+## Commits
+
+- Commit a finished, narrow, verified change with one coherent purpose.
+  Stage only its files and name the user-facing outcome.
+- Check `git status` before every commit and never include unrelated changes.
+- This is a single-maintainer repository. After a verified commit, push the
+  current branch directly to origin. Do not create pull requests.
+- Do not auto-commit broad exploration or partially validated cross-cutting
+  work; report its state instead.
+- Never commit `.env`, keys, runtime logs, shared policy state, generated
+  datasets, reports, charts, or notebook outputs.
+- Never run destructive Git operations without explicit written approval.
+
+## Canonical documentation
+
+Read [docs/README.md](docs/README.md) first, then only the guide relevant to the
+change. Current behavior is documented in `README.md` and `docs/`.
+
+When code and documentation disagree, verify behavior in code and tests, then
+update the canonical document in the same change. Do not add a second account
+of the same subsystem.
 
 ## Commands
 
@@ -85,3 +102,16 @@ adapters/observability/
 configs/params_{PAIR}.json
 tests/
 ```
+
+## Progressive disclosure
+
+- `README.md` — product scope, first run, safety warnings.
+- `docs/README.md` — documentation index and sources of truth.
+- `docs/operations.md` — live deployment, preflight, rollback.
+- `../capital-manager/docs/capital-policy-contract.md` — manager-owned shared-file contract.
+- `docs/engineering/architecture.md` — layers, dependencies, module placement.
+- `docs/engineering/trading_logic.md` — runtime ordering and state transitions.
+- `docs/engineering/configuration.md` — environment variables and pair JSON fields.
+- `docs/engineering/exchange.md` — Binance adapter contract and sell routes.
+- `docs/engineering/onchain.md` — EVM adapter, transactions, and simulation.
+- `docs/engineering/testing.md` — verification strategy and targeted commands.

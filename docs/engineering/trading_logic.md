@@ -13,13 +13,10 @@ The core invariant is:
 
 ## Process startup
 
-`main.py` calls `app.runners.runner.run_bot()`. The runner loads configuration,
-constructs the market-data, Binance, EVM, scheduler, logger, and bot objects,
-installs signal handlers, and calls `ArbBot.run_forever()`.
-
-The Binance price stream is part of the volatility stack. When
-`skip_vol_check=true`, the gate skips its initial warm-up and records volatility
-and TWAP as zero. This is the current setting for every tracked pair.
+`main.py` calls `app.runners.runner.run_bot()`, which loads configuration,
+constructs all services, installs signal handlers, and enters
+`ArbBot.run_forever()`. When `skip_vol_check=true` (every tracked pair), the
+volatility gate skips warm-up and records zero values.
 
 ## Outer loop
 
@@ -62,102 +59,43 @@ Its outcomes are deliberately explicit:
 
 `FileCapitalPolicyReader` reads the target for the configured symbol from
 `/shared/capital_targets.json`, or `CAPITAL_TARGETS_PATH` when set. The runtime
-reader is constructed with no internal polling delay, so every step can notice
-a file modification.
+reader checks modification every step. A changed value reconciles immediately;
+otherwise reconciliation runs at most once per 1,200 seconds. Invalid input
+keeps the last target. Schema and zero-target semantics are owned by the
+[capital manager](../../../capital-manager/docs/capital-policy-contract.md).
 
-The expected file is a JSON object keyed by exact trading symbol:
+The planner sends excess wallet capital to Binance above the configured
+deadband, withdraws a deficit below it, and skips inside the band.
+Wrapped-native pairs synchronize native/wrapped balances in this path. Any
+submitted capital action marks `balance_state="changed"`.
 
-```json
-{
-  "THEUSDT": 1083,
-  "THEBNB": 4000
-}
-```
-
-Any changed numeric target is applied immediately; there is no percentage
-threshold. A target of zero is valid and means drain deposit capital from the
-wallet back to Binance. Missing, malformed, unreadable, non-object, or invalid
-symbol data leaves the last valid target in memory.
-
-Capital reconciliation runs immediately after a policy change. Without a
-change it runs no more often than once every 1,200 seconds (20 minutes), despite
-the legacy method name `_run_hourly_capital_sync`.
-
-The planner compares wallet deposit-token value with the target:
-
-- at least `capital_sync_deadband_usd` above target: send excess to Binance;
-- at least the deadband below target: withdraw the deficit from Binance;
-- inside the deadband: do nothing;
-- target zero with a positive wallet balance: send the remaining balance.
-
-Wrapped-native deposit pairs run their native/wrapped synchronization as part
-of this path. If a submitted capital action changes balances, `balance_state`
-is marked `"changed"` so the next pre-trade phase resets its view.
-
-The one-hour deposit-ratio wait uses `_sleep_with_capital_control()`. It splits
-the wait into `interval`-sized chunks and continues checking policy, so a target
-change does not have to wait for the gate sleep to end. Regular loop sleeps do
-not run this heartbeat.
+The 3,600-second deposit-ratio wait is split into `interval` heartbeats that
+continue policy checks. Regular loop sleeps do not run this heartbeat.
 
 ### 2. Pre-trade checks
 
-`ArbBot.pre_trade_things()` runs the following checks in order.
+`ArbBot.pre_trade_things()` runs these checks in order:
 
-#### Orphan spot cleanup
-
-Only `THEUSDT` enables this path (`ORPHAN_SPOT_CLEANUP_SYMBOLS`). It tries to
-resolve paired spot left on Binance without a matching current trade. If the
-cleanup consumes or defers the iteration, later pre-trade checks do not run.
-
-#### Volatility gate
-
-When enabled, the first iteration waits for the larger of the volatility window
-and TWAP period, then calculates both values from the in-memory price window.
-It skips an iteration when the volatility/TWAP conditions are unfavorable.
-
-When `additional_pair` is configured, the TWAP drawdown check is disabled
-because the direct stream price is not the final routed deposit-token price.
-When `skip_vol_check=true`, the entire gate and warm-up are bypassed.
-
-#### State reset
-
-When `balance_state` is `None` or `"changed"`, the reset workflow refreshes the
-capital/balance state and runs the required reserve, approval, unwind, hedge,
-and gas-related recovery decisions through dedicated planners and action
-services. Its resulting state is stored for subsequent checks.
-
-#### Deposit-ratio gate
-
-The bot measures the vault deposit ratio and, when enabled, appends a JSONL
-observation. If the ratio is strictly greater than
-`deposit_ratio_thershold`, it sleeps for 3,600 seconds and skips the iteration.
-The field name contains the historical `thershold` typo and must be spelled that
-way in pair JSON.
-
-#### Wallet minimum and unhealthy-state recovery
-
-The wallet must hold at least `test_deposit_token_amount`:
-
-- enough wallet balance: continue;
-- insufficient wallet balance but positive LP balance: force reset and retry;
-- insufficient balance and no LP balance: select a long wait.
-
-If the previous reserve recovery left `balance_state=False`, the bot retries
-the rebalance path and stops the current iteration as appropriate.
+1. **Orphan spot cleanup.** Only `THEUSDT` enables it. A consumed or deferred
+   cleanup stops the iteration.
+2. **Volatility gate.** When enabled, warm up the in-memory window and reject
+   unfavorable volatility/TWAP. Routed pairs disable the TWAP drawdown check;
+   `skip_vol_check=true` bypasses the gate and warm-up.
+3. **State reset.** For `balance_state` of `None` or `"changed"`, refresh state
+   and run required reserve, approval, unwind, hedge, and gas recovery paths.
+4. **Deposit-ratio gate.** Append telemetry when enabled. A ratio strictly above
+   `deposit_ratio_thershold` (historical spelling) waits 3,600 seconds and skips.
+5. **Wallet minimum.** Require `test_deposit_token_amount`; positive LP with an
+   insufficient wallet forces reset, while no LP selects a long wait.
+6. **Unhealthy state.** `balance_state=False` retries reserve recovery and stops
+   the iteration when that workflow consumes it.
 
 ### 3. Trade planning
 
-`TradePlanOrchestrator` performs reads and pure calculations but submits no
-orders or transactions.
+`TradePlanOrchestrator` reads pool spot, Binance executable price, taker fee,
+and current TWAP but submits no orders or transactions.
 
-#### Market snapshot and discrepancy gate
-
-The planner reads:
-
-- pool spot price from `rpc.get_price()`;
-- Binance price from `exchange.get_price()`;
-- the cached Binance taker fee;
-- latest TWAP from runtime state.
+#### Discrepancy and simulation
 
 It calculates:
 
@@ -166,21 +104,11 @@ net_sell_price = binance_price * (1 - taker_fee)
 signed_discrepancy_pct = (net_sell_price / pool_spot_price - 1) * 100
 ```
 
-Planning continues only when `signed_discrepancy_pct` is strictly greater than
-`discrepancy_global_threshold`. A non-positive pool price produces a zero
-discrepancy and therefore does not pass a positive threshold.
-
-#### Vault simulation
-
-The bot converts `test_deposit_token_amount` to base units and simulates the
-vault `deposit -> withdraw` flow with `eth_call`. The simulation returns:
-
-- realized price;
-- deposit token returned;
-- paired token returned.
-
-A simulation error is a normal plan rejection with reason
-`simulation_failed`; it does not enter the action path.
+The discrepancy must be strictly greater than
+`discrepancy_global_threshold`; a non-positive pool price cannot pass a
+positive threshold. The bot then converts `test_deposit_token_amount` to base
+units and simulates the vault cycle with `eth_call`. Simulation failure rejects
+the plan with `simulation_failed` and never enters actions.
 
 The simulated return is valued at the Binance net sell price:
 
@@ -192,30 +120,24 @@ sim_pnl_fraction = total_back / simulated_amount - 1
 #### Scaling and PnL gate
 
 The same PnL fraction is scaled to the current wallet deposit-token balance,
-not to `max_deposit_amnt` and not necessarily to the eventual configured fixed
-execution amount:
+not `max_deposit_amnt` or a configured fixed execution amount:
 
 ```text
 gross_pnl_usd = sim_pnl_fraction * wallet_amount * deposit_token_usd_price
 after_gas_usd = gross_pnl_usd - last_observed_gas_cost_usd
 ```
 
-The plan is accepted when `after_gas_usd >= min_expected_pnl`. The gas value is
-the last realized trade baseline stored by `TradeLogger`; before one is
-available it starts from the logger's initial value.
+The plan passes when `after_gas_usd >= min_expected_pnl`. Gas uses the last
+realized baseline stored by `TradeLogger`, or its initial value before a trade.
 
 ### 4. Action execution
 
 Action execution only begins when the plan is accepted and
 `enable_action_execution=true`.
 
-`plan_trade_amount()` selects the submitted deposit amount:
-
-- `deposit_token_amount: "full"` uses the current wallet balance;
-- a numeric value is converted to base units;
-- a non-positive result is skipped.
-
-The current tracked configurations use `"full"`.
+`plan_trade_amount()` uses the wallet balance for `"full"`, converts a numeric
+value to base units, and skips a non-positive result. Tracked pairs use
+`"full"`.
 
 `TradeExecutionActionService` then:
 
@@ -226,10 +148,9 @@ The current tracked configurations use `"full"`.
 4. builds and executes a single, split, or wait-then-single sell plan;
 5. returns typed trade and sell results.
 
-The orchestrator requires a non-negative on-chain paired return and a positive
-sold amount. A missing sell marks the action failed and balances changed. After
-a successful sell, it refreshes exchange/RPC balance caches, creates a
-`BalanceSnapshot`, and passes explicit execution data to `TradeLogger`.
+The orchestrator requires non-negative on-chain paired output and a positive
+sold amount. A missing sell fails the action and marks balances changed. A
+successful sell refreshes caches and sends a typed snapshot to `TradeLogger`.
 
 Assertions are allowed to escape because they represent invariant violations.
 Other action exceptions are logged, mark balances changed, and select the
@@ -238,16 +159,9 @@ minimum-delay retry path.
 ## Observability
 
 `TradeLogger` always calculates realized metrics and updates its gas-cost
-baseline when `log_trade()` runs. It writes the per-pair CSV only when
-`enable_trade_csv_logging=true`; this flag is absent from current pair files and
-therefore defaults to `false`.
+baseline. CSV output is off by default (`enable_trade_csv_logging`). Deposit-ratio
+checks append JSONL to `/shared/deposit_ratio_checks.jsonl` with file locking;
+logging failure warns but does not stop trading.
 
-Deposit-ratio checks are enabled by default and append to
-`/shared/deposit_ratio_checks.jsonl`, overridable with
-`DEPOSIT_RATIO_CHECKS_PATH`. Records include timestamp, symbol, measured ratio,
-threshold, vault amounts, relevant price, and current capital target. File
-locking protects concurrent writers. Logging failure produces a warning and
-does not stop trading.
-
-Operational file locations, first-start checks, and rollback are covered in
+File locations, first-start checks, and rollback are in
 [Server operations](../operations.md).

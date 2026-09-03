@@ -3,18 +3,12 @@
 ## Loading model
 
 `settings/bot_config.py` is the only production configuration loader.
-`load_bot_config()`:
+`load_bot_config()` loads `.env`, reads lowercase `pair`, opens
+`configs/params_{pair}.json`, injects
+`log_dir_path=trade_logs/trades_{pair}.csv`, and constructs `BotConfig`.
 
-1. loads `.env` with `python-dotenv`;
-2. reads the lowercase environment variable `pair`;
-3. opens `configs/params_{pair}.json`;
-4. injects `log_dir_path=trade_logs/trades_{pair}.csv`;
-5. constructs `BotConfig` directly from the JSON object.
-
-The construction is strict about field names: missing required fields and
-unknown extra fields raise at startup. Type annotations are not runtime schema
-validation, so JSON values must still be reviewed for the intended boolean,
-number, string, address, and unit types.
+Missing or unknown fields fail startup. Type annotations are not runtime schema
+validation, so review JSON value types and units.
 
 `pair` is case-sensitive on a case-sensitive filesystem. The tracked names are
 `AVNTUSDC`, `SUSDC`, `THEBNB`, `THEETH`, `THEUSDC`, and `THEUSDT`.
@@ -40,9 +34,6 @@ configurations use uppercase network names, so the variables above are also
 uppercase.
 
 ### Operator utilities
-
-Read-only utilities under `scripts/` may use the same Binance and RPC variables,
-but they are not part of the bot runtime configuration contract.
 
 Copy `.env.example` to `.env`. Never commit `.env`, private keys, API secrets,
 or RPC URLs containing credentials.
@@ -185,45 +176,10 @@ requires changing the dataclass and every pair file together, then running the
 full test suite. Do not assign them new meaning merely because they already
 exist.
 
-## Current tracked profiles
+Authoritative pair parameters are in `configs/params_*.json`.
 
-This table is a snapshot of the tracked files, not a recommendation for live
-capital allocation:
-
-| Symbol | Network | Target USD | Deadband USD | Ratio gate | Min PnL USD | Wrapped native |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `AVNTUSDC` | Base | 1000 | 495 | 0.95 | 0.2 | no |
-| `SUSDC` | Sonic | 1000 | 495 | 0.95 | 0.2 | no |
-| `THEBNB` | BSC | 4000 | 100 | 0.95 | 0.3 | yes |
-| `THEETH` | BSC | 4000 | 100 | 0.95 | 0.2 | no |
-| `THEUSDC` | BSC | 1083 | 495 | 0.98 | 0.3 | no |
-| `THEUSDT` | BSC | 1083 | 495 | 0.98 | 0.3 | no |
-
-All use `deposit_token_amount="full"`,
-`discrepancy_global_threshold=0.1`, `skip_vol_check=true`, and
-`enable_action_execution=true`.
-
-## Capital-policy semantics
-
-The file adapter expects one JSON object with non-negative numeric targets:
-
-```json
-{
-  "AVNTUSDC": 1000,
-  "SUSDC": 0
-}
-```
-
-- The key must exactly equal `config.symbol`.
-- Any numeric change is applied; the unused planner argument
-  `update_threshold` does not suppress small changes.
-- Zero is an active command: update target to zero and reconcile wallet capital
-  back toward Binance.
-- An unchanged value is ignored.
-- A bad update keeps the last valid in-memory target.
-
-The cross-service ownership and atomic-write requirement are in
-[Capital manager boundary](../capital-manager.md).
+Capital-policy schema, publication, and failure semantics are owned by the
+[capital manager](../../../capital-manager/docs/capital-policy-contract.md).
 
 ## Safe configuration workflow
 

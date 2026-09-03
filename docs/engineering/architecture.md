@@ -12,8 +12,7 @@ The architecture is designed around one safety boundary:
 > A decision can be calculated without moving capital. Moving capital requires
 > a separate, explicit action path.
 
-This guide describes current ownership and dependency rules. Runtime ordering
-is in [Trading runtime](trading_logic.md); adapter details are in
+Runtime ordering is in [Trading runtime](trading_logic.md); adapter details are in
 [Exchange adapter](exchange.md) and [On-chain adapter](onchain.md).
 
 ## Dependency direction
@@ -59,30 +58,16 @@ boundaries.
 | `app/runners/` | process startup, signals, loop entry | strategy rules |
 | `app/bot.py` | runtime state, compatibility facade, delegation | new planner logic when an existing layer can own it |
 
-Use [Module placement](module_placement.md) for concrete placement examples.
-
 ## Runtime composition
 
-`main.py` calls `app.runners.runner.run_bot()`. The runner:
+`main.py` enters `app.runners.runner.run_bot()`. The runner loads one
+`BotConfig`, constructs the market-data, scheduling, Binance, EVM, logging, and
+bot objects, installs signal handlers, and enters `ArbBot.run_forever()`.
 
-1. loads one `BotConfig` selected by `.env`;
-2. constructs the in-memory price window and Binance price stream;
-3. constructs volatility and loop-scheduling services;
-4. constructs the Binance facade (`ExchangeTradingService`);
-5. constructs the EVM facade (`rpcClient`);
-6. constructs `TradeLogger` and `ArbBot`;
-7. installs `SIGINT`/`SIGTERM` handlers;
-8. enters `ArbBot.run_forever()`.
-
-`ArbBot` is a composition host and stateful shell. Its `step()` delegates to
-`TradingStepOrchestrator`; its loop delegates to `RunForeverOrchestrator`.
-Dedicated orchestrators own pre-trade checks, planning, trade execution,
-capital sync, reset/recovery, gas top-up, hedging, and LP unwind.
-
-`app/composition/bot_runtime_wiring.py` eagerly attaches the normal runtime
-services. Several `_get_*` methods in `ArbBot` also lazily repair or replace
-dependencies to support older tests and scripts. That compatibility behavior is
-not the preferred pattern for new code.
+`ArbBot` is the stateful shell. `app/composition/bot_runtime_wiring.py` attaches
+normal services; `TradingStepOrchestrator` and `RunForeverOrchestrator` own the
+step and loop. Lazy `_get_*` repair remains only for compatibility with older
+tests and scripts.
 
 ## Plan and action separation
 
@@ -98,51 +83,24 @@ snapshot/input -> domain planner -> plan/decision
                          action service / adapter effect
 ```
 
-Representative planners:
-
-- entry math and PnL gates: `domain/planners/trade.py`;
-- capital reconciliation: `domain/planners/capital_sync.py`;
-- pre-trade guards: `domain/planners/pre_trade.py`;
-- sell mode selection: `adapters/exchange/binance/planner.py`;
-- transaction/recovery choices: `domain/planners/*` and
-  `adapters/chain/evm/planner.py`.
-
-Representative action paths:
-
-- Binance orders and withdrawals:
-  `adapters/exchange/binance/binance_action_service.py`;
-- on-chain deposit/withdraw: `adapters/chain/evm/rpc_trade_executor.py`;
-- transaction build/sign/send: `adapters/chain/evm/tx_sender.py`;
-- use-case effects and logging: `app/services/*_action_service.py`.
-
-A planner may decide *what* should happen but cannot call a client, wait for a
-receipt, sleep, write a file, or modify runtime state.
+Planner inputs and outputs live in `domain/models/`; decisions live in
+`domain/planners/` and adapter-specific planners. Effects live in
+`app/services/*_action_service.py` or an adapter executor. A planner cannot call
+a client, wait, write a file, or mutate runtime state.
 
 ## Ports and adapter facades
 
-`app/ports/exchange.py` separates exchange reads from exchange actions.
-`app/ports/rpc.py` does the same for chain reads and chain actions. The composed
-`ExchangePort` and `RpcPort` protocols describe the runtime dependency surface.
-
-The concrete facades are deliberately thin composition points:
-
-- `BinanceTradingService` composes Binance read and action services;
-- `ExchangeTradingService` is the canonical import path for that facade;
-- `rpcClient` composes `RpcReadService` and `RpcActionService`.
-
-Vendor objects should be translated at the adapter boundary. App and domain
-code should receive internal dataclasses or primitive values with documented
-units, not raw python-binance/Web3 responses.
+`app/ports/exchange.py` and `app/ports/rpc.py` separate read and action
+capabilities. The composed `ExchangePort` and `RpcPort` define the runtime
+surface. `ExchangeTradingService` is the canonical Binance facade import;
+`rpcClient` is the historical EVM facade name. Translate vendor objects at the
+adapter boundary into internal dataclasses or primitives with explicit units.
 
 ## Typed contracts and units
 
-Contracts are grouped by purpose:
-
-- `domain/models/` — planner inputs and outputs;
-- `domain/models/exchange.py` — sell plans and execution results;
-- `app/ports/rpc_models.py` — RPC action results;
-- `app/models/trade_runtime.py` — execution and balance snapshots;
-- `app/models/deposit_ratio.py` — deposit-ratio observations.
+Contracts are grouped by purpose: planner models in `domain/models/`, RPC
+action results in `app/ports/rpc_models.py`, and runtime/observation DTOs in
+`app/models/`.
 
 On-chain amounts remain integers in token base units at the RPC boundary.
 Human-readable token amounts are floats only after explicit decimal conversion.
@@ -151,38 +109,49 @@ clear suffix. Do not infer units from context.
 
 ## Mutable state
 
-The main process keeps a small amount of mutable runtime state:
+The process retains loop flags, `balance_state`, volatility/TWAP values,
+discovered simulation slots, the last gas baseline, and the hot-reloaded capital
+target. Policy JSON, ratio JSONL, optional trade CSVs, logs, and artifacts are
+operational state, not source; see [Server operations](../operations.md).
 
-- loop flags: `no_wait`, `short_wait`, `long_wait`;
-- `balance_state`, used to trigger reset/recovery;
-- latest volatility and TWAP values;
-- discovered ICHI storage slots for simulation;
-- last measured gas cost in `TradeLogger`;
-- the hot-reloaded maximum deposit target.
+## Module placement
 
-Persistent mutable files are operational state, not source:
+Use this section when adding behavior or untangling legacy code. The goal is
+to keep one clear owner for each kind of responsibility.
 
-- capital policy JSON;
-- deposit-ratio JSONL;
-- optional trade CSVs;
-- local logs and generated artifacts.
+| New behavior | Preferred location | Example |
+| --- | --- | --- |
+| Deterministic decision and its contract | `domain/planners/`, `domain/models/` | capital deadband decision |
+| External capability needed by orchestration | `app/ports/exchange.py`, `app/ports/rpc.py` | read balance, submit trade |
+| Use-case ordering | `app/services/*_orchestrator.py` | pre-trade checks, reset sequence |
+| Use-case side effects spanning one adapter | `app/services/*_action_service.py` | collect balances after execution |
+| Vendor translation or IO | `adapters/exchange/binance/`, `adapters/chain/evm/` | order placement, transaction send |
+| Environment/file-backed policy | `adapters/config/` | capital target reader |
+| Metrics or append-only operational output | `adapters/observability/` | trade CSV, deposit-ratio JSONL |
+| Process startup or signal handling | `app/runners/` | production runner |
+| Concrete dependency construction | `app/composition/` | bot runtime wiring |
+| Manual read-only operator utility | `scripts/` | consolidated balance report |
 
-Their locations and failure behavior are documented in
-[Server operations](../operations.md).
+Before adding a module, ask:
+
+1. Can its result be computed only from explicit inputs? Put it in a planner.
+2. Does it contact a network, read the environment, touch a file, sleep, or move
+   capital? It belongs in an adapter or action service.
+3. Is it coordinating several already-defined operations? It is an
+   orchestrator.
+4. Does an existing module already own the concept? Extend or simplify that
+   owner rather than adding a parallel abstraction.
+
+`app/bot.py` accepts only shell responsibilities: stable delegation,
+process-lifetime state, or legacy adaptation. Keep helpers beside their owner;
+do not create a generic `core/` or `utils/` dumping ground. `scripts/` may import
+production code, but production code must not import scripts.
 
 ## Compatibility surface
 
-Legacy names remain because tests and operator scripts historically imported
-them:
-
-- `BinanceClient` aliases `BinanceTradingService`;
-- `rpcClient` retains its historical class/module spelling;
-- `ArbBot` exposes forwarding methods and lazy `_get_*` helpers.
-
-Compatibility is explicit debt, not a model to copy. New code should import
-`ExchangeTradingService`, target `ExchangePort`/`RpcPort`, and place workflow
-logic in a dedicated service. Remove a shim only after searching scripts and
-tests for consumers and providing a focused migration.
+`BinanceClient`, `rpcClient`, and `ArbBot` forwarding/lazy helpers remain for
+older consumers. New code imports `ExchangeTradingService`, targets
+`ExchangePort`/`RpcPort`, and places workflow logic in a dedicated service.
 
 ## Known architectural constraints
 

@@ -16,8 +16,8 @@ authoritative and the guide should be corrected in the same change.
 | Work on Binance integration | [Exchange adapter](engineering/exchange.md) |
 | Work on EVM integration and transaction safety | [On-chain adapter](engineering/onchain.md) |
 | Add or select tests | [Testing](engineering/testing.md) |
-| Decide where a new module belongs | [Module placement](engineering/module_placement.md) |
-| Integrate with the external capital manager | [Capital manager boundary](capital-manager.md) |
+| Decide where a new module belongs | [Architecture § Module placement](engineering/architecture.md#module-placement) |
+| Integrate with the external capital manager | [Capital policy contract](../../capital-manager/docs/capital-policy-contract.md) |
 
 ## Sources of truth
 
@@ -32,7 +32,7 @@ Documentation has one owner per subject:
 - `docs/engineering/exchange.md` and `docs/engineering/onchain.md` — adapter contracts and
   failure semantics;
 - `docs/engineering/testing.md` — verification strategy and commands;
-- `docs/capital-manager.md` — cross-service contract and repository boundary.
+- `../capital-manager/docs/capital-policy-contract.md` — manager-owned shared-file contract.
 
 Other documents should link to these rather than restating them.
 

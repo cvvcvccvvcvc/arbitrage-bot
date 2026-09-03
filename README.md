@@ -31,11 +31,10 @@ All six configurations currently skip the volatility gate. The volatility and
 TWAP components remain implemented and tested, but they are dormant unless a
 pair sets `skip_vol_check` to `false`.
 
-The capital manager is intentionally outside the bot's runtime boundary and
-lives in a separate sibling repository. It has its own dependencies, tests,
-configuration, and release lifecycle. The only shared contract is a small JSON
-policy file. See
-[Capital manager boundary](docs/capital-manager.md).
+The capital manager lives in the sibling `capital-manager` repository with its
+own dependencies, tests, and release lifecycle. The manager-owned interface is
+documented in its
+[capital policy contract](../capital-manager/docs/capital-policy-contract.md).
 
 ## How one iteration works
 

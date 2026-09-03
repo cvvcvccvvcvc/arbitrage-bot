@@ -10,9 +10,8 @@ testpaths = tests
 python_files = test_*.py
 ```
 
-The current suite is intentionally fast and isolated from live Binance/RPC
-systems. Avoid hard-coding suite counts here; test collection is the source of
-truth as the codebase changes.
+The suite is isolated from live Binance/RPC systems. Test collection, not this
+document, owns the count.
 
 Run the complete suite with:
 
@@ -35,29 +34,22 @@ Representative modules:
 - `test_pre_trade_planner.py`, `test_loop_delay_planner.py` — runtime branches;
 - `test_trade_execution_planner.py`, `test_binance_planner.py` — submitted
   amount and Binance action intent;
-- `test_*_planner.py` — gas, hedge, reset, recovery, LP, vault-slot, volatility,
-  and orphan-cleanup decisions.
+- other `test_*_planner.py` files — gas, hedge, reset, recovery, LP, vault-slot,
+  volatility, and orphan-cleanup decisions.
 
-For a new boundary, test equality and both sides. Examples include discrepancy
-strictly greater than threshold, PnL greater-than-or-equal, deposit ratio
-strictly greater, capital deadband edges, zero target, and Binance minimum
-notional.
+For each boundary, test equality and both sides: discrepancy, PnL, deposit
+ratio, capital deadband, zero target, and Binance minimum notional.
 
 ### Orchestrators
 
 Orchestrator tests inject callbacks/fakes and verify order, short-circuiting,
 state transitions, and mapping of expected failures.
 
-Main workflow coverage:
-
-- `test_trading_step_orchestrator.py`;
-- `test_pre_trade_orchestrator.py`;
-- `test_trade_plan_orchestrator.py`;
-- `test_trade_execution_orchestrator.py`;
-- `test_run_forever_orchestrator.py`;
-- `test_capital_sync_orchestrator.py`;
-- `test_*_orchestrator.py` for reset, recovery, gas, hedging, LP unwind,
-  volatility, vault simulation, and orphan cleanup.
+Main coverage is in `test_trading_step_orchestrator.py`,
+`test_pre_trade_orchestrator.py`, `test_trade_plan_orchestrator.py`,
+`test_trade_execution_orchestrator.py`, `test_run_forever_orchestrator.py`,
+`test_capital_sync_orchestrator.py`, and the other `test_*_orchestrator.py`
+files.
 
 An orchestrator test should establish that an action was or was not reached. Do
 not duplicate planner arithmetic in orchestration fixtures.
@@ -65,14 +57,13 @@ not duplicate planner arithmetic in orchestration fixtures.
 ### Action services and adapters
 
 These tests use fake gateways, contracts, clients, senders, and result objects
-to verify side-effect sequencing and failure semantics without contacting live
-systems.
+to verify effect order and failures without live systems.
 
 Important groups:
 
 - Binance transport/orders/routes: `test_binance_gateway.py`,
   `test_binance_executor.py`, `test_binance_market_sell_route.py`;
-- exchange sell/rebalance behavior: `test_bot_sell_execution_plan.py`,
+- exchange sell/rebalance: `test_bot_sell_execution_plan.py`,
   `test_binance_spot_hedge_flow.py`;
 - RPC amounts/results/safety: `test_rpc_amount_conversion.py`,
   `test_rpc_action_results.py`, `test_rpc_trade_executor_safety.py`;
@@ -84,8 +75,8 @@ Important groups:
 - observability: `test_trade_logger.py`,
   `test_deposit_ratio_check_logger.py`.
 
-The test double should fail if an unexpected effect occurs. A permissive mock
-can make a plan/action boundary regression look green.
+Test doubles should fail on unexpected effects; permissive mocks can hide a
+plan/action boundary regression.
 
 ### Compatibility and characterization
 
@@ -95,10 +86,8 @@ can make a plan/action boundary regression look green.
 legacy seams. They are especially important before shrinking `ArbBot` or
 removing aliases.
 
-Characterization tests describe current behavior; they are not proof that the
-behavior is ideal. If a deliberate change invalidates one, update the canonical
-documentation and replace the assertion with the desired contract rather than
-silently weakening it.
+Characterization tests preserve current behavior, not ideal behavior. For an
+intentional change, update its owning document and assert the new contract.
 
 ## Targeted commands
 

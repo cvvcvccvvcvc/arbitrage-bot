@@ -1,7 +1,5 @@
 # On-chain adapter
 
-## Boundary
-
 The EVM adapter owns Web3 configuration, contract calls, token base-unit
 handling, simulations, transaction construction/signing/submission, receipt
 validation, and wallet transfers. App and domain code should depend on
@@ -24,40 +22,21 @@ between read, plan, and action code.
 | `rpc_simulation_service.py` | storage-slot discovery and `eth_call` trade simulation |
 | `tx_sender.py` | build, estimate, sign, broadcast, and wait for inclusion |
 
-`rpcClient` composes read and action services and retains its historical name as
-a compatibility surface.
-
-## Port contract
-
-`app/ports/rpc.py` separates:
-
-- read capabilities: token/LP/native balances, pool price, transaction/event
-  information, and cache refresh;
-- action capabilities: trade, rebalance transfers, approvals, gas operations,
-  and wrapped-native synchronization;
-- the composed `RpcPort` used by the runtime.
-
-Typed action results are defined in `app/ports/rpc_models.py`. Runtime trade and
-balance DTOs are in `app/models/trade_runtime.py`. Prefer these contracts over
-adding dictionaries or exposing Web3 receipt shapes upward.
+Port rules are in [Architecture § Ports](architecture.md#ports-and-adapter-facades);
+typed action results are in `app/ports/rpc_models.py`.
 
 ## Facade initialization
 
-`rpcClient` receives `BotConfig` and:
-
-1. loads `PRIVATE_KEY` and `{network}_RPC` from the environment;
-2. creates the Web3 provider;
-3. loads configured ABI files;
-4. constructs vault, pool, deposit-token, paired-token, and gas-token contracts;
-5. configures addresses, chain ID, decimals, and wrapped-native behavior;
-6. composes read and action services.
+`rpcClient` loads `PRIVATE_KEY`, `{network}_RPC`, and configured ABIs; constructs
+the provider and contracts; applies addresses, chain ID, decimals, and
+wrapped-native behavior; then composes read and action services.
 
 `MY_ADDRESS` is the primary wallet. `SECOND_ADDRESS` is optional in current
 configuration and is only attached when non-empty. `DEPOSIT_ADDRESS` is the
 exchange deposit destination for wallet-to-Binance transfers.
 
-The loader does not prove that an address belongs to the chosen network or that
-`PRIVATE_KEY` matches `MY_ADDRESS`. Those are mandatory deployment checks.
+The loader does not prove network/address ownership or that `PRIVATE_KEY`
+matches `MY_ADDRESS`; deployment must.
 
 ## Amount and unit rules
 
@@ -81,9 +60,8 @@ dataclass field should make the representation obvious.
 by the tracked pools. It is **not** compatible with a pool that only exposes
 Uniswap V3 `slot0()` and is not a general AMM abstraction.
 
-Adding another pool family requires an explicit price-reader strategy, fixtures
-for both ABIs, and tests of decimal/orientation behavior. Do not silently add a
-fallback inside the existing method.
+Another pool family needs an explicit reader plus ABI, decimal, and orientation
+tests; do not hide a fallback in this method.
 
 ## Simulation
 
@@ -93,7 +71,7 @@ call state, then performs `eth_call` simulation for a base-unit deposit amount.
 `VaultSimulationOrchestrator` coordinates readiness and returns human-readable
 deposit/paired outputs plus realized price.
 
-Runtime slot behavior:
+Slot behavior:
 
 - slot scanning is bounded by `VAULT_SLOT_SCAN_MAX=200`;
 - a failed readiness state may be rediscovered after
@@ -103,16 +81,12 @@ Runtime slot behavior:
 - planning failure returns a rejected `simulation_failed` decision; it never
   falls through to a real transaction.
 
-Storage layout is contract-implementation-specific. A vault upgrade or new
-vault implementation must be treated as a simulation compatibility change,
-not only an address edit.
+Storage layout is implementation-specific. Treat a vault upgrade as a
+simulation compatibility change, not only an address edit.
 
 ## Transaction sender
 
-`EvmTxSender` centralizes transaction mechanics so executors do not invent their
-own nonce, gas, or receipt policies.
-
-The current sequence is:
+`EvmTxSender` centralizes this sequence:
 
 1. get the pending nonce;
 2. fetch gas price and build transaction parameters;
@@ -123,7 +97,7 @@ The current sequence is:
 7. poll for inclusion;
 8. require receipt `status == 1`.
 
-Failure behavior is intentional:
+Failure rules:
 
 - an explicit contract revert during estimation is re-raised;
 - the exact arithmetic panic `0x11` is retried up to three times;
@@ -135,8 +109,8 @@ Failure behavior is intentional:
 - inclusion polling is bounded, with a 600-second default timeout;
 - a receipt with failed status is an error, not success.
 
-Executors must use this sender unless a use case has materially different,
-documented semantics and dedicated tests.
+Executors use this sender unless a use case has distinct documented semantics
+and tests.
 
 ## ICHI trade action
 
@@ -151,13 +125,11 @@ documented semantics and dedicated tests.
    resolve output;
 7. return typed `TradeInfo`.
 
-The balance-delta fallback also retries five times with two-second waits. If
-outputs remain unresolved, the action fails; it must not manufacture a zero or
-successful trade result.
+The balance-delta fallback retries five times with two-second waits. Unresolved
+output fails; it never manufactures a successful zero result.
 
-The app action layer then sells the paired output. On-chain transaction success
-therefore does not imply the entire arbitrage action succeeded; the Binance sell
-has its own explicit result.
+The app then sells paired output. On-chain success does not imply full trade
+success; the Binance sell has its own result.
 
 ## Approvals, transfers, and wrapped native
 
@@ -171,18 +143,6 @@ has its own explicit result.
 
 These operations must remain separate from read services even when they reuse
 the same Web3 contracts.
-
-## Read caches and observations
-
-The RPC facade maintains recent paired-token state used by post-trade logging.
-Before a `BalanceSnapshot` is emitted, the execution action service attempts to
-refresh the paired cache. Refresh failure is warned and the snapshot remains
-explicit about the cached value; it does not fetch silently from inside the
-logger.
-
-Deposit-ratio measurement reads vault state through the RPC port and writes an
-observation through the observability adapter. The logger is not part of RPC
-transaction success semantics.
 
 ## Relevant tests
 
