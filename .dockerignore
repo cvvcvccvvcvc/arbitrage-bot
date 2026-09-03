@@ -17,8 +17,6 @@ htmlcov
 
 tests
 docs
-agent_docs
-notebooks
 artifacts
 runtime
 trade_logs
@@ -31,6 +29,5 @@ logs_*.txt
 dep_ratios.jsonl
 capital_targets.json
 last_conversion.json
-*.ipynb
 AGENTS.md
 CLAUDE.md
