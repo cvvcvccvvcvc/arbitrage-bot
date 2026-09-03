@@ -1,4 +1,9 @@
-# Binance Plan/Action Refactor Status
+# Binance plan/action refactor (historical)
+
+> Archived implementation record. It explains how the current split was
+> reached, but it is not the source of truth for present behavior. Use
+> [Exchange adapter](../agent_docs/exchange.md) and
+> [Architecture](../agent_docs/architecture.md) for current guidance.
 
 ## Goal
 

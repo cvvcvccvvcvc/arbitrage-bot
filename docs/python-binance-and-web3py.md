@@ -1,4 +1,9 @@
-# Python-Binance and Web3.py Notes
+# python-binance and Web3.py notes (historical supplement)
+
+> These notes capture vendor-library usage at the time of the plan/action
+> refactor. They are retained for implementation history. Current contracts and
+> failure semantics live in [Exchange adapter](../agent_docs/exchange.md) and
+> [On-chain adapter](../agent_docs/onchain.md).
 
 This repository uses both libraries through adapter wrappers rather than directly from `app/bot.py`.
 

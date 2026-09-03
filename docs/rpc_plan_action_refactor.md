@@ -1,4 +1,9 @@
-# RPC Plan/Action Refactor Status
+# RPC plan/action refactor (historical)
+
+> Archived implementation record. It explains how the current split was
+> reached, but it is not the source of truth for present behavior. Use
+> [On-chain adapter](../agent_docs/onchain.md) and
+> [Architecture](../agent_docs/architecture.md) for current guidance.
 
 ## Goal
 
