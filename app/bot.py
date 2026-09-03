@@ -1065,16 +1065,3 @@ class ArbBot:
                 capital_target=self.max_deposit_amnt,
             )
         return snapshot.deposit_ratio
-
-    def discrepency_checker(self):
-        while not self.stop_event.is_set():
-            try:
-                pool_price = self.rpcClient.get_price()
-                cex_price = self.exchange.get_price()
-                discrepancy = self.check_trading_possibility(pool_price, cex_price)
-                logger.info(
-                    f"pool_price {pool_price}, cex_price {cex_price}, discrepancy {discrepancy}"
-                )
-                self._sleep(60)
-            except Exception as e:
-                logger.warning(f"error in disc checker {e}")
