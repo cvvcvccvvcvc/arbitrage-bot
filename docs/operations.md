@@ -1,5 +1,7 @@
 # Server operations
 
+Read this before deploying, restarting, diagnosing, or rolling back a live bot.
+
 ## Safety model
 
 The process has no interactive confirmation between an accepted plan and live

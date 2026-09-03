@@ -1,6 +1,7 @@
 # Architecture
 
-## Scope
+Read this when placing modules, changing dependencies, ports, composition, or
+typed boundaries.
 
 The service executes one strategy: acquire paired-token exposure through an
 ICHI vault `deposit -> withdraw` cycle, then sell that paired output on Binance
@@ -112,7 +113,7 @@ clear suffix. Do not infer units from context.
 The process retains loop flags, `balance_state`, volatility/TWAP values,
 discovered simulation slots, the last gas baseline, and the hot-reloaded capital
 target. Policy JSON, ratio JSONL, optional trade CSVs, logs, and artifacts are
-operational state, not source; see [Server operations](../operations.md).
+operational state, not source; see [Server operations](operations.md).
 
 ## Module placement
 

@@ -1,5 +1,8 @@
 # On-chain adapter
 
+Read this when changing RPC reads, simulation, base-unit conversion,
+transactions, approvals, transfers, or receipt handling.
+
 The EVM adapter owns Web3 configuration, contract calls, token base-unit
 handling, simulations, transaction construction/signing/submission, receipt
 validation, and wallet transfers. App and domain code should depend on
@@ -143,15 +146,3 @@ success; the Binance sell has its own result.
 
 These operations must remain separate from read services even when they reuse
 the same Web3 contracts.
-
-## Relevant tests
-
-```bash
-pytest tests/test_rpc_planner.py
-pytest tests/test_rpc_amount_conversion.py tests/test_rpc_action_results.py tests/test_rpc_trade_executor_safety.py
-pytest tests/test_tx_sender.py tests/test_nonce_retry.py tests/test_rpc_simulation_service.py
-pytest tests/test_bot_rpc_port_actions.py tests/test_wrapped_native_deposit.py
-```
-
-Run `pytest tests/` before deploying any change to transaction or balance
-behavior.

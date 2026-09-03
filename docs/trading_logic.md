@@ -1,22 +1,23 @@
 # Trading runtime
 
-## Purpose
-
-This document follows the production path from process startup through one
-iteration. It distinguishes a rejected plan from a failed action and records
-the pair-specific exceptions that matter during operation.
+Read this when changing loop order, gates, planning, execution, recovery, or
+runtime state transitions.
 
 The core invariant is:
 
 > Market reads and simulations produce a `TradePlanDecision`. No capital moves
 > until that decision is accepted and action execution is enabled.
 
-## Process startup
+## Code map
 
-`main.py` calls `app.runners.runner.run_bot()`, which loads configuration,
-constructs all services, installs signal handlers, and enters
-`ArbBot.run_forever()`. When `skip_vol_check=true` (every tracked pair), the
-volatility gate skips warm-up and records zero values.
+| Phase | Owner |
+| --- | --- |
+| startup and wiring | `main.py`, `app/runners/runner.py`, `app/composition/bot_runtime_wiring.py` |
+| outer loop and delay | `app/services/run_forever_orchestrator.py`, `app/services/loop_scheduler.py` |
+| one step | `app/services/trading_step_orchestrator.py` |
+| pre-trade and recovery | `app/services/pre_trade_orchestrator.py` and focused recovery services |
+| entry plan | `app/services/trade_plan_orchestrator.py`, `domain/planners/trade.py` |
+| capital-moving action | `app/services/trade_execution_orchestrator.py`, `app/services/trade_execution_action_service.py` |
 
 ## Outer loop
 
@@ -62,7 +63,7 @@ Its outcomes are deliberately explicit:
 reader checks modification every step. A changed value reconciles immediately;
 otherwise reconciliation runs at most once per 1,200 seconds. Invalid input
 keeps the last target. Schema and zero-target semantics are owned by the
-[capital manager](../../../capital-manager/docs/capital-policy-contract.md).
+[capital manager](../../capital-manager/docs/capital-policy-contract.md).
 
 The planner sends excess wallet capital to Binance above the configured
 deadband, withdraws a deficit below it, and skips inside the band.
@@ -164,4 +165,4 @@ checks append JSONL to `/shared/deposit_ratio_checks.jsonl` with file locking;
 logging failure warns but does not stop trading.
 
 File locations, first-start checks, and rollback are in
-[Server operations](../operations.md).
+[Server operations](operations.md).

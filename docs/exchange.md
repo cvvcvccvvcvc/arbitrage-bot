@@ -1,5 +1,8 @@
 # Exchange adapter
 
+Read this when changing Binance prices, balances, filters, orders, routes,
+withdrawals, or exchange-side recovery.
+
 The Binance adapter owns python-binance calls, symbol metadata, order
 normalization, routed spot trades, balances, and withdrawals. Strategy and
 workflow code must use `ExchangeTradingService` (the canonical import) and
@@ -115,13 +118,3 @@ new app code should use explicit plan and execute methods.
   bot can preserve an unhealthy/changed balance state.
 - Raw Binance errors should gain context at the adapter boundary but must not be
   converted into a successful empty result.
-
-## Relevant tests
-
-```bash
-pytest tests/test_binance_planner.py
-pytest tests/test_binance_gateway.py tests/test_binance_executor.py tests/test_binance_market_sell_route.py
-pytest tests/test_bot_sell_execution_plan.py tests/test_binance_spot_hedge_flow.py
-```
-
-Use `pytest tests/` before deployment when exchange behavior changes.

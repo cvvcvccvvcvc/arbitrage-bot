@@ -51,7 +51,7 @@ documented in its
 
 Planning and execution are separate by design. Domain planners are pure;
 capital-moving effects live behind exchange and RPC ports. The detailed flow
-is documented in [Trading runtime](docs/engineering/trading_logic.md).
+is documented in [Trading runtime](docs/trading_logic.md).
 
 ## Local setup
 
@@ -81,7 +81,7 @@ python main.py
 Configuration loading is strict: the selected file must exist at
 `configs/params_${pair}.json`; missing required fields and unknown extra fields
 fail startup. Environment variables and every field are described in
-[Configuration reference](docs/engineering/configuration.md).
+[Configuration reference](docs/configuration.md).
 
 ## Verification
 
@@ -98,7 +98,7 @@ pytest tests/test_plan_logic.py tests/test_binance_planner.py tests/test_rpc_pla
 ```
 
 The test strategy and targeted suites are listed in
-[Testing](docs/engineering/testing.md).
+[Testing](docs/testing.md).
 
 ## Runtime files
 
@@ -126,4 +126,4 @@ scripts/                read-only operator utilities, not bot runtime
 docs/                   operator and engineering documentation
 ```
 
-Start with the [documentation index](docs/README.md).
+Coding-agent navigation and document ownership are in [AGENTS.md](AGENTS.md).

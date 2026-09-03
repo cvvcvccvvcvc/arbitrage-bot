@@ -1,5 +1,8 @@
 # Configuration reference
 
+Read this when changing `.env`, `BotConfig`, pair JSON, addresses, units, or
+runtime defaults.
+
 ## Loading model
 
 `settings/bot_config.py` is the only production configuration loader.
@@ -179,7 +182,7 @@ exist.
 Authoritative pair parameters are in `configs/params_*.json`.
 
 Capital-policy schema, publication, and failure semantics are owned by the
-[capital manager](../../../capital-manager/docs/capital-policy-contract.md).
+[capital manager](../../capital-manager/docs/capital-policy-contract.md).
 
 ## Safe configuration workflow
 
@@ -195,5 +198,5 @@ Before a live start:
 7. re-enable actions only as an explicit deployment change.
 
 Changing a tracked pair file changes live behavior and should receive the same
-review as code. See [Server operations](../operations.md) for the complete
+review as code. See [Server operations](operations.md) for the complete
 preflight and rollback sequence.
