@@ -1,26 +1,33 @@
-# .gitignore
+# Secrets and machine-local configuration
 .env
-__pycache__
+.env.*
+!.env.example
 
-trade_logs/*
-logs_*.txt
-binance_logs/
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editor and OS metadata
 .DS_Store
-docs/*
-tests/*
-!tests/conftest.py
-!tests/test_capital_manager.py
-!tests/test_wrapped_native_deposit.py
-agent_docs/*
-.claude/*
-.pytest_cache/*
-.venv
-.venv/*
-scripts/*
-!scripts/discover_ichi_vaults.py
-!scripts/analyze_profit_timing_and_gates.py
-CLAUDE.md
-trade_logs
-AGENTS.md
-tmp_charts
+.claude/
+.ipynb_checkpoints/
 
+# Runtime state and logs
+runtime/
+trade_logs/
+binance_logs/
+logs_*.txt
+dep_ratios.jsonl
+capital_targets.json
+last_conversion.json
+
+# Generated analysis output
+artifacts/
+tmp_charts/
