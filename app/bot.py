@@ -46,7 +46,6 @@ from app.services.trade_plan_orchestrator import TradePlanningInput, TradePlanOr
 from app.services.trading_step_orchestrator import TradingStepInput, TradingStepOrchestrator
 from app.services.trade_execution_orchestrator import TradeExecutionInput, TradeExecutionOrchestrator
 from app.services.trade_execution_action_service import TradeExecutionActionService
-from app.services.token_price_resolver import TokenPriceResolver
 from app.services.volatility_gate_orchestrator import (
     VolatilityGateInput,
     VolatilityGateOrchestrator,
@@ -168,8 +167,6 @@ class ArbBot:
             self.sell_plan_executor.exchange_client = value
         if hasattr(self, "capital_sync_action_service"):
             self.capital_sync_action_service.exchange = value
-        if hasattr(self, "token_price_resolver"):
-            self.token_price_resolver.exchange = value
         if hasattr(self, "capital_sync_orchestrator"):
             self.capital_sync_orchestrator.exchange = value
         if hasattr(self, "reserve_state_orchestrator"):
@@ -278,24 +275,8 @@ class ArbBot:
         if result.set_long_wait is not None:
             self.long_wait = result.set_long_wait
 
-    def _resolve_token_price_usd(self, token_name: str) -> float:
-        return self._get_token_price_resolver().resolve_usd_price(token_name)
-
     def _get_deposit_token_price_usd(self) -> float:
-        return self._resolve_token_price_usd(self.exchange.deposit_token_name)
-
-    def _get_token_price_resolver(self) -> TokenPriceResolver:
-        service = getattr(self, "token_price_resolver", None)
-        if service is None:
-            service = TokenPriceResolver(
-                exchange=self.exchange,
-                is_stable_token_fn=self._is_stable_token,
-            )
-            self.token_price_resolver = service
-        else:
-            service.exchange = self.exchange
-            service.is_stable_token_fn = self._is_stable_token
-        return service
+        return self.exchange.get_token_price_usd(self.exchange.deposit_token_name)
 
     def build_trade_plan(self, wallet_deposit_with_decimals: int) -> TradePlanDecision:
         """Build pre-trade decision via dedicated orchestration service."""

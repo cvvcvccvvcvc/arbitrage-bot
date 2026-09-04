@@ -425,6 +425,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot.rpcClient.deposit_token_decimals = 18
         self.bot.BinanceClient = MagicMock()
         self.bot.BinanceClient.deposit_token_name = "USDT"
+        self.bot.exchange.get_token_price_usd.return_value = 1.0
 
     def _set_wallet(self, amount_token):
         amount_with_decimals = int(amount_token * 10**self.bot.rpcClient.deposit_token_decimals)
@@ -495,24 +496,12 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot.rpcClient.execute_excess_deposit_transfer.assert_called_once()
         self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_not_called()
 
-    def test_get_deposit_token_price_usd_falls_back_to_usdc(self):
-        self.bot.BinanceClient.deposit_token_name = "ETH"
-        price_calls = []
-
-        def _get_price(specific_symbol=None):
-            price_calls.append(specific_symbol)
-            if specific_symbol == "ETHUSDT":
-                raise RuntimeError("ETHUSDT unavailable")
-            if specific_symbol == "ETHUSDC":
-                return 1800.0
-            return 0.0
-
-        self.bot.BinanceClient.get_price = _get_price
-
+    def test_get_deposit_token_price_usd_delegates_to_exchange(self):
+        self.bot.exchange.deposit_token_name = "ETH"
+        self.bot.exchange.get_token_price_usd.return_value = 1800.0
         price = self.bot._get_deposit_token_price_usd()
         self.assertEqual(price, 1800.0)
-        self.assertIn("ETHUSDT", price_calls)
-        self.assertIn("ETHUSDC", price_calls)
+        self.bot.exchange.get_token_price_usd.assert_called_once_with("ETH")
 
     def test_get_deposit_token_price_usd_handles_lowercase_stable(self):
         self.bot.BinanceClient.deposit_token_name = "usdt"
@@ -522,9 +511,10 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
 
         price = self.bot._get_deposit_token_price_usd()
         self.assertEqual(price, 1.0)
+        self.bot.exchange.get_token_price_usd.assert_called_once_with("usdt")
         self.bot.BinanceClient.get_price.assert_not_called()
 
-    def test_hourly_sync_non_stable_passes_fallback_price_to_rpc_transfer(self):
+    def test_hourly_sync_non_stable_passes_resolved_price_to_rpc_transfer(self):
         self.bot.BinanceClient.deposit_token_name = "ETH"
         self.bot.capital_policy.max_deposit_amnt = 1700.0
         self._set_wallet(2.0)
@@ -542,14 +532,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
             )
         )
 
-        def _get_price(specific_symbol=None):
-            if specific_symbol == "ETHUSDT":
-                raise RuntimeError("ETHUSDT unavailable")
-            if specific_symbol == "ETHUSDC":
-                return 1800.0
-            return 0.0
-
-        self.bot.BinanceClient.get_price = _get_price
+        self.bot.exchange.get_token_price_usd.return_value = 1800.0
 
         self.bot._run_hourly_capital_sync()
 

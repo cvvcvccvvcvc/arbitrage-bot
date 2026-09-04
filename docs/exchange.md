@@ -37,6 +37,11 @@ For example, `THEBNB` values THE in BNB using `THEUSDT / BNBUSDT`.
 Routed planning includes fees for both legs. Execution passes full first-leg
 proceeds to the second and does not subtract the planned fee again.
 
+`get_token_price_usd()` is the single USD-price resolver exposed through
+`ExchangeReadPort` and used by the bot, exchange actions, and trade logger.
+USDT/USDC resolve to 1 without a ticker read; other tokens try USDT and then
+USDC, accepting a positive price or raising when neither pair yields one.
+
 `get_balance()` returns free spot balance or the configured futures position.
 For deposit spot, `exchange_deposit_token_reserve` is subtracted and the result
 is floored at zero. `refresh_balance_cache()` updates the three cached values
@@ -44,11 +49,15 @@ used for reporting and post-trade snapshots.
 
 ## Symbol metadata and order normalization
 
-The adapter represents `LOT_SIZE` and `NOTIONAL` limits as `Decimal`. Planners
-choose side, floor to step size, respect precision, and reject invalid or small
-orders before `create_order`.
+The general market-order path reads symbol metadata once per lookup, extracts
+`LOT_SIZE`, floors base-asset sells to the
+step size, and floors quote-asset buys to quote precision. The current
+`SymbolMeta` contract does not carry Binance minimum-notional limits, so this
+path relies on Binance to reject an undersized generic order. Focused reserve
+and hedge planners apply their own strategy minimums before reaching it; do not
+mistake those checks for complete exchange-filter validation.
 
-`determine_side()` derives the side from the asset being sold:
+`build_market_order_request()` derives the side from the asset being sold:
 
 - selling the base asset produces `SELL`;
 - selling the quote asset produces `BUY`;

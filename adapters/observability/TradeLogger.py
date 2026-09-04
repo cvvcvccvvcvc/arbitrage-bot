@@ -8,7 +8,6 @@ from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 from domain.models.exchange import SellExecutionResult
 
 class TradeLogger:
-    STABLE_DEPOSIT_TOKENS = {"USDT", "USDC"}
     
     def __init__(self, binanceClient, rpcClient, config):
         self.binanceClient = binanceClient
@@ -21,34 +20,6 @@ class TradeLogger:
             getattr(config, "enable_trade_csv_logging", False)
         )
         self.last_gas_total_cost = 0
-
-    @classmethod
-    def _is_stable_token(cls, token_name: str | None) -> bool:
-        return str(token_name or "").upper() in cls.STABLE_DEPOSIT_TOKENS
-
-    def _get_token_price_usd(self, token_name: str) -> float:
-        token = str(token_name or "").upper()
-        if self._is_stable_token(token):
-            return 1.0
-
-        symbols_to_try = (f"{token}USDT", f"{token}USDC")
-        last_error = None
-        for symbol in symbols_to_try:
-            try:
-                price = float(self.binanceClient.get_price(specific_symbol=symbol))
-            except Exception as e:
-                last_error = e
-                logger.warning(f"Failed to fetch {symbol} price: {e}")
-                continue
-
-            if price > 0:
-                return price
-            logger.warning(f"Invalid {symbol} price {price}. Trying fallback pair.")
-
-        raise RuntimeError(
-            f"Unable to resolve USD price for token {token}. "
-            f"Tried pairs: {symbols_to_try[0]}, {symbols_to_try[1]}"
-        ) from last_error
 
     @staticmethod
     def _extract_sell_order_values(sell_order) -> tuple[float, float, dict | None]:
@@ -170,7 +141,7 @@ class TradeLogger:
         total_value_in_bot = (total_paired_in_deposit_binance + deposit_amount + deposit_spot_last + total_paired_in_deposit_wallet)
 
         # Convert PnL to USD for consistent comparison with gas costs
-        deposit_token_price_usd = self._get_token_price_usd(self.binanceClient.deposit_token_name)
+        deposit_token_price_usd = self.binanceClient.get_token_price_usd(self.binanceClient.deposit_token_name)
 
         pnl = total_value_left - deposit_amount  # in deposit token units
         pnl_usd = pnl * deposit_token_price_usd

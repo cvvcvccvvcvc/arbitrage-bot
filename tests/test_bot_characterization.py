@@ -258,6 +258,7 @@ def test_hourly_capital_sync_sends_excess_with_none_price_for_stable_deposit():
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=1000.0)
     bot.exchange = SimpleNamespace(
         deposit_token_name="USDC",
+        get_token_price_usd=lambda token_name: 1.0,
         withdraw_for_policy_sync=MagicMock(),
     )
     transfer_result = ExcessDepositTransferExecutionResult(
@@ -302,6 +303,7 @@ def test_hourly_capital_sync_withdraws_when_wallet_below_target():
     )
     bot.exchange = SimpleNamespace(
         deposit_token_name="USDT",
+        get_token_price_usd=lambda token_name: 1.0,
         withdraw_for_policy_sync=withdraw_for_policy_sync,
     )
     bot.rpcClient = SimpleNamespace(

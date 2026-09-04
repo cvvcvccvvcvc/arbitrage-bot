@@ -196,6 +196,7 @@ def _build_bot_for_plan_test():
         taker_fee=0.001,
         deposit_token_name="USDC",
         get_price=lambda specific_symbol=None: 1.01 if specific_symbol is None else 1.0,
+        get_token_price_usd=lambda token_name: 1.0,
     )
     bot.TradeLogger = SimpleNamespace(last_gas_total_cost=0.0)
     bot.last_twap = 0.0

@@ -4,6 +4,8 @@ Read-only Binance service: prices, balances, and symbol metadata.
 
 from decimal import Decimal
 
+from loguru import logger
+
 from domain.models.exchange import SymbolMeta
 
 
@@ -56,6 +58,30 @@ class BinanceReadService:
         ticker = self.gateway.get_symbol_ticker(symbol=self.symbol)
         return float(ticker["price"])
 
+    def get_token_price_usd(self, token_name: str) -> float:
+        token = str(token_name or "").upper()
+        if token in {"USDT", "USDC"}:
+            return 1.0
+
+        symbols_to_try = (f"{token}USDT", f"{token}USDC")
+        last_error = None
+        for symbol in symbols_to_try:
+            try:
+                price = float(self.get_price(specific_symbol=symbol))
+            except Exception as e:
+                last_error = e
+                logger.warning(f"Failed to fetch {symbol} price: {e}")
+                continue
+
+            if price > 0:
+                return price
+            logger.warning(f"Invalid {symbol} price {price}. Trying fallback pair.")
+
+        raise RuntimeError(
+            f"Unable to resolve USD price for token {token}. "
+            f"Tried pairs: {symbols_to_try[0]}, {symbols_to_try[1]}"
+        ) from last_error
+
     def get_balance(self, deposit_or_paired, spot_or_futures="spot", specific_symbol=None):
         if specific_symbol:
             return float(self.gateway.get_asset_balance(asset=specific_symbol)["free"])
@@ -88,42 +114,20 @@ class BinanceReadService:
         self.paired_futures_last = self.get_balance("paired", spot_or_futures="futures")
         self.deposit_spot_last = self.get_balance("deposit", spot_or_futures="spot")
 
-    def _get_lot_filters(self, symbol):
-        info = self.gateway.get_symbol_info(symbol)
-        if not info:
-            raise ValueError(f"Symbol info not found: {symbol}")
-
-        result = {}
-        for flt in info["filters"]:
-            if flt["filterType"] == "LOT_SIZE":
-                result["stepSize"] = Decimal(flt["stepSize"])
-                result["minQty"] = Decimal(flt["minQty"])
-                result["maxQty"] = Decimal(flt["maxQty"])
-            if flt["filterType"] == "NOTIONAL":
-                result["minNotional"] = Decimal(flt["minNotional"])
-                result["maxNotional"] = Decimal(flt["maxNotional"])
-        return result
-
     def get_symbol_meta(self, symbol: str) -> SymbolMeta:
         info = self.gateway.get_symbol_info(symbol)
         if not info:
             raise ValueError(f"Symbol info not found: {symbol}")
-        lot_filters = self._get_lot_filters(symbol)
+        lot_filter = next(
+            (flt for flt in info["filters"] if flt["filterType"] == "LOT_SIZE"),
+            None,
+        )
+        if lot_filter is None:
+            raise ValueError(f"LOT_SIZE filter not found: {symbol}")
         return SymbolMeta(
             symbol=symbol,
             base_asset=info["baseAsset"],
             quote_asset=info["quoteAsset"],
-            step_size=lot_filters["stepSize"],
+            step_size=Decimal(lot_filter["stepSize"]),
             quote_precision=info["quoteAssetPrecision"],
         )
-
-    def determine_side(self, symbol, asset_to_sell):
-        info = self.gateway.get_symbol_info(symbol)
-        base = info["baseAsset"]
-        quote = info["quoteAsset"]
-
-        if asset_to_sell == base:
-            return "SELL"
-        if asset_to_sell == quote:
-            return "BUY"
-        raise ValueError(f"Asset {asset_to_sell} not in trading pair {symbol}")

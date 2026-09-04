@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from adapters.observability.TradeLogger import TradeLogger
+from adapters.exchange.binance.binance_read_service import BinanceReadService
 from domain.models.exchange import SellExecutionResult
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 
@@ -32,10 +33,9 @@ def _make_logger(
             return mark_price
         return gas_price_usd
 
-    exchange = SimpleNamespace(
-        deposit_token_name=deposit_token_name,
-        get_price=_get_price,
-    )
+    exchange = BinanceReadService()
+    exchange.deposit_token_name = deposit_token_name
+    exchange.get_price = _get_price
     return TradeLogger(exchange, rpc, config)
 
 
@@ -170,10 +170,9 @@ def test_prepare_data_non_stable_uses_usdc_fallback_for_deposit_price():
             return 2000.0
         return 0.0
 
-    exchange = SimpleNamespace(
-        deposit_token_name="ETH",
-        get_price=_get_price,
-    )
+    exchange = BinanceReadService()
+    exchange.deposit_token_name = "ETH"
+    exchange.get_price = _get_price
     logger = TradeLogger(exchange, rpc, config)
     trade_info = _trade_info(gas_receipt={"gasUsed": 120_000})
     sell_order = SellExecutionResult(

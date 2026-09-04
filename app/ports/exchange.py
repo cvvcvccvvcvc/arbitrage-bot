@@ -26,6 +26,8 @@ class ExchangeReadPort(Protocol):
 
     def get_price(self, specific_symbol: str | None = None) -> float: ...
 
+    def get_token_price_usd(self, token_name: str) -> float: ...
+
     def get_balance(
         self,
         deposit_or_paired,

@@ -17,7 +17,6 @@ from app.services.reserve_recovery_action_service import ReserveRecoveryActionSe
 from app.services.reserve_state_orchestrator import ReserveStateOrchestrator
 from app.services.spot_hedge_action_service import SpotHedgeActionService
 from app.services.spot_hedge_orchestrator import SpotHedgeOrchestrator
-from app.services.token_price_resolver import TokenPriceResolver
 from app.services.trade_execution_action_service import TradeExecutionActionService
 from app.services.trade_execution_orchestrator import TradeExecutionOrchestrator
 from app.services.trade_plan_orchestrator import TradePlanOrchestrator
@@ -78,10 +77,6 @@ def wire_runtime_services(
     bot.rpc_simulation_service = RpcSimulationService(
         rpc=bot.rpcClient,
         slot_scan_max=bot._slot_scan_max,
-    )
-    bot.token_price_resolver = TokenPriceResolver(
-        exchange=bot.exchange,
-        is_stable_token_fn=bot._is_stable_token,
     )
     bot.vault_simulation_orchestrator = VaultSimulationOrchestrator(
         simulation_service=bot.rpc_simulation_service,

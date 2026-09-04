@@ -42,30 +42,6 @@ class BinanceActionService:
     def _is_stable_token(cls, token_name: str | None) -> bool:
         return str(token_name or "").upper() in cls.STABLE_DEPOSIT_TOKENS
 
-    def _get_token_price_usd(self, token_name: str) -> float:
-        token = str(token_name or "").upper()
-        if self._is_stable_token(token):
-            return 1.0
-
-        symbols_to_try = (f"{token}USDT", f"{token}USDC")
-        last_error = None
-        for symbol in symbols_to_try:
-            try:
-                price = float(self.get_price(specific_symbol=symbol))
-            except Exception as e:
-                last_error = e
-                logger.warning(f"Failed to fetch {symbol} price: {e}")
-                continue
-
-            if price > 0:
-                return price
-            logger.warning(f"Invalid {symbol} price {price}. Trying fallback pair.")
-
-        raise RuntimeError(
-            f"Unable to resolve USD price for token {token}. "
-            f"Tried pairs: {symbols_to_try[0]}, {symbols_to_try[1]}"
-        ) from last_error
-
     def _resolve_sell_route_leg_amount(self, *, leg, input_quantity, deal_results) -> float:
         if leg.amount_source == "input":
             return float(input_quantity) * float(leg.amount_multiplier)
@@ -310,7 +286,7 @@ class BinanceActionService:
         )
         if deposit_is_not_stable:
             try:
-                token_price_usd = self._get_token_price_usd(self.deposit_token_name)
+                token_price_usd = self.get_token_price_usd(self.deposit_token_name)
             except Exception as e:
                 logger.warning(f"Failed to resolve deposit token USD price for rebalance: {e}")
                 return RebalanceWithdrawDecision(
@@ -431,7 +407,7 @@ class BinanceActionService:
         price = 1.0
         if not self._is_stable_token(self.deposit_token_name):
             try:
-                price = self._get_token_price_usd(self.deposit_token_name)
+                price = self.get_token_price_usd(self.deposit_token_name)
             except Exception as e:
                 logger.warning(f"Failed to resolve deposit token USD price for policy sync: {e}")
                 return WithdrawDecision(
@@ -522,7 +498,7 @@ class BinanceActionService:
     def plan_spot_hedge_sell_if_needed(self, wallet_paired_balance) -> HedgeSellDecision:
         spot_price_in_deposit = self.get_price()
         try:
-            deposit_token_price_usd = self._get_token_price_usd(self.deposit_token_name)
+            deposit_token_price_usd = self.get_token_price_usd(self.deposit_token_name)
         except Exception as e:
             logger.warning(f"Failed to resolve deposit token USD price for spot hedge: {e}")
             return HedgeSellDecision(
