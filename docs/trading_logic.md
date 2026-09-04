@@ -26,7 +26,7 @@ The core invariant is:
 1. calls `ArbBot.step()`;
 2. catches unexpected exceptions escaping the step, logs them, and selects the
    minimum-delay path;
-3. asks `LoopScheduler` to sleep;
+3. asks `LoopScheduler` to wait on the stop event with a timeout;
 4. stops the price stream when the stop event ends the loop.
 
 Delay priority is `no_wait`, then `long_wait`, then `short_wait`, then the
