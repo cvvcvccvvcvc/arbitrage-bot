@@ -63,12 +63,6 @@ class RpcActionPort(Protocol):
         deposit_token_price_usd: float | None = None,
     ) -> DepositToBinanceExecutionResult: ...
 
-    def deposit_to_binance(
-        self,
-        deposit_or_paired,
-        deposit_token_price_usd: float | None = None,
-    ) -> DepositToBinanceExecutionResult: ...
-
     def execute_excess_deposit_transfer(
         self,
         max_deposit_amnt,
@@ -77,17 +71,7 @@ class RpcActionPort(Protocol):
         flush_tail_below_threshold: bool = False,
     ) -> ExcessDepositTransferExecutionResult: ...
 
-    def send_excess_deposit_to_binance(
-        self,
-        max_deposit_amnt,
-        deposit_token_price_usd=None,
-        threshold_usd=50,
-        flush_tail_below_threshold: bool = False,
-    ) -> bool: ...
-
     def execute_approve_deposit_token(self, amount=None) -> ApproveDepositTokenExecutionResult: ...
-
-    def approve_deposit_token(self, amount=None) -> ApproveDepositTokenExecutionResult: ...
 
     def execute_sync_wrapped_native_deposit(
         self,

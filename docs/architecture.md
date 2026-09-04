@@ -154,6 +154,9 @@ production code, but production code must not import scripts.
 older consumers. New code imports `ExchangeTradingService`, targets
 `ExchangePort`/`RpcPort`, and places workflow logic in a dedicated service.
 
+Compatibility RPC action names remain on the adapter, but are not required by
+`RpcPort`; application code calls the explicit `execute_*` methods.
+
 ## Known architectural constraints
 
 - `RpcReadService.get_price()` supports the current Algebra-style pool ABI by

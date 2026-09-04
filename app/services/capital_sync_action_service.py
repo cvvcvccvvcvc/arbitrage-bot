@@ -4,8 +4,10 @@ Action service for executing capital sync plans.
 
 from loguru import logger
 
+from app.ports.exchange import ExchangePort
+from app.ports.rpc import RpcPort
 from domain.models.capital_sync import CapitalSyncExecutionResult, CapitalSyncPlan
-from domain.models.exchange import WithdrawDecision
+from domain.models.exchange import DepositFundingExecutionResult, WithdrawDecision
 from domain.planners.capital_sync import plan_deposit_token_funding
 
 
@@ -15,22 +17,9 @@ FUNDABLE_WITHDRAW_REASONS = {"insufficient_binance_balance", "below_min_withdraw
 
 
 class CapitalSyncActionService:
-    def __init__(self, *, rpc, exchange):
+    def __init__(self, *, rpc: RpcPort, exchange: ExchangePort):
         self.rpc = rpc
         self.exchange = exchange
-
-    @staticmethod
-    def _get_explicit_callable(obj, name: str):
-        if name in getattr(obj, "__dict__", {}):
-            candidate = getattr(obj, name)
-            return candidate if callable(candidate) else None
-
-        for cls in type(obj).__mro__:
-            if name in getattr(cls, "__dict__", {}):
-                candidate = getattr(obj, name)
-                return candidate if callable(candidate) else None
-
-        return None
 
     def _can_auto_fund_deposit(self, plan: CapitalSyncPlan) -> bool:
         symbol = str(getattr(self.exchange, "symbol", "") or "").upper()
@@ -42,13 +31,16 @@ class CapitalSyncActionService:
         )
 
     def _plan_policy_sync_withdraw(self, plan: CapitalSyncPlan) -> WithdrawDecision:
-        return self.exchange.plan_policy_sync_withdraw(
+        decision = self.exchange.plan_policy_sync_withdraw(
             deposit_or_paired="deposit",
             wallet_balance=plan.wallet_balance_token,
             target_usd=plan.target_usd,
             deadband_usd=plan.deadband_usd,
             min_withdraw_usd=plan.deadband_usd,
         )
+        if not isinstance(decision, WithdrawDecision):
+            raise TypeError("plan_policy_sync_withdraw must return WithdrawDecision")
+        return decision
 
     def _maybe_fund_deposit_before_withdraw(
         self,
@@ -69,12 +61,9 @@ class CapitalSyncActionService:
         if funding_plan.action != "buy":
             return decision
 
-        fund_deposit = self._get_explicit_callable(
-            self.exchange,
-            "fund_deposit_token_for_policy_sync",
-        )
-        if fund_deposit is None:
-            return decision
+        fund_deposit = self.exchange.fund_deposit_token_for_policy_sync
+        if not callable(fund_deposit):
+            raise TypeError("fund_deposit_token_for_policy_sync must be callable")
 
         try:
             result = fund_deposit(amount_usd=funding_plan.amount_usd)
@@ -82,51 +71,32 @@ class CapitalSyncActionService:
             logger.warning(f"[Capital Sync] Deposit funding failed: {e}")
             return decision
 
-        if not bool(getattr(result, "submitted", False)):
+        if not isinstance(result, DepositFundingExecutionResult):
+            raise TypeError("fund_deposit_token_for_policy_sync must return DepositFundingExecutionResult")
+        if not result.submitted:
             logger.info(
                 f"[Capital Sync] Deposit funding skipped: "
-                f"reason={getattr(result, 'reason', 'unknown')}"
+                f"reason={result.reason}"
             )
             return decision
 
         logger.info(
-            f"[Capital Sync] Bought {getattr(result, 'token_amount', 0.0):.6f} "
-            f"{getattr(self.exchange, 'deposit_token_name', 'deposit')} "
-            f"for ${getattr(result, 'usd_amount', 0.0):.2f}. Replanning withdraw."
+            f"[Capital Sync] Bought {result.token_amount:.6f} "
+            f"{self.exchange.deposit_token_name} "
+            f"for ${result.usd_amount:.2f}. Replanning withdraw."
         )
         return self._plan_policy_sync_withdraw(plan)
 
     def _execute_policy_sync_withdraw(self, plan: CapitalSyncPlan) -> dict:
-        plan_withdraw = self._get_explicit_callable(
-            self.exchange,
-            "plan_policy_sync_withdraw",
+        execute_withdraw = self.exchange.execute_policy_sync_withdraw
+        if not callable(execute_withdraw):
+            raise TypeError("execute_policy_sync_withdraw must be callable")
+        decision = self._plan_policy_sync_withdraw(plan)
+        decision = self._maybe_fund_deposit_before_withdraw(
+            plan=plan,
+            decision=decision,
         )
-        execute_withdraw = self._get_explicit_callable(
-            self.exchange,
-            "execute_policy_sync_withdraw",
-        )
-        if callable(plan_withdraw) and callable(execute_withdraw):
-            decision = self._plan_policy_sync_withdraw(plan)
-            decision = self._maybe_fund_deposit_before_withdraw(
-                plan=plan,
-                decision=decision,
-            )
-            return execute_withdraw(decision)
-
-        withdraw_for_policy_sync = getattr(
-            self.exchange,
-            "withdraw_token_for_policy_sync",
-            None,
-        )
-        if withdraw_for_policy_sync is None:
-            withdraw_for_policy_sync = self.exchange.withdraw_for_policy_sync
-        return withdraw_for_policy_sync(
-            deposit_or_paired="deposit",
-            wallet_balance=plan.wallet_balance_token,
-            target_usd=plan.target_usd,
-            deadband_usd=plan.deadband_usd,
-            min_withdraw_usd=plan.deadband_usd,
-        )
+        return execute_withdraw(decision)
 
     def execute(self, plan: CapitalSyncPlan) -> CapitalSyncExecutionResult:
         wrapped_native_deposit = getattr(

@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.services.rebalance_action_service import RebalanceActionService
 from domain.models.rebalance import RebalancePlan
 
@@ -18,9 +20,27 @@ def _service(resolve_price=None):
     return service, rpc, exchange, resolve_price
 
 
+def test_missing_withdraw_method_fails_before_wallet_transfer():
+    rpc = SimpleNamespace(execute_deposit_to_binance=MagicMock())
+    exchange = SimpleNamespace(withdraw_for_rebalance=None)
+    resolve_price = MagicMock()
+    service = RebalanceActionService(
+        rpc=rpc,
+        exchange=exchange,
+        resolve_deposit_token_price_usd_fn=resolve_price,
+    )
+    plan = RebalancePlan("paired_and_deposit", "run", True, 0.0, 1000.0)
+
+    with pytest.raises(TypeError, match="withdraw_for_rebalance must be callable"):
+        service.execute(plan)
+
+    rpc.execute_deposit_to_binance.assert_not_called()
+    resolve_price.assert_not_called()
+
+
 def test_execute_paired_only_uses_price_when_required():
     service, rpc, exchange, resolve_price = _service()
-    rpc.deposit_to_binance.return_value = SimpleNamespace(
+    rpc.execute_deposit_to_binance.return_value = SimpleNamespace(
         submitted=True,
         amount_token=12.5,
     )
@@ -35,11 +55,11 @@ def test_execute_paired_only_uses_price_when_required():
     result = service.execute(plan)
 
     resolve_price.assert_called_once()
-    rpc.deposit_to_binance.assert_called_once_with(
+    rpc.execute_deposit_to_binance.assert_called_once_with(
         deposit_or_paired="paired",
         deposit_token_price_usd=2.5,
     )
-    exchange.withdraw_token_from_binance.assert_not_called()
+    exchange.withdraw_for_rebalance.assert_not_called()
     assert result.submitted is True
     assert result.reason == "paired_rebalanced"
     assert result.paired_sent_amount_token == 12.5
@@ -47,7 +67,7 @@ def test_execute_paired_only_uses_price_when_required():
 
 def test_execute_full_rebalance_without_price_uses_none_and_withdraws():
     service, rpc, exchange, resolve_price = _service()
-    rpc.deposit_to_binance.return_value = SimpleNamespace(
+    rpc.execute_deposit_to_binance.return_value = SimpleNamespace(
         submitted=True,
         amount_token=8.25,
     )
@@ -62,11 +82,11 @@ def test_execute_full_rebalance_without_price_uses_none_and_withdraws():
     result = service.execute(plan)
 
     resolve_price.assert_not_called()
-    rpc.deposit_to_binance.assert_called_once_with(
+    rpc.execute_deposit_to_binance.assert_called_once_with(
         deposit_or_paired="paired",
         deposit_token_price_usd=None,
     )
-    exchange.withdraw_token_from_binance.assert_called_once_with(
+    exchange.withdraw_for_rebalance.assert_called_once_with(
         deposit_or_paired="deposit",
         wallet_balance=8.0,
         max_deposit_amnt=100.0,
@@ -76,9 +96,9 @@ def test_execute_full_rebalance_without_price_uses_none_and_withdraws():
     assert result.paired_sent_amount_token == 8.25
 
 
-def test_execute_full_rebalance_supports_legacy_withdraw_method():
+def test_execute_full_rebalance_uses_canonical_withdraw_method():
     rpc = MagicMock()
-    rpc.deposit_to_binance.return_value = SimpleNamespace(
+    rpc.execute_deposit_to_binance.return_value = SimpleNamespace(
         submitted=True,
         amount_token=4.5,
     )
@@ -100,7 +120,7 @@ def test_execute_full_rebalance_supports_legacy_withdraw_method():
     result = service.execute(plan)
 
     resolve_price.assert_called_once()
-    rpc.deposit_to_binance.assert_called_once_with(
+    rpc.execute_deposit_to_binance.assert_called_once_with(
         deposit_or_paired="paired",
         deposit_token_price_usd=1.0,
     )

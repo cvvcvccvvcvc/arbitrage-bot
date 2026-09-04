@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters.chain.evm.rpcClient import rpcClient
 from adapters.exchange.binance.binance_trading_service import BinanceTradingService
 from app.bot import ArbBot
-from domain.models.exchange import OrderFill, RebalanceWithdrawDecision, SymbolMeta
+from domain.models.exchange import OrderFill, RebalanceWithdrawDecision, SymbolMeta, WithdrawDecision
 from app.ports.rpc_models import ExcessDepositTransferExecutionResult
 
 
@@ -426,6 +426,9 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot.BinanceClient = MagicMock()
         self.bot.BinanceClient.deposit_token_name = "USDT"
         self.bot.exchange.get_token_price_usd.return_value = 1.0
+        self.bot.exchange.plan_policy_sync_withdraw.return_value = WithdrawDecision(
+            "withdraw", "ok", 1700.0, 1700.0
+        )
 
     def _set_wallet(self, amount_token):
         amount_with_decimals = int(amount_token * 10**self.bot.rpcClient.deposit_token_decimals)
@@ -450,11 +453,11 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot._run_hourly_capital_sync()
 
         self.bot.rpcClient.execute_excess_deposit_transfer.assert_called_once()
-        self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_not_called()
+        self.bot.BinanceClient.execute_policy_sync_withdraw.assert_not_called()
 
     def test_hourly_sync_withdraw_path(self):
         self._set_wallet(0.0)
-        self.bot.BinanceClient.withdraw_token_for_policy_sync.return_value = {
+        self.bot.BinanceClient.execute_policy_sync_withdraw.return_value = {
             "action": "withdraw",
             "reason": "ok",
             "token_amount": 1700.0,
@@ -463,7 +466,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
 
         self.bot._run_hourly_capital_sync()
 
-        self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_called_once()
+        self.bot.BinanceClient.execute_policy_sync_withdraw.assert_called_once()
         self.bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
 
     def test_hourly_sync_skip_within_deadband(self):
@@ -472,7 +475,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot._run_hourly_capital_sync()
 
         self.bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
-        self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_not_called()
+        self.bot.BinanceClient.execute_policy_sync_withdraw.assert_not_called()
 
     def test_hourly_sync_policy_zero_flushes_even_below_deadband(self):
         self.bot.capital_policy.max_deposit_amnt = 0.0
@@ -494,7 +497,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot._run_hourly_capital_sync()
 
         self.bot.rpcClient.execute_excess_deposit_transfer.assert_called_once()
-        self.bot.BinanceClient.withdraw_token_for_policy_sync.assert_not_called()
+        self.bot.BinanceClient.execute_policy_sync_withdraw.assert_not_called()
 
     def test_get_deposit_token_price_usd_delegates_to_exchange(self):
         self.bot.exchange.deposit_token_name = "ETH"

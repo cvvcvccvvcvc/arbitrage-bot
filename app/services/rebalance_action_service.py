@@ -5,6 +5,8 @@ Action service for executing rebalance plan.
 from numbers import Real
 from typing import Callable
 
+from app.ports.exchange import ExchangePort
+from app.ports.rpc import RpcPort
 from domain.models.rebalance import RebalanceExecutionResult, RebalancePlan
 
 
@@ -12,8 +14,8 @@ class RebalanceActionService:
     def __init__(
         self,
         *,
-        rpc,
-        exchange,
+        rpc: RpcPort,
+        exchange: ExchangePort,
         resolve_deposit_token_price_usd_fn: Callable[[], float],
     ):
         self.rpc = rpc
@@ -30,6 +32,8 @@ class RebalanceActionService:
     def execute(self, plan: RebalancePlan) -> RebalanceExecutionResult:
         if plan.action not in {"paired_only", "paired_and_deposit"}:
             raise ValueError(f"Unknown rebalance action: {plan.action}")
+        if plan.action == "paired_and_deposit" and not callable(self.exchange.withdraw_for_rebalance):
+            raise TypeError("withdraw_for_rebalance must be callable")
         wrapped_native_deposit = getattr(
             self.rpc,
             "is_wrapped_native_deposit_token",
@@ -39,7 +43,7 @@ class RebalanceActionService:
         deposit_token_price_usd = (
             self.resolve_deposit_token_price_usd_fn() if plan.requires_deposit_price_usd else None
         )
-        paired_transfer_result = self.rpc.deposit_to_binance(
+        paired_transfer_result = self.rpc.execute_deposit_to_binance(
             deposit_or_paired="paired",
             deposit_token_price_usd=deposit_token_price_usd,
         )
@@ -55,11 +59,8 @@ class RebalanceActionService:
                 paired_sent_amount_token=paired_sent_amount_token,
             )
 
-        withdraw_for_rebalance = getattr(self.exchange, "withdraw_token_from_binance", None)
-        if withdraw_for_rebalance is None:
-            withdraw_for_rebalance = self.exchange.withdraw_for_rebalance
         native_balance_before = self.rpc.get_native_gas_balance() if wrapped_native_deposit else None
-        withdraw_result = withdraw_for_rebalance(
+        withdraw_result = self.exchange.withdraw_for_rebalance(
             deposit_or_paired="deposit",
             wallet_balance=plan.wallet_balance_token,
             max_deposit_amnt=plan.max_deposit_amnt,

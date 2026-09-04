@@ -7,6 +7,7 @@ from app.bot import ArbBot
 from app.models.deposit_ratio import DepositRatioSnapshot
 from app.ports.rpc_models import ExcessDepositTransferExecutionResult
 from app.services.orphan_spot_cleanup_orchestrator import OrphanSpotCleanupResult
+from domain.models.exchange import WithdrawDecision
 
 
 def _make_sleep_scheduler():
@@ -293,7 +294,8 @@ def test_hourly_capital_sync_sends_excess_with_none_price_for_stable_deposit():
 def test_hourly_capital_sync_withdraws_when_wallet_below_target():
     bot = ArbBot.__new__(ArbBot)
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=1000.0)
-    withdraw_for_policy_sync = MagicMock(
+    decision = WithdrawDecision("withdraw", "ok", 300.0, 300.0)
+    execute_withdraw = MagicMock(
         return_value={
             "action": "withdraw",
             "reason": "ok",
@@ -304,7 +306,8 @@ def test_hourly_capital_sync_withdraws_when_wallet_below_target():
     bot.exchange = SimpleNamespace(
         deposit_token_name="USDT",
         get_token_price_usd=lambda token_name: 1.0,
-        withdraw_for_policy_sync=withdraw_for_policy_sync,
+        plan_policy_sync_withdraw=MagicMock(return_value=decision),
+        execute_policy_sync_withdraw=execute_withdraw,
     )
     bot.rpcClient = SimpleNamespace(
         deposit_token_decimals=6,
@@ -314,13 +317,14 @@ def test_hourly_capital_sync_withdraws_when_wallet_below_target():
 
     bot._run_hourly_capital_sync()
 
-    withdraw_for_policy_sync.assert_called_once_with(
+    bot.exchange.plan_policy_sync_withdraw.assert_called_once_with(
         deposit_or_paired="deposit",
         wallet_balance=400.0,
         target_usd=1000.0,
         deadband_usd=495.0,
         min_withdraw_usd=495.0,
     )
+    execute_withdraw.assert_called_once_with(decision)
     bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
 
 

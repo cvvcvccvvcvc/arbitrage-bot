@@ -358,7 +358,7 @@ class BinanceActionService:
                 raw=None,
             )
 
-    def withdraw_token_from_binance(
+    def withdraw_for_rebalance(
         self,
         deposit_or_paired,
         wallet_balance,
@@ -374,13 +374,13 @@ class BinanceActionService:
             decision=decision,
         )
 
-    def withdraw_for_rebalance(
+    def withdraw_token_from_binance(
         self,
         deposit_or_paired,
         wallet_balance,
         max_deposit_amnt=None,
     ) -> RebalanceWithdrawExecutionResult:
-        return self.withdraw_token_from_binance(
+        return self.withdraw_for_rebalance(
             deposit_or_paired=deposit_or_paired,
             wallet_balance=wallet_balance,
             max_deposit_amnt=max_deposit_amnt,
@@ -462,7 +462,7 @@ class BinanceActionService:
                 "usd_amount": usd_amount,
             }
 
-    def withdraw_token_for_policy_sync(
+    def withdraw_for_policy_sync(
         self,
         deposit_or_paired,
         wallet_balance,
@@ -479,7 +479,7 @@ class BinanceActionService:
         )
         return self.execute_policy_sync_withdraw(decision)
 
-    def withdraw_for_policy_sync(
+    def withdraw_token_for_policy_sync(
         self,
         deposit_or_paired,
         wallet_balance,
@@ -487,7 +487,7 @@ class BinanceActionService:
         deadband_usd=100,
         min_withdraw_usd=100,
     ):
-        return self.withdraw_token_for_policy_sync(
+        return self.withdraw_for_policy_sync(
             deposit_or_paired=deposit_or_paired,
             wallet_balance=wallet_balance,
             target_usd=target_usd,

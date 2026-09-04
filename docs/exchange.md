@@ -42,6 +42,12 @@ proceeds to the second and does not subtract the planned fee again.
 USDT/USDC resolve to 1 without a ticker read; other tokens try USDT and then
 USDC, accepting a positive price or raising when neither pair yields one.
 
+Application services use the canonical port methods directly: policy sync
+plans then executes a withdrawal, and rebalance calls `withdraw_for_rebalance`.
+Legacy Binance method names remain adapter wrappers, not alternative application
+execution paths. Planning and deposit funding require their declared result
+dataclasses.
+
 `get_balance()` returns free spot balance or the configured futures position.
 For deposit spot, `exchange_deposit_token_reserve` is subtracted and the result
 is floored at zero. `refresh_balance_cache()` updates the three cached values

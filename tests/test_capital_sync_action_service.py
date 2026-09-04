@@ -1,5 +1,8 @@
 from types import SimpleNamespace
+from dataclasses import replace
 from unittest.mock import MagicMock
+
+import pytest
 
 from app.services.capital_sync_action_service import CapitalSyncActionService
 from app.ports.rpc_models import ExcessDepositTransferExecutionResult
@@ -93,8 +96,9 @@ def test_execute_send_excess_uses_price_for_non_stable_token():
     )
 
 
-def test_execute_withdraw_from_exchange_uses_legacy_alias_when_available():
-    withdraw_alias = MagicMock(
+def test_execute_withdraw_uses_plan_and_execute_without_legacy_aliases():
+    decision = WithdrawDecision("withdraw", "ok", 400.0, 400.0)
+    execute_withdraw = MagicMock(
         return_value={
             "action": "withdraw",
             "reason": "ok",
@@ -103,8 +107,10 @@ def test_execute_withdraw_from_exchange_uses_legacy_alias_when_available():
         }
     )
     exchange = SimpleNamespace(
-        withdraw_token_for_policy_sync=withdraw_alias,
-        withdraw_for_policy_sync=MagicMock(),
+        plan_policy_sync_withdraw=MagicMock(return_value=decision),
+        execute_policy_sync_withdraw=execute_withdraw,
+        withdraw_token_for_policy_sync=MagicMock(side_effect=AssertionError("legacy path")),
+        withdraw_for_policy_sync=MagicMock(side_effect=AssertionError("combined path")),
     )
     rpc = SimpleNamespace(execute_excess_deposit_transfer=MagicMock())
     service = CapitalSyncActionService(rpc=rpc, exchange=exchange)
@@ -113,14 +119,71 @@ def test_execute_withdraw_from_exchange_uses_legacy_alias_when_available():
 
     assert result.action == "withdraw"
     assert result.submitted is True
-    withdraw_alias.assert_called_once_with(
+    exchange.plan_policy_sync_withdraw.assert_called_once_with(
         deposit_or_paired="deposit",
         wallet_balance=1200.0,
         target_usd=1000.0,
         deadband_usd=100.0,
         min_withdraw_usd=100.0,
     )
+    execute_withdraw.assert_called_once_with(decision)
+    exchange.withdraw_token_for_policy_sync.assert_not_called()
     exchange.withdraw_for_policy_sync.assert_not_called()
+
+
+def test_withdraw_rejects_invalid_plan_before_any_action():
+    exchange = SimpleNamespace(
+        plan_policy_sync_withdraw=MagicMock(return_value=None),
+        execute_policy_sync_withdraw=MagicMock(),
+        fund_deposit_token_for_policy_sync=MagicMock(),
+    )
+    service = CapitalSyncActionService(rpc=SimpleNamespace(), exchange=exchange)
+
+    with pytest.raises(TypeError, match="must return WithdrawDecision"):
+        service.execute(_plan("withdraw_from_exchange"))
+
+    exchange.execute_policy_sync_withdraw.assert_not_called()
+    exchange.fund_deposit_token_for_policy_sync.assert_not_called()
+
+
+def test_missing_withdraw_executor_fails_before_planning_or_funding():
+    exchange = SimpleNamespace(
+        plan_policy_sync_withdraw=MagicMock(),
+        execute_policy_sync_withdraw=None,
+        fund_deposit_token_for_policy_sync=MagicMock(),
+    )
+    service = CapitalSyncActionService(rpc=SimpleNamespace(), exchange=exchange)
+
+    with pytest.raises(TypeError, match="execute_policy_sync_withdraw must be callable"):
+        service.execute(_plan("withdraw_from_exchange", stable=False))
+
+    exchange.plan_policy_sync_withdraw.assert_not_called()
+    exchange.fund_deposit_token_for_policy_sync.assert_not_called()
+
+
+@pytest.mark.parametrize("funding_method", [None, MagicMock(return_value=None)])
+def test_invalid_funding_contract_does_not_proceed_to_withdraw(funding_method):
+    decision = WithdrawDecision("skip", "insufficient_binance_balance", 0.0, 0.0)
+    exchange = SimpleNamespace(
+        symbol="THEETH",
+        deposit_token_name="ETH",
+        plan_policy_sync_withdraw=MagicMock(return_value=decision),
+        execute_policy_sync_withdraw=MagicMock(),
+        fund_deposit_token_for_policy_sync=funding_method,
+    )
+    service = CapitalSyncActionService(rpc=SimpleNamespace(), exchange=exchange)
+    plan = replace(
+        _plan("withdraw_from_exchange", stable=False),
+        wallet_balance_token=0.0,
+        wallet_usd=0.0,
+        delta_usd=-1000.0,
+    )
+
+    with pytest.raises(TypeError, match="fund_deposit_token_for_policy_sync must"):
+        service.execute(plan)
+
+    exchange.execute_policy_sync_withdraw.assert_not_called()
+    exchange.plan_policy_sync_withdraw.assert_called_once()
 
 
 def test_execute_withdraw_funds_selected_deposit_token_before_retrying_withdraw():

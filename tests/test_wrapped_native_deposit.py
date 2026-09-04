@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from domain.models.exchange import WithdrawDecision
 
 from adapters.chain.evm.planner import plan_wrap_native_surplus
 from adapters.chain.evm.rpc_read_service import RpcReadService
@@ -264,7 +265,10 @@ def test_capital_sync_action_service_wraps_after_exchange_withdraw():
             return _sync_result()
 
     class Exchange:
-        def withdraw_token_for_policy_sync(self, **kwargs):
+        def plan_policy_sync_withdraw(self, **kwargs):
+            return WithdrawDecision("withdraw", "below_target", 1.2, 700.0)
+
+        def execute_policy_sync_withdraw(self, decision):
             return {
                 "action": "withdraw",
                 "reason": "below_target",
@@ -308,7 +312,10 @@ def test_capital_sync_action_service_preserves_withdraw_action_when_wrap_fails()
             return _sync_result(submitted=False, reason="incoming_not_observed")
 
     class Exchange:
-        def withdraw_token_for_policy_sync(self, **kwargs):
+        def plan_policy_sync_withdraw(self, **kwargs):
+            return WithdrawDecision("withdraw", "below_target", 1.2, 700.0)
+
+        def execute_policy_sync_withdraw(self, decision):
             return {
                 "action": "withdraw",
                 "reason": "below_target",
@@ -347,7 +354,7 @@ def test_rebalance_action_service_wraps_after_exchange_withdraw():
         def get_native_gas_balance(self):
             return 456
 
-        def deposit_to_binance(self, **kwargs):
+        def execute_deposit_to_binance(self, **kwargs):
             return None
 
         def execute_sync_wrapped_native_deposit(self, **kwargs):
@@ -355,7 +362,7 @@ def test_rebalance_action_service_wraps_after_exchange_withdraw():
             return _sync_result()
 
     class Exchange:
-        def withdraw_token_from_binance(self, **kwargs):
+        def withdraw_for_rebalance(self, **kwargs):
             return SimpleNamespace(submitted=True)
 
     service = RebalanceActionService(
