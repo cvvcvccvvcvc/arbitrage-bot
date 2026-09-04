@@ -164,20 +164,19 @@ value, then changes whenever the external policy contains a different value.
 The current pair files omit both logging flags, so trade CSV is off and
 deposit-ratio JSONL is on through defaults.
 
-### Required legacy fields
+### Removed legacy fields
 
-These fields are still required by `BotConfig` and therefore appear in pair
-JSON, but no production Python module currently reads them:
+These unused fields have been removed from `BotConfig` and the tracked pair
+JSON files:
 
 - `zero_discrep_counter_need`;
 - `gas_amount_buy`;
 - `min_diff_for_rebalance_spot_futures`;
 - `futures_share`.
 
-They are compatibility schema, not active strategy knobs. Removing them safely
-requires changing the dataclass and every pair file together, then running the
-full test suite. Do not assign them new meaning merely because they already
-exist.
+Remove them from any separately maintained deployment configs when updating
+the code. The loader intentionally rejects unknown keys; it does not silently
+accept obsolete settings. No active strategy parameters changed.
 
 Authoritative pair parameters are in `configs/params_*.json`.
 

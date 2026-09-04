@@ -17,10 +17,8 @@ class BotConfig:
     twap_period: int
     twap_drawdown_limit: float
     discrepancy_global_threshold: float
-    zero_discrep_counter_need: int
     min_paired_pct_binance: float
     min_deposit_wallet_to_rebalance: float
-    gas_amount_buy: float
     vol_window_seconds: int
     symbol: str
     main_pair: str
@@ -44,8 +42,6 @@ class BotConfig:
     log_dir_path: str
     futures_symbol: str
     max_deposit_amnt:int
-    min_diff_for_rebalance_spot_futures:int
-    futures_share:float
     deposit_token_decimals: int
     paired_token_decimals: int
     capital_sync_deadband_usd: float = 495.0

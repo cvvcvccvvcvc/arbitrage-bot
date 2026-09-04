@@ -1,0 +1,41 @@
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+
+from settings.bot_config import BotConfig, load_bot_config
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PAIR_CONFIGS = sorted((PROJECT_ROOT / "configs").glob("params_*.json"))
+
+
+@pytest.mark.parametrize("config_path", PAIR_CONFIGS, ids=lambda path: path.stem)
+def test_load_tracked_pair_config_preserves_all_settings(config_path, monkeypatch):
+    pair = config_path.stem.removeprefix("params_")
+    monkeypatch.chdir(PROJECT_ROOT)
+    monkeypatch.setenv("pair", pair)
+    monkeypatch.setattr("settings.bot_config.load_dotenv", lambda: None)
+    expected = json.loads(config_path.read_text())
+
+    config = load_bot_config()
+
+    actual = asdict(config)
+    assert {key: actual[key] for key in expected} == expected
+    assert config.log_dir_path == f"trade_logs/trades_{pair}.csv"
+
+
+@pytest.mark.parametrize("removed_key", [
+    "zero_discrep_counter_need",
+    "gas_amount_buy",
+    "min_diff_for_rebalance_spot_futures",
+    "futures_share",
+])
+def test_obsolete_config_keys_are_rejected(removed_key):
+    data = json.loads(PAIR_CONFIGS[0].read_text())
+    data["log_dir_path"] = "unused.csv"
+    data[removed_key] = 1
+
+    with pytest.raises(TypeError, match=removed_key):
+        BotConfig(**data)

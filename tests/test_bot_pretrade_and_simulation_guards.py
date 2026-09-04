@@ -26,7 +26,6 @@ def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
         skip_vol_check=True,
         deposit_ratio_thershold=0.98,
         test_deposit_token_amount=0.01,
-        zero_discrep_counter_need=3,
         discrepancy_global_threshold=0.4,
     )
 
