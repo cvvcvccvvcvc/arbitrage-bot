@@ -1,11 +1,7 @@
-import os
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.trade_plan_orchestrator import TradePlanningInput, TradePlanOrchestrator
 

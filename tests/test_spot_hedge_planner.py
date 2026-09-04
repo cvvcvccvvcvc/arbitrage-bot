@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.planners.spot_hedge import plan_spot_hedge, should_skip_spot_hedge
 
 

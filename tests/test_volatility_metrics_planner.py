@@ -1,9 +1,5 @@
 """Unit tests for pure volatility/TWAP metrics planner."""
 
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.planners.volatility_metrics import compute_volatility_and_twap
 

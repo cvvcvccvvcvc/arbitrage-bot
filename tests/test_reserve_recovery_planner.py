@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.models.reserve_recovery import ReserveStateSnapshot
 from domain.planners.reserve_recovery import plan_reserve_recovery
 
@@ -52,4 +47,3 @@ def test_plan_reserve_recovery_returns_rebalance_when_paired_ratio_is_too_low():
 
     assert plan.action == "rebalance"
     assert plan.paired_pct_ok is False
-

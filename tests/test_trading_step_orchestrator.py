@@ -1,8 +1,4 @@
-import os
-import sys
 from unittest.mock import MagicMock
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.trading_step_orchestrator import TradingStepInput, TradingStepOrchestrator
 from domain.models.trade_plan import MarketSnapshot, TradePlanDecision

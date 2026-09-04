@@ -1,9 +1,5 @@
-import os
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.spot_hedge_orchestrator import SpotHedgeOrchestrator
 

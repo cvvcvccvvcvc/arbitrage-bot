@@ -1,8 +1,4 @@
-import os
-import sys
 from types import SimpleNamespace
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.volatility_gate_orchestrator import (
     VolatilityGateInput,
@@ -88,4 +84,3 @@ def test_orchestrator_uses_additional_pair_mode_to_disable_twap_check():
 
     assert result.should_skip is False
     assert result.last_twap == 0.0
-

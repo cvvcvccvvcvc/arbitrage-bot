@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.planners.pre_trade import (
     plan_deposit_ratio_guard,
     plan_unhealthy_balance_recovery,
@@ -69,4 +64,3 @@ def test_plan_unhealthy_balance_recovery_requests_retry_only_for_false_state():
     assert retry_decision.reason == "previous_rebalance_failed"
     assert continue_decision.action == "continue"
     assert continue_decision.reason == "balance_state_ok"
-

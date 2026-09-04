@@ -1,9 +1,3 @@
-import os
-import sys
-
-# Add parent directory to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 import pytest
 
 from domain.planners.trade import (
@@ -63,4 +57,3 @@ def test_pnl_gate():
     assert passes_pnl_gate(0.11, 0.1) is True
     assert passes_pnl_gate(0.1, 0.1) is True
     assert passes_pnl_gate(0.09, 0.1) is False
-

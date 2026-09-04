@@ -1,9 +1,4 @@
-import os
-import sys
-
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.models.gas_topup import GasTopUpSnapshot
 from domain.planners.gas_topup import plan_gas_top_up, resolve_gas_token

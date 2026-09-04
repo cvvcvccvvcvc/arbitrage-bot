@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.planners.trade_execution import plan_trade_amount
 
 
@@ -42,4 +37,3 @@ def test_plan_trade_amount_skips_when_result_is_non_positive():
     assert plan.reason == "non_positive_amount"
     assert plan.amount_with_decimals == 0
     assert plan.amount_token == 0.0
-

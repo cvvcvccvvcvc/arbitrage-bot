@@ -1,10 +1,6 @@
-import os
-import sys
 from types import SimpleNamespace
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters.exchange.binance.binance_action_service import BinanceActionService
 from domain.models.exchange import OrderFill

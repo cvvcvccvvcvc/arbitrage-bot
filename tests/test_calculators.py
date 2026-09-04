@@ -1,13 +1,9 @@
 """Unit tests for pure planning/math helpers."""
 
-import os
-import sys
 
 import pytest
 
 # Keep standalone execution behavior consistent with legacy tests.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.planners.sell_execution import plan_orders
 from domain.planners.trade import (
     compute_net_sell_price,

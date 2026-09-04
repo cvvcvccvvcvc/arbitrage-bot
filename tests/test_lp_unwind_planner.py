@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.models.lp_unwind import LpUnwindSnapshot
 from domain.planners.lp_unwind import plan_lp_unwind
 

@@ -1,9 +1,4 @@
-import os
-import sys
-
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.models.orphan_spot_cleanup import OrphanSpotCleanupSnapshot
 from domain.planners.orphan_spot_cleanup import plan_orphan_spot_cleanup

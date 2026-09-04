@@ -1,10 +1,6 @@
 import math
-import os
-import sys
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters.chain.evm.planner import (
     compute_trade_outcome_metrics,

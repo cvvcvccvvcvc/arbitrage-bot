@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from app.services.wallet_minimum_action_service import WalletMinimumActionService
 from domain.models.pre_trade import WalletMinimumDecision
 

@@ -1,9 +1,5 @@
-import os
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.capital_sync_action_service import CapitalSyncActionService
 from app.ports.rpc_models import ExcessDepositTransferExecutionResult

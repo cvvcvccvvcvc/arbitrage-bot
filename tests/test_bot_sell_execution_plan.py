@@ -1,11 +1,6 @@
-import os
-import sys
 from types import SimpleNamespace
 
 import pytest
-
-# Add parent directory to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.models.exchange import SellExecutionResult
 from domain.models.rebalance import RebalanceExecutionResult

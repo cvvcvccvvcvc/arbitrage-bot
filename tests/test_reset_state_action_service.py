@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from app.services.reset_state_action_service import ResetStateActionService
 from domain.models.reset_state import ResetStatePlan
 
@@ -76,4 +71,3 @@ def test_execute_returns_changed_when_hedge_changes_state():
     assert calls == ["gas", "unwind", "hedge"]
     assert result.state == "changed"
     assert result.reason == "hedge_changed_state"
-

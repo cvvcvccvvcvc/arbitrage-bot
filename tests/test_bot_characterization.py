@@ -1,11 +1,7 @@
-import os
-import sys
 import time
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.bot import ArbBot
 from app.models.deposit_ratio import DepositRatioSnapshot

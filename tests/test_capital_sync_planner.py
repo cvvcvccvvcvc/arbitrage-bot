@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.models.capital_sync import CapitalSyncSnapshot
 from domain.planners.capital_sync import (
     plan_capital_sync,

@@ -1,10 +1,4 @@
-import os
-import sys
-
 import pytest
-
-# Add parent directory to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters.exchange.binance.binance_trading_service import BinanceTradingService
 from adapters.chain.evm.rpcClient import rpcClient

@@ -1,9 +1,5 @@
 """Unit tests for pure capital-policy update planner."""
 
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from domain.planners.capital_policy import plan_capital_policy_update
 

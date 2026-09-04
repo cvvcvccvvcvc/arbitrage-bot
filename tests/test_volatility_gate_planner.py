@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from domain.planners.volatility_gate import plan_volatility_warmup
 
 
@@ -43,4 +38,3 @@ def test_plan_volatility_warmup_sleeps_on_first_step():
     assert plan.action == "sleep_then_proceed"
     assert plan.reason == "initial_warmup"
     assert plan.sleep_seconds == 1700
-

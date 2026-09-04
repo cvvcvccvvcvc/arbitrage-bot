@@ -1,10 +1,6 @@
-import os
-import sys
 from types import SimpleNamespace
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.orphan_spot_cleanup_orchestrator import (
     OrphanSpotCleanupOrchestrator,

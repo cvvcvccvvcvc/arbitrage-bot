@@ -45,6 +45,9 @@ plan/action boundary regression.
 
 ## Conventions
 
+- `tests/conftest.py` configures the project import path for pytest; individual
+  pytest modules do not repeat it. Standalone unittest entry points retain
+  their own bootstrap.
 - Prefer small explicit fakes over patching vendor internals.
 - Use production dataclasses in fixtures so contract changes fail loudly.
 - Assert action and reason, not only truthiness.
