@@ -7,6 +7,8 @@ from numbers import Real
 
 from loguru import logger
 
+from app.ports.exchange import ExchangePort
+from domain.models.exchange import SpotHedgeSellExecutionResult
 from domain.models.spot_hedge import SpotHedgeExecutionResult, SpotHedgePlan
 
 
@@ -14,7 +16,7 @@ class SpotHedgeActionService:
     def __init__(
         self,
         *,
-        exchange,
+        exchange: ExchangePort,
         rebalance_with_result_fn,
         sleep_fn,
         balance_wait_timeout_sec: float,
@@ -47,15 +49,8 @@ class SpotHedgeActionService:
         return max(float(amount_token), 0.0)
 
     @staticmethod
-    def _remaining_quantity(hedge_exec) -> float:
-        remaining_quantity = getattr(hedge_exec, "remaining_quantity", 0.0)
-        if not isinstance(remaining_quantity, Real):
-            return 0.0
-        return max(float(remaining_quantity), 0.0)
-
-    @staticmethod
-    def _is_sell_failure(hedge_exec) -> bool:
-        return str(getattr(hedge_exec, "reason", "")).startswith("sell_failed:")
+    def _is_sell_failure(hedge_exec: SpotHedgeSellExecutionResult) -> bool:
+        return hedge_exec.reason.startswith("sell_failed:")
 
     def _wait_for_exchange_paired_balance_after_rebalance(
         self,
@@ -120,11 +115,11 @@ class SpotHedgeActionService:
                 sleep_seconds = min(sleep_seconds, grace_remaining_sec)
             self.sleep_fn(sleep_seconds)
 
-    def _execute_exchange_hedge(self, wallet_paired_balance: float):
-        hedge_spot_if_needed = getattr(self.exchange, "sell_spot_if_needed", None)
-        if hedge_spot_if_needed is None:
-            hedge_spot_if_needed = self.exchange.hedge_spot_if_needed
-        return hedge_spot_if_needed(wallet_paired_balance)
+    def _execute_exchange_hedge(self, wallet_paired_balance: float) -> SpotHedgeSellExecutionResult:
+        result = self.exchange.hedge_spot_if_needed(wallet_paired_balance)
+        if not isinstance(result, SpotHedgeSellExecutionResult):
+            raise TypeError("hedge_spot_if_needed must return SpotHedgeSellExecutionResult")
+        return result
 
     def execute(self, plan: SpotHedgePlan) -> SpotHedgeExecutionResult:
         if plan.action == "skip":
@@ -140,17 +135,17 @@ class SpotHedgeActionService:
 
         try:
             hedge_exec = self._execute_exchange_hedge(plan.wallet_paired_balance)
-            if self._remaining_quantity(hedge_exec) <= 0 and not self._is_sell_failure(hedge_exec):
+            if hedge_exec.remaining_quantity <= 0 and not self._is_sell_failure(hedge_exec):
                 return SpotHedgeExecutionResult(
                     action="hedge",
                     reason="ok",
-                    submitted=bool(getattr(hedge_exec, "submitted", True)),
+                    submitted=hedge_exec.submitted,
                     state="ok",
                 )
 
             paired_balance_before = float(self.exchange.get_balance("paired"))
             rebalance_result = self.rebalance_with_result_fn(only_deposit=True)
-            submitted_anything = bool(getattr(hedge_exec, "submitted", False)) or bool(
+            submitted_anything = hedge_exec.submitted or bool(
                 getattr(rebalance_result, "submitted", False)
             )
             has_expected_topup = self._wait_for_exchange_paired_balance_after_rebalance(
@@ -166,7 +161,7 @@ class SpotHedgeActionService:
                 )
 
             hedge_retry_exec = self._execute_exchange_hedge(self.get_wallet_paired_balance_fn())
-            if self._remaining_quantity(hedge_retry_exec) <= 0 and not self._is_sell_failure(
+            if hedge_retry_exec.remaining_quantity <= 0 and not self._is_sell_failure(
                 hedge_retry_exec
             ):
                 return SpotHedgeExecutionResult(
@@ -179,7 +174,7 @@ class SpotHedgeActionService:
             return SpotHedgeExecutionResult(
                 action="hedge",
                 reason=(
-                    getattr(hedge_retry_exec, "reason", "recovery_pending")
+                    hedge_retry_exec.reason
                     if self._is_sell_failure(hedge_retry_exec)
                     else "recovery_pending"
                 ),

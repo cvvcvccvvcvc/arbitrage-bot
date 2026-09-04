@@ -590,9 +590,9 @@ class BinanceActionService:
                 sell_result=None,
             )
 
-    def sell_spot_if_needed(self, wallet_paired_balance) -> SpotHedgeSellExecutionResult:
+    def hedge_spot_if_needed(self, wallet_paired_balance) -> SpotHedgeSellExecutionResult:
         decision = self.plan_spot_hedge_sell_if_needed(wallet_paired_balance)
         return self.execute_spot_hedge_sell(decision)
 
-    def hedge_spot_if_needed(self, wallet_paired_balance) -> SpotHedgeSellExecutionResult:
-        return self.sell_spot_if_needed(wallet_paired_balance)
+    def sell_spot_if_needed(self, wallet_paired_balance) -> SpotHedgeSellExecutionResult:
+        return self.hedge_spot_if_needed(wallet_paired_balance)

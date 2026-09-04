@@ -43,10 +43,12 @@ USDT/USDC resolve to 1 without a ticker read; other tokens try USDT and then
 USDC, accepting a positive price or raising when neither pair yields one.
 
 Application services use the canonical port methods directly: policy sync
-plans then executes a withdrawal, and rebalance calls `withdraw_for_rebalance`.
-Legacy Binance method names remain adapter wrappers, not alternative application
-execution paths. Planning and deposit funding require their declared result
-dataclasses.
+plans then executes a withdrawal, rebalance calls `withdraw_for_rebalance`,
+and spot recovery calls `hedge_spot_if_needed`. Legacy Binance method names
+remain adapter wrappers, not alternative application execution paths. Planning
+and deposit funding require their declared result dataclasses. Empty or untyped
+hedge results are reported as a failed hedge with changed balance state, never
+as a successful hedge.
 
 `get_balance()` returns free spot balance or the configured futures position.
 For deposit spot, `exchange_deposit_token_reserve` is subtracted and the result
