@@ -79,12 +79,10 @@ def test_init_runtime_state_sets_defaults():
     )
 
     assert bot.balance_state is None
-    assert bot.zero_discrep_counter == 0
     assert bot.long_wait is False
     assert bot.short_wait is False
     assert bot.no_wait is False
     assert bot.first_step is True
-    assert bot._last_reserve_adjustment_time == 0.0
     assert bot.last_vol == 0.0
     assert bot.last_twap == 0.0
     assert bot._last_slot_discovery_attempt == 0.0

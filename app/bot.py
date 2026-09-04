@@ -61,7 +61,6 @@ from domain.planners.pre_trade import (
 )
 from domain.planners.rebalance import plan_rebalance
 from domain.planners.reset_state import plan_reset_state
-from domain.planners.trade import compute_net_sell_price, compute_signed_discrepancy
 from domain.planners.vault_slots import plan_vault_slot_readiness
 
 VAULT_SLOT_SCAN_MAX = 200
@@ -161,6 +160,9 @@ class ArbBot:
 
     @BinanceClient.setter
     def BinanceClient(self, value):
+        self._set_exchange(value)
+
+    def _set_exchange(self, value):
         self.exchange = value
         if hasattr(self, "sell_plan_executor"):
             self.sell_plan_executor.exchange_client = value
@@ -200,37 +202,7 @@ class ArbBot:
 
     @binance.setter
     def binance(self, value):
-        self.exchange = value
-        if hasattr(self, "sell_plan_executor"):
-            self.sell_plan_executor.exchange_client = value
-        if hasattr(self, "capital_sync_action_service"):
-            self.capital_sync_action_service.exchange = value
-        if hasattr(self, "token_price_resolver"):
-            self.token_price_resolver.exchange = value
-        if hasattr(self, "capital_sync_orchestrator"):
-            self.capital_sync_orchestrator.exchange = value
-        if hasattr(self, "reserve_state_orchestrator"):
-            self.reserve_state_orchestrator.exchange = value
-        if hasattr(self, "lp_unwind_action_service"):
-            self.lp_unwind_action_service.exchange = value
-        if hasattr(self, "lp_unwind_orchestrator"):
-            self.lp_unwind_orchestrator.exchange = value
-        if hasattr(self, "spot_hedge_action_service"):
-            self.spot_hedge_action_service.exchange = value
-        if hasattr(self, "spot_hedge_orchestrator"):
-            self.spot_hedge_orchestrator.exchange = value
-        if hasattr(self, "orphan_spot_cleanup_orchestrator"):
-            self.orphan_spot_cleanup_orchestrator.exchange = value
-        if hasattr(self, "rebalance_action_service"):
-            self.rebalance_action_service.exchange = value
-        if hasattr(self, "trade_plan_orchestrator"):
-            self.trade_plan_orchestrator.exchange = value
-        if hasattr(self, "trade_execution_action_service"):
-            self.trade_execution_action_service.exchange = value
-        if hasattr(self, "gas_topup_action_service"):
-            self.gas_topup_action_service.exchange = value
-        if hasattr(self, "gas_topup_orchestrator"):
-            self.gas_topup_orchestrator.exchange = value
+        self._set_exchange(value)
 
     @property
     def sell_executor(self):
@@ -978,13 +950,6 @@ class ArbBot:
     def _get_wallet_deposit_balance_with_decimals(self) -> int:
         return int(self.rpcClient.get_balance("deposit"))
 
-    def check_trading_possibility(self, pool_price, binance_price) -> float:
-        net_sell = compute_net_sell_price(
-            binance_price=float(binance_price),
-            taker_fee=float(self.exchange.taker_fee),
-        )
-        return compute_signed_discrepancy(float(pool_price), net_sell)
-
     def _get_gas_topup_action_service(self) -> GasTopUpActionService:
         service = getattr(self, "gas_topup_action_service", None)
         if service is None:
@@ -1050,9 +1015,6 @@ class ArbBot:
             vault_paired_amount=float(total_paired_amount),
             paired_price_in_deposit=float(price),
         )
-
-    def get_current_deposit_ratio(self):
-        return self.get_current_deposit_ratio_snapshot().deposit_ratio
 
     def _measure_deposit_ratio_for_pre_trade(self) -> float:
         snapshot = self.get_current_deposit_ratio_snapshot()

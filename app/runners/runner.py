@@ -21,8 +21,6 @@ def run_bot():
     config = load_bot_config()
     price_window = PriceWindow(maxlen=5000)
 
-    log_dir_path = config.log_dir_path
-
     price_stream = BinancePriceStream(
         price_window=price_window,
         config=config

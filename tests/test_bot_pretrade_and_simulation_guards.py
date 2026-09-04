@@ -33,7 +33,6 @@ def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
     bot.last_vol = 123.0
     bot.last_twap = 456.0
     bot.balance_state = "ok"
-    bot.zero_discrep_counter = 0
     bot.long_wait = False
 
     bot.deposit_ratio_check_logger = SimpleNamespace(log_check=lambda **_kwargs: None)

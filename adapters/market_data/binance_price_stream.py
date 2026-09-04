@@ -114,10 +114,3 @@ class BinancePriceStream:
                 self.start()
         except Exception as e:
             logger.warning(f"Stream health-check failed: {e}")
-
-    def last_price(self) -> float | None:
-        snap = self.price_window.snapshot()
-        if not snap:
-            return None
-        return float(snap[-1][1])
-

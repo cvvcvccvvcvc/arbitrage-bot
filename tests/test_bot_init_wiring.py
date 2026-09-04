@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.bot import ArbBot
 
 
@@ -35,7 +37,8 @@ def _runtime_deps():
     return rpc, exchange, price_stream, vol_service, trade_logger, scheduler
 
 
-def test_init_wires_services_and_skips_reset_when_initial_reset_false(monkeypatch):
+@pytest.mark.parametrize("exchange_alias", ["BinanceClient", "binance"])
+def test_init_wires_services_and_skips_reset_when_initial_reset_false(monkeypatch, exchange_alias):
     discover_mock = MagicMock()
     reset_mock = MagicMock(return_value="ok")
     monkeypatch.setattr(ArbBot, "_discover_vault_slots", discover_mock)
@@ -61,6 +64,30 @@ def test_init_wires_services_and_skips_reset_when_initial_reset_false(monkeypatc
     assert bot.capital_sync_orchestrator.deadband_usd == 321.0
     discover_mock.assert_called_once()
     reset_mock.assert_not_called()
+
+    exchange_services = [
+        bot.capital_sync_action_service,
+        bot.capital_sync_orchestrator,
+        bot.reserve_state_orchestrator,
+        bot.lp_unwind_action_service,
+        bot.lp_unwind_orchestrator,
+        bot.spot_hedge_action_service,
+        bot.spot_hedge_orchestrator,
+        bot.orphan_spot_cleanup_orchestrator,
+        bot.rebalance_action_service,
+        bot.trade_plan_orchestrator,
+        bot.trade_execution_action_service,
+        bot.gas_topup_action_service,
+        bot.gas_topup_orchestrator,
+    ]
+    replacement = SimpleNamespace(deposit_token_name="USDC")
+    setattr(bot, exchange_alias, replacement)
+
+    assert bot.exchange is replacement
+    assert bot.BinanceClient is replacement
+    assert bot.binance is replacement
+    assert bot.sell_plan_executor.exchange_client is replacement
+    assert all(service.exchange is replacement for service in exchange_services)
 
 
 def test_init_runs_initial_reset_when_enabled(monkeypatch):

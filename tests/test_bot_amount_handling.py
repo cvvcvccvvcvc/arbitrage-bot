@@ -1,4 +1,3 @@
-import time
 from types import SimpleNamespace
 
 from domain.models.trade_plan import MarketSnapshot, TradePlanDecision
@@ -86,7 +85,6 @@ def test_step_does_not_execute_action_when_disabled():
     bot.pre_trade_things = lambda: False
     bot.build_trade_plan = lambda _wallet: _accepted_plan()
     bot.long_wait = False
-    bot._last_reserve_adjustment_time = time.time()
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=0)
     bot.BinanceClient = SimpleNamespace(
         deposit_token_name="USDC",
@@ -108,7 +106,6 @@ def test_step_executes_action_when_enabled():
     bot.pre_trade_things = lambda: False
     bot.build_trade_plan = lambda _wallet: _accepted_plan()
     bot.long_wait = False
-    bot._last_reserve_adjustment_time = time.time()
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=0)
     bot.BinanceClient = SimpleNamespace(
         deposit_token_name="USDC",

@@ -47,13 +47,11 @@ def validate_runtime_dependencies(*, price_stream, vol_service, TradeLogger, sch
 
 def init_runtime_state(*, bot, slot_rediscovery_interval_sec: int, slot_scan_max: int) -> None:
     bot.balance_state = None
-    bot.zero_discrep_counter = 0
     bot.long_wait = False
     bot.short_wait = False
     bot.no_wait = False
     bot.first_step = True
 
-    bot._last_reserve_adjustment_time = 0.0
     bot._last_capital_sync_time = 0.0
     bot.last_vol = 0.0
     bot.last_twap = 0.0

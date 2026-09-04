@@ -18,7 +18,6 @@ def _make_sleep_scheduler():
 def test_step_sets_long_wait_when_planning_raises():
     bot = ArbBot.__new__(ArbBot)
     bot.config = SimpleNamespace(enable_action_execution=True)
-    bot._last_reserve_adjustment_time = time.time()
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=0.0)
     bot._run_capital_control = lambda: None
     bot.long_wait = False

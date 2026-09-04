@@ -65,8 +65,6 @@ class rpcClient(RpcReadService, RpcActionService):
         self.paired_last = self.get_balance("paired") / 10**self.paired_token_decimals
         logger.info("ABIs загружены")
 
-        self.need_gas = False
-
         self.t0_deposit = self.vault_contract.functions.allowToken0().call()
 
         self.last_price = self.get_price()
