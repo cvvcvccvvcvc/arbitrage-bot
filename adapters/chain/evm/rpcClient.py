@@ -6,11 +6,13 @@ import json
 from loguru import logger
 
 from adapters.chain.evm.rpc_action_service import RpcActionService
+from adapters.chain.evm.http_provider import build_rpc_http_provider
 from adapters.chain.evm.rpc_read_service import RpcReadService
 
 
 class rpcClient(RpcReadService, RpcActionService):
-    def __init__(self, config):
+    def __init__(self, config, action_guard=None):
+        self.action_guard = action_guard
         self.MY_ADDRESS = Web3.to_checksum_address(config.MY_ADDRESS)
 
         load_dotenv()
@@ -20,8 +22,11 @@ class rpcClient(RpcReadService, RpcActionService):
         self.DEPOSIT_ADDRESS = Web3.to_checksum_address(config.DEPOSIT_ADDRESS)
 
         logger.info(f"Подключаюсь к {config.network} RPC")
-        RPC_URL = os.getenv(f"{config.network}_RPC")
-        self.w3 = Web3(Web3.HTTPProvider(RPC_URL))
+        provider = build_rpc_http_provider(
+            network=config.network,
+            expected_chain_id=config.CHAIN_ID,
+        )
+        self.w3 = Web3(provider)
         assert self.w3.is_connected(), f"Не удалось подключиться к {config.network} RPC"
 
         self.pool_id = config.pool_id

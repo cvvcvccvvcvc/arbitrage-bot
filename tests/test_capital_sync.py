@@ -194,6 +194,34 @@ class TestWithdrawForPolicySync(unittest.TestCase):
 
 
 class TestPolicySyncDepositFunding(unittest.TestCase):
+    def test_incomplete_funding_does_not_submit_another_quote_order(self):
+        client, calls = self._make_client(balances={"USDT": 2000, "USDC": 2000})
+
+        def partial_buy(symbol, quantity, asset_to_sell):
+            calls.append(symbol)
+            return OrderFill(300, 0.15, "USDT", "ETH", {"orderId": 1}, completed=False)
+
+        client.deal_on_exchange = partial_buy
+        result = client.fund_deposit_token_for_policy_sync(amount_usd=1200)
+
+        self.assertEqual(calls, ["ETHUSDT"])
+        self.assertEqual((result.usd_amount, result.token_amount), (300, 0.15))
+        self.assertEqual(result.reason, "order_incomplete")
+
+    def test_lost_funding_response_does_not_fall_through_to_another_quote(self):
+        client, calls = self._make_client(balances={"USDT": 2000, "USDC": 2000})
+
+        def response_lost(symbol, quantity, asset_to_sell):
+            calls.append(symbol)
+            raise TimeoutError("buy response lost")
+
+        client.deal_on_exchange = response_lost
+        result = client.fund_deposit_token_for_policy_sync(amount_usd=1200)
+
+        self.assertEqual(calls, ["ETHUSDT"])
+        self.assertFalse(result.submitted)  # No confirmed fill, not proof of rejection.
+        self.assertIn("buy response lost", result.reason)
+
     def _make_client(self, deposit_token="ETH", balances=None, price=2000.0):
         balances = balances or {}
         client = object.__new__(BinanceTradingService)
@@ -423,6 +451,7 @@ class TestHourlyCapitalSyncDecision(unittest.TestCase):
         self.bot.capital_policy = type("Policy", (), {"max_deposit_amnt": 1700.0})()
         self.bot.rpcClient = MagicMock()
         self.bot.rpcClient.deposit_token_decimals = 18
+        self.bot.rpcClient.is_wrapped_native_deposit_token.return_value = False
         self.bot.BinanceClient = MagicMock()
         self.bot.BinanceClient.deposit_token_name = "USDT"
         self.bot.exchange.get_token_price_usd.return_value = 1.0

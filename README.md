@@ -13,6 +13,10 @@ last observed gas cost, and only then decides whether to trade.
 > currently has `enable_action_execution: true`. Disable it in the selected
 > pair file before a diagnostic start, and re-enable it only after checking
 > addresses, network, balances, allowances, deposit routing, and policy files.
+> This flag blocks the main vault trade only: capital sync and pre-trade
+> recovery can still move funds, including the initial reset during startup. A
+> diagnostic environment must also use credentials, wallets, and policy state
+> that cannot affect production capital.
 
 ## Current scope
 
@@ -78,6 +82,11 @@ Then run:
 python main.py
 ```
 
+Before the first run, set `ACTION_STATE_PATH` in `.env` to an absolute path in
+an existing persistent directory. Bots sharing funds must use the same file.
+See [action-state recovery](docs/operations.md#unresolved-action-recovery); a
+missing setting intentionally prevents startup.
+
 Configuration loading is strict: the selected file must exist at
 `configs/params_${pair}.json`; missing required fields and unknown extra fields
 fail startup. Environment variables and every field are described in
@@ -90,6 +99,9 @@ Run the complete suite before deployment:
 ```bash
 pytest tests/
 ```
+
+The default `docker build` also runs this suite in a required Python 3.11 test
+stage before it can produce the final runtime image.
 
 For a faster check of the pure entry and adapter planners:
 
@@ -111,6 +123,18 @@ Generated state does not belong in Git:
 - `/shared/deposit_ratio_checks.jsonl` — shared deposit-ratio observations.
 
 See [Server operations](docs/operations.md) before restarting a live bot.
+
+## Documentation
+
+- [Architecture](docs/architecture.md) owns placement, dependencies, ports,
+  typed boundaries, and compatibility rules.
+- [Trading runtime](docs/trading_logic.md) owns loop order, gates, recovery,
+  planning, and execution state transitions.
+- [Configuration](docs/configuration.md), [Exchange](docs/exchange.md), and
+  [On-chain](docs/onchain.md) own their respective external contracts.
+- [Server operations](docs/operations.md) owns deployment, diagnostics,
+  mutable files, stop/restart, and rollback; [Testing](docs/testing.md) owns
+  verification strategy.
 
 ## Repository map
 

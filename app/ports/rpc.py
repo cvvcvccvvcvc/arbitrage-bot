@@ -2,7 +2,7 @@
 RPC capability contracts (ports) for dependency inversion.
 """
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
 
 from app.ports.rpc_models import (
     ApproveDepositTokenExecutionResult,
@@ -46,6 +46,11 @@ class RpcReadPort(Protocol):
 
     def get_native_gas_balance(self) -> int: ...
 
+    def get_transferable_native_paired_balance(
+        self,
+        paired_token_price_in_deposit: float,
+    ) -> float: ...
+
     def is_wrapped_native_paired_token(self) -> bool: ...
 
     def is_wrapped_native_deposit_token(self) -> bool: ...
@@ -61,6 +66,7 @@ class RpcActionPort(Protocol):
         self,
         deposit_or_paired,
         deposit_token_price_usd: float | None = None,
+        paired_token_price_in_deposit: float | None = None,
     ) -> DepositToBinanceExecutionResult: ...
 
     def execute_excess_deposit_transfer(
@@ -80,6 +86,7 @@ class RpcActionPort(Protocol):
         wait_for_incoming: bool = False,
         timeout_sec: int = 120,
         poll_sec: int = 2,
+        on_incoming_observed: Callable[[], None] | None = None,
     ) -> WrappedNativeDepositSyncExecutionResult: ...
 
     def withdraw_lp(self, lp_amount_with_decimals): ...

@@ -1,135 +1,80 @@
-import hashlib
-import os
+"""Real dependencies, isolated credentials/files, and no Python network I/O."""
+
+from pathlib import Path
+import socket
 import sys
-import types
+import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+pytest_plugins = ["pytester"]
+
+_network_attempts = []
+_guard_active = True
+_session_patch = pytest.MonkeyPatch()
+_session_files = None
 
 
-def _install_web3_stub():
-    if "web3" in sys.modules:
+def _deny_network(event, args):
+    # Allow local capability probes (urllib3) and asyncio's AF_UNIX wake-up pipe;
+    # block outbound operations, including saved socket references and DNS.
+    if not _guard_active:
         return
-
-    web3_mod = types.ModuleType("web3")
-
-    class Web3:
-        def __init__(self, provider=None):
-            self.provider = provider
-            self.eth = types.SimpleNamespace()
-
-        @staticmethod
-        def HTTPProvider(url):
-            return url
-
-        @staticmethod
-        def to_checksum_address(address):
-            return address
-
-        @staticmethod
-        def keccak(value=None, text=None):
-            payload = value if value is not None else (text or "").encode()
-            return hashlib.sha256(payload).digest()
-
-        def is_connected(self):
-            return True
-
-    web3_mod.Web3 = Web3
-    sys.modules["web3"] = web3_mod
+    if event in {"socket.connect", "socket.sendto", "socket.sendmsg"}:
+        forbidden = args[0].family in (socket.AF_INET, socket.AF_INET6)
+    else:
+        forbidden = event in {
+            "socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr",
+            "socket.getnameinfo",
+        }
+    if forbidden:
+        _network_attempts.append(event)
+        raise RuntimeError(f"Network access is disabled in tests: {event}")
 
 
-def _install_eth_abi_stub():
-    if "eth_abi" in sys.modules:
-        return
-
-    eth_abi_mod = types.ModuleType("eth_abi")
-    eth_abi_mod.encode = lambda types_, values: repr((types_, values)).encode()
-    sys.modules["eth_abi"] = eth_abi_mod
+sys.addaudithook(_deny_network)
 
 
-def _install_binance_stub():
-    if "binance" in sys.modules:
-        return
-
-    binance_mod = types.ModuleType("binance")
-    client_mod = types.ModuleType("binance.client")
-
-    class Client:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def get_trade_fee(self, symbol):
-            return [{"takerCommission": "0.001"}]
-
-        def get_symbol_ticker(self, symbol):
-            return {"price": "1"}
-
-        def get_asset_balance(self, asset):
-            return {"free": "0"}
-
-        def futures_position_information(self):
-            return []
-
-        def get_symbol_info(self, symbol):
-            return {
-                "baseAsset": "THE",
-                "quoteAsset": "USDT",
-                "quoteAssetPrecision": 8,
-                "filters": [
-                    {
-                        "filterType": "LOT_SIZE",
-                        "stepSize": "0.0001",
-                        "minQty": "0.0001",
-                        "maxQty": "1000000",
-                    },
-                    {
-                        "filterType": "NOTIONAL",
-                        "minNotional": "5",
-                        "maxNotional": "1000000",
-                    },
-                ],
-            }
-
-        def create_order(self, **kwargs):
-            return {
-                "origQty": str(kwargs.get("quantity", kwargs.get("quoteOrderQty", 0))),
-                "cummulativeQuoteQty": str(kwargs.get("quoteOrderQty", kwargs.get("quantity", 0))),
-            }
-
-        def withdraw(self, **kwargs):
-            return {"id": "withdraw"}
-
-    class ThreadedWebsocketManager:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def start(self):
-            return None
-
-        def start_symbol_ticker_socket(self, *args, **kwargs):
-            return "socket"
-
-        def stop(self):
-            return None
-
-    client_mod.Client = Client
-    binance_mod.client = client_mod
-    binance_mod.Client = Client
-    binance_mod.ThreadedWebsocketManager = ThreadedWebsocketManager
-
-    sys.modules["binance"] = binance_mod
-    sys.modules["binance.client"] = client_mod
+def _isolate_environment(patch, directory):
+    # Replace inherited values before collection and again for every test.
+    values = {
+        "PYTHON_DOTENV_DISABLED": "1",
+        "BINANCE_API_KEY": "test-key",
+        "BINANCE_API_SECRET": "test-secret",
+        "PRIVATE_KEY": "0x" + "01" * 32,
+        "pair": "THEUSDC",
+        "CAPITAL_TARGETS_PATH": str(directory / "capital_targets.json"),
+        "DEPOSIT_RATIO_CHECKS_PATH": str(directory / "deposit_ratio_checks.jsonl"),
+        "ACTION_STATE_PATH": str(directory / "pending_action.json"),
+        **{f"{network}_RPC": "https://rpc.invalid" for network in ("BSC", "BASE", "SONIC")},
+    }
+    for key, value in values.items():
+        patch.setenv(key, value)
 
 
-def _install_dotenv_stub():
-    if "dotenv" in sys.modules:
-        return
-
-    dotenv_mod = types.ModuleType("dotenv")
-    dotenv_mod.load_dotenv = lambda *args, **kwargs: None
-    sys.modules["dotenv"] = dotenv_mod
+def pytest_sessionstart(session):
+    global _session_files
+    _session_files = tempfile.TemporaryDirectory(prefix="arbitrage-pytest-")
+    _isolate_environment(_session_patch, Path(_session_files.name))
 
 
-_install_web3_stub()
-_install_eth_abi_stub()
-_install_binance_stub()
-_install_dotenv_stub()
+@pytest.fixture(autouse=True)
+def isolated_test_environment(monkeypatch, tmp_path):
+    _isolate_environment(monkeypatch, tmp_path)
+    attempts_before = len(_network_attempts)
+    yield
+    assert len(_network_attempts) == attempts_before, "Test attempted forbidden network I/O"
+
+
+def pytest_sessionfinish(session, exitstatus):
+    global _guard_active
+    if _network_attempts:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter:
+            reporter.write_sep("!", "Forbidden network I/O: " + ", ".join(sorted(set(_network_attempts))))
+    _session_patch.undo()
+    if _session_files is not None:
+        _session_files.cleanup()
+    _guard_active = False

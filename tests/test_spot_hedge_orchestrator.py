@@ -16,9 +16,9 @@ def test_run_skip_symbol_executes_skip_plan():
         execute=MagicMock(return_value=SimpleNamespace(reason="skip_for_symbol", state="ok"))
     )
     orchestrator = SpotHedgeOrchestrator(
-        rpc=rpc,
         exchange=exchange,
         action_service=action_service,
+        get_wallet_paired_balance_fn=MagicMock(),
     )
 
     state = orchestrator.run(symbol="THEBNB")
@@ -42,9 +42,9 @@ def test_run_builds_hedge_plan_with_secondary_wallet_for_the_pairs():
         execute=MagicMock(return_value=SimpleNamespace(reason="ok", state="ok"))
     )
     orchestrator = SpotHedgeOrchestrator(
-        rpc=rpc,
         exchange=exchange,
         action_service=action_service,
+        get_wallet_paired_balance_fn=lambda: 125.0,
     )
 
     state = orchestrator.run(symbol="AVNTUSDC")
@@ -68,9 +68,9 @@ def test_run_builds_hedge_plan_without_secondary_for_non_the_pairs():
         execute=MagicMock(return_value=SimpleNamespace(reason="ok", state="ok"))
     )
     orchestrator = SpotHedgeOrchestrator(
-        rpc=rpc,
         exchange=exchange,
         action_service=action_service,
+        get_wallet_paired_balance_fn=lambda: 100.0,
     )
 
     state = orchestrator.run(symbol="AVNTUSDC")

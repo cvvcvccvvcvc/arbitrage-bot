@@ -126,7 +126,10 @@ def test_execute_withdraw_uses_plan_and_execute_without_legacy_aliases():
         deadband_usd=100.0,
         min_withdraw_usd=100.0,
     )
-    execute_withdraw.assert_called_once_with(decision)
+    execute_withdraw.assert_called_once_with(
+        decision,
+        retain_until_destination=False,
+    )
     exchange.withdraw_token_for_policy_sync.assert_not_called()
     exchange.withdraw_for_policy_sync.assert_not_called()
 
@@ -248,7 +251,10 @@ def test_execute_withdraw_funds_selected_deposit_token_before_retrying_withdraw(
         amount_usd=1200.0
     )
     assert exchange.plan_policy_sync_withdraw.call_count == 2
-    exchange.execute_policy_sync_withdraw.assert_called_once_with(funded_decision)
+    exchange.execute_policy_sync_withdraw.assert_called_once_with(
+        funded_decision,
+        retain_until_destination=False,
+    )
     assert result.action == "withdraw"
     assert result.submitted is True
 
@@ -295,7 +301,10 @@ def test_execute_withdraw_does_not_fund_non_selected_symbol():
     )
 
     exchange.fund_deposit_token_for_policy_sync.assert_not_called()
-    exchange.execute_policy_sync_withdraw.assert_called_once_with(initial_decision)
+    exchange.execute_policy_sync_withdraw.assert_called_once_with(
+        initial_decision,
+        retain_until_destination=False,
+    )
 
 
 def test_execute_withdraw_continues_with_original_decision_when_funding_fails():
@@ -350,6 +359,9 @@ def test_execute_withdraw_continues_with_original_decision_when_funding_fails():
         amount_usd=1500.0
     )
     assert exchange.plan_policy_sync_withdraw.call_count == 1
-    exchange.execute_policy_sync_withdraw.assert_called_once_with(initial_decision)
+    exchange.execute_policy_sync_withdraw.assert_called_once_with(
+        initial_decision,
+        retain_until_destination=False,
+    )
     assert result.action == "skip"
     assert result.submitted is False

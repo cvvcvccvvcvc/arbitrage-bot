@@ -36,7 +36,9 @@ def test_gateway_passes_create_order_and_withdraw_arguments():
     wd = gateway.withdraw(coin="USDC", address="0xabc", amount=10, network="BSC")
 
     assert order == {"ok": True}
+    assert wd.pop("action_operation_id").startswith("arb-")
     assert wd == {"id": "wd-1"}
+    assert client.calls[1][1].pop("withdrawOrderId").startswith("arb-")
     assert client.calls == [
         ("create_order", {"symbol": "THEUSDC", "side": "SELL", "type": "MARKET", "quantity": "1"}),
         ("withdraw", {"coin": "USDC", "address": "0xabc", "amount": 10, "network": "BSC"}),

@@ -131,9 +131,9 @@ def wire_runtime_services(
         get_wallet_paired_balance_fn=bot._get_total_wallet_paired_balance_for_spot_hedge,
     )
     bot.spot_hedge_orchestrator = SpotHedgeOrchestrator(
-        rpc=bot.rpcClient,
         exchange=bot.exchange,
         action_service=bot.spot_hedge_action_service,
+        get_wallet_paired_balance_fn=bot._get_total_wallet_paired_balance_for_spot_hedge,
     )
     bot.orphan_spot_cleanup_orchestrator = OrphanSpotCleanupOrchestrator(
         exchange=bot.exchange,

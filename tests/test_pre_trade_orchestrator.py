@@ -46,6 +46,21 @@ def test_orchestrator_stops_when_volatility_gate_requests_skip():
     assert sleeps == []
 
 
+def test_orchestrator_recovers_changed_state_before_volatility_skip():
+    state = SimpleNamespace(value="changed")
+    orchestrator, _ = _build_orchestrator(
+        state_ref=state,
+        vol_skip=True,
+        reset_result="ok",
+    )
+
+    result = orchestrator.run()
+
+    assert result.should_stop is True
+    assert result.balance_state == "ok"
+    assert state.value == "ok"
+
+
 def test_orchestrator_resets_when_state_is_changed():
     state = SimpleNamespace(value="changed")
     orchestrator, _ = _build_orchestrator(
@@ -58,6 +73,21 @@ def test_orchestrator_resets_when_state_is_changed():
     assert result.should_stop is False
     assert result.balance_state == "ok"
     assert state.value == "ok"
+
+
+def test_orchestrator_stops_before_new_trade_when_reset_is_incomplete():
+    state = SimpleNamespace(value="changed")
+    orchestrator, sleeps = _build_orchestrator(
+        state_ref=state,
+        reset_result="changed",
+    )
+
+    result = orchestrator.run()
+
+    assert result.should_stop is True
+    assert result.balance_state == "changed"
+    assert state.value == "changed"
+    assert sleeps == []
 
 
 def test_orchestrator_sleeps_and_stops_when_deposit_ratio_is_high():

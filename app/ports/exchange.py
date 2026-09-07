@@ -49,6 +49,7 @@ class ExchangeActionPort(Protocol):
         deposit_or_paired,
         wallet_balance,
         max_deposit_amnt=None,
+        retain_until_destination: bool = False,
     ) -> RebalanceWithdrawExecutionResult: ...
 
     def withdraw_for_policy_sync(
@@ -69,7 +70,11 @@ class ExchangeActionPort(Protocol):
         min_withdraw_usd=100,
     ) -> WithdrawDecision: ...
 
-    def execute_policy_sync_withdraw(self, decision: WithdrawDecision) -> dict[str, Any]: ...
+    def execute_policy_sync_withdraw(
+        self,
+        decision: WithdrawDecision,
+        retain_until_destination: bool = False,
+    ) -> dict[str, Any]: ...
 
     def fund_deposit_token_for_policy_sync(
         self,
@@ -80,7 +85,16 @@ class ExchangeActionPort(Protocol):
 
     def hedge_spot_if_needed(self, wallet_paired_balance) -> SpotHedgeSellExecutionResult: ...
 
-    def withdraw_asset(self, coin, amount, address=None, network=None): ...
+    def withdraw_asset(
+        self,
+        coin,
+        amount,
+        address=None,
+        network=None,
+        retain_until_destination: bool = False,
+    ): ...
+
+    def confirm_withdrawal_action(self, operation_id: str) -> None: ...
 
 
 @runtime_checkable

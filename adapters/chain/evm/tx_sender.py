@@ -1,12 +1,15 @@
 """
 Effectful transaction transport for EVM RPC.
 
-Contains nonce retry, inclusion wait, and build+sign+send flow.
+Contains submission confirmation, inclusion wait, and build+sign+send flow.
 """
 
 import time
 
 from loguru import logger
+
+from adapters.persistence.action_guard import FileActionGuard
+from app.ports.action_guard import ActionBlockedError
 
 
 class EvmTxSender:
@@ -19,6 +22,7 @@ class EvmTxSender:
         chain_id,
         sleep_fn=time.sleep,
         time_fn=time.time,
+        action_guard=None,
     ):
         self.w3 = w3
         self.private_key = private_key
@@ -26,75 +30,87 @@ class EvmTxSender:
         self.chain_id = chain_id
         self.sleep_fn = sleep_fn
         self.time_fn = time_fn
+        self.action_guard = action_guard or FileActionGuard.from_env()
+        self._pending_hash = None
 
-    def wait_for_inclusion(self, tx_hash, timeout=600, poll=2):
+    def wait_for_inclusion(self, tx_hash, timeout=600, poll=0.5):
         start = self.time_fn()
 
-        while self.time_fn() - start < timeout:
-            try:
-                logger.debug("Waiting for TX inclusion")
-                receipt = self.w3.eth.get_transaction_receipt(tx_hash)
+        try:
+            while self.time_fn() - start < timeout:
+                try:
+                    logger.debug("Waiting for TX inclusion")
+                    receipt = self.w3.eth.get_transaction_receipt(tx_hash)
+                except Exception:
+                    receipt = None
                 if receipt and receipt.blockNumber is not None:
+                    if self._pending_hash is not None:
+                        if receipt.transactionHash != self._pending_hash or receipt.status not in (0, 1):
+                            raise ActionBlockedError("Receipt does not confirm the pending transaction identity/status")
+                        self.action_guard.complete("0x" + self._pending_hash.hex())
                     return receipt
-            except Exception:
-                pass
+                elapsed = self.time_fn() - start
+                poll_interval = poll if elapsed < 4 else max(poll, 2)
+                self.sleep_fn(poll_interval)
+            raise TimeoutError(f"TX not included in block: {tx_hash.hex()}")
+        finally:
+            self.action_guard.release()
+            self._pending_hash = None
 
-            self.sleep_fn(poll)
+    def send_with_nonce_retry(self, tx):
+        """Keep the existing entry point, but never resend at a new nonce.
 
-        raise TimeoutError(f"TX not included in block: {tx_hash.hex()}")
+        A nonce conflict can follow a successful broadcast. Even a not-found
+        lookup does not establish that the original transaction had no effect.
+        """
+        signed = self.w3.eth.account.sign_transaction(tx, self.private_key)
+        self.action_guard.begin("evm_transaction", "0x" + signed.hash.hex(), {
+            "chain_id": self.chain_id, "sender": self.sender_address,
+            "nonce": tx["nonce"], "to": tx.get("to"), "value": str(tx.get("value", 0)),
+        })
+        self._pending_hash = signed.hash
+        try:
+            return self._broadcast_signed(signed)
+        except BaseException:
+            self.action_guard.release()
+            self._pending_hash = None
+            raise
 
-    def send_with_nonce_retry(self, tx, max_retries=3, retry_delay=2):
-        """Send transaction with retry on nonce conflicts."""
-        for attempt in range(max_retries):
+    def _broadcast_signed(self, signed):
+        try:
+            tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+        except Exception as error:
+            error_str = str(error).lower()
+            if "already known" in error_str or "already exists" in error_str:
+                logger.warning(f"TX already known; confirming original hash: {signed.hash.hex()}")
+                return signed.hash
+
+            error_data = error.args[0] if error.args else None
+            is_nonce_error = "nonce too low" in error_str or (
+                isinstance(error_data, dict)
+                and error_data.get("code") == -32000
+                and "nonce" in str(error_data.get("message", "")).lower()
+            )
+            if not is_nonce_error:
+                raise
+
+            unresolved = (
+                f"TX submission unresolved: {signed.hash.hex()}. "
+                "Refusing to resend with a new nonce; reconcile the original transaction."
+            )
             try:
-                signed = self.w3.eth.account.sign_transaction(tx, self.private_key)
-                tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-                logger.info(f"TX sent: {tx_hash.hex()}")
-                return tx_hash
-            except Exception as e:
-                error_str = str(e).lower()
+                found = self.w3.eth.get_transaction(signed.hash)
+            except Exception as lookup_error:
+                raise RuntimeError(unresolved) from lookup_error
+            if not found or found.get("hash") != signed.hash:
+                raise RuntimeError(unresolved) from error
+            logger.warning(f"TX found after nonce error; confirming original hash: {signed.hash.hex()}")
+            return signed.hash
 
-                # TX was broadcast but RPC returned error — treat as success
-                if "already known" in error_str or "already exists" in error_str:
-                    logger.warning(
-                        f"TX already known despite error, returning hash: {signed.hash.hex()}"
-                    )
-                    return signed.hash
-
-                error_data = getattr(e, "args", [{}])
-                is_nonce_error = (
-                    "nonce too low" in error_str
-                    or (
-                        isinstance(error_data[0], dict)
-                        and error_data[0].get("code") == -32000
-                        and "nonce" in error_data[0].get("message", "").lower()
-                    )
-                )
-                if is_nonce_error and attempt < max_retries - 1:
-                    # Check if the TX was actually broadcast despite the error
-                    try:
-                        self.w3.eth.get_transaction(signed.hash)
-                        logger.warning(
-                            "TX found in mempool despite error, returning hash: "
-                            f"{signed.hash.hex()}"
-                        )
-                        return signed.hash
-                    except Exception:
-                        pass  # TX truly wasn't sent, safe to retry
-
-                    logger.warning(
-                        "Nonce too low error, retrying in "
-                        f"{retry_delay}s... (attempt {attempt + 1}/{max_retries})"
-                    )
-                    self.sleep_fn(retry_delay)
-                    new_nonce = self.w3.eth.get_transaction_count(
-                        self.sender_address,
-                        "pending",
-                    )
-                    logger.info(f"Refreshed nonce: {tx['nonce']} -> {new_nonce}")
-                    tx["nonce"] = new_nonce
-                else:
-                    raise
+        if tx_hash != signed.hash:
+            raise ActionBlockedError("RPC returned a different transaction hash; original submission is unresolved")
+        logger.info(f"TX sent: {tx_hash.hex()}")
+        return tx_hash
 
     def build_sign_send(self, func_tx, *, tx_overrides=None):
         tx_dict = {
@@ -107,14 +123,17 @@ class EvmTxSender:
         if tx_overrides:
             tx_dict.update(tx_overrides)
 
-        tx = func_tx.build_transaction(tx_dict)
-
         panic_0x11_attempts = 3
         panic_0x11_retry_delay_sec = 1.0
 
         for attempt in range(panic_0x11_attempts):
             try:
-                gas_est = self.w3.eth.estimate_gas(tx)
+                # Web3's build_transaction performs eth_estimateGas when gas is
+                # absent. Reuse that result instead of issuing a second estimate.
+                tx = func_tx.build_transaction(tx_dict)
+                gas_est = int(tx["gas"])
+                if gas_est <= 0:
+                    raise ValueError(f"Invalid gas estimate: {gas_est}")
                 break
             except Exception as e:
                 error_str = str(e).lower()
@@ -135,6 +154,10 @@ class EvmTxSender:
                 # Non-revert failures (RPC timeout, etc.) — use fallback gas.
                 logger.warning(f"Gas estimation failed (non-revert), using fallback: {e}")
                 gas_est = 600_000
+                # Supplying gas prevents build_transaction from estimating again.
+                tx = func_tx.build_transaction(
+                    {**tx_dict, "gas": int(gas_est * 1.5)}
+                )
                 break
 
         tx["gas"] = int(gas_est * 1.5)

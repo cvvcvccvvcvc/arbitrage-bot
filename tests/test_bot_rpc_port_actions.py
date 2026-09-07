@@ -4,6 +4,21 @@ from unittest.mock import MagicMock
 from app.bot import ArbBot
 
 
+def test_spot_hedge_wallet_balance_includes_transferable_native_paired():
+    bot = ArbBot.__new__(ArbBot)
+    bot.exchange = SimpleNamespace(symbol="SUSDC", get_price=lambda: 0.03)
+    bot.rpcClient = MagicMock()
+    bot.rpcClient.paired_token_decimals = 18
+    bot.rpcClient.get_balance.return_value = 5 * 10**18
+    bot.rpcClient.is_wrapped_native_paired_token.return_value = True
+    bot.rpcClient.get_transferable_native_paired_balance.return_value = 100.0
+
+    balance = bot._get_total_wallet_paired_balance_for_spot_hedge()
+
+    assert balance == 105.0
+    bot.rpcClient.get_transferable_native_paired_balance.assert_called_once_with(0.03)
+
+
 def test_reset_state_uses_rpc_port_methods_for_lp_unwind():
     bot = ArbBot.__new__(ArbBot)
     bot.config = SimpleNamespace(

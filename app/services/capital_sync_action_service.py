@@ -87,7 +87,12 @@ class CapitalSyncActionService:
         )
         return self._plan_policy_sync_withdraw(plan)
 
-    def _execute_policy_sync_withdraw(self, plan: CapitalSyncPlan) -> dict:
+    def _execute_policy_sync_withdraw(
+        self,
+        plan: CapitalSyncPlan,
+        *,
+        retain_until_destination: bool,
+    ) -> dict:
         execute_withdraw = self.exchange.execute_policy_sync_withdraw
         if not callable(execute_withdraw):
             raise TypeError("execute_policy_sync_withdraw must be callable")
@@ -96,7 +101,20 @@ class CapitalSyncActionService:
             plan=plan,
             decision=decision,
         )
-        return execute_withdraw(decision)
+        return execute_withdraw(
+            decision,
+            retain_until_destination=retain_until_destination,
+        )
+
+    def _destination_confirmation(self, sync_result: dict):
+        complete = getattr(self.exchange, "confirm_withdrawal_action", None)
+        if not callable(complete):
+            raise TypeError("confirm_withdrawal_action must be callable")
+        raw = sync_result.get("raw")
+        operation_id = raw.get("action_operation_id") if isinstance(raw, dict) else None
+        if not isinstance(operation_id, str) or not operation_id:
+            raise RuntimeError("Accepted withdrawal is missing its durable action identity")
+        return lambda: complete(operation_id)
 
     def execute(self, plan: CapitalSyncPlan) -> CapitalSyncExecutionResult:
         wrapped_native_deposit = getattr(
@@ -134,14 +152,23 @@ class CapitalSyncActionService:
 
         if plan.action == "withdraw_from_exchange":
             native_balance_before = self.rpc.get_native_gas_balance() if wrapped_native_deposit else None
-            sync_result = self._execute_policy_sync_withdraw(plan)
+            if wrapped_native_deposit and not callable(
+                getattr(self.exchange, "confirm_withdrawal_action", None)
+            ):
+                raise TypeError("confirm_withdrawal_action must be callable")
+            sync_result = self._execute_policy_sync_withdraw(
+                plan,
+                retain_until_destination=wrapped_native_deposit,
+            )
             action = str(sync_result.get("action", "skip"))
             reason = str(sync_result.get("reason", "unknown"))
             submitted = action == "withdraw"
             if submitted and wrapped_native_deposit:
+                confirm_destination = self._destination_confirmation(sync_result)
                 wrap_result = self.rpc.execute_sync_wrapped_native_deposit(
                     native_balance_before_with_decimals=native_balance_before,
                     wait_for_incoming=True,
+                    on_incoming_observed=confirm_destination,
                 )
                 if not wrap_result.submitted:
                     reason = f"deposit_sync_failed:{wrap_result.reason}"

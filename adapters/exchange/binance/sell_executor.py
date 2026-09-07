@@ -3,6 +3,7 @@ Action-phase executor for selling paired asset on an exchange.
 """
 
 import time
+from dataclasses import replace
 
 from loguru import logger
 
@@ -55,18 +56,6 @@ class ExchangeSellPlanExecutor:
     @binance_client.setter
     def binance_client(self, value):
         self.exchange_client = value
-
-    def _empty_sell_result(self) -> SellExecutionResult:
-        return SellExecutionResult(
-            sold=0.0,
-            received=0.0,
-            sold_asset=self.exchange_client.paired_token_name,
-            received_asset=self.exchange_client.deposit_token_name,
-            raw=None,
-            raw1=None,
-            executed=False,
-            skip_reason="sell_not_executed",
-        )
 
     def _wait_for_exchange_paired_balance(self, needed_amount: float):
         start_ts = self.time_fn()
@@ -247,7 +236,7 @@ class ExchangeSellPlanExecutor:
             return self.exchange_client.market_sell(quantity=round(trade_amount, 4))
         except Exception as e:
             logger.warning(
-                f"Продажа после ребаланса не исполнена: {e}. "
+                f"Результат продажи после ребаланса не подтвержден: {e}. "
                 "Считаю сделку незакрытой на бирже."
             )
             return SellExecutionResult(
@@ -266,24 +255,27 @@ class ExchangeSellPlanExecutor:
         paired_amnt_returned: float,
         first_trade_amount: float,
     ) -> SellExecutionResult:
-        first_sell = self._empty_sell_result()
-        paired_amnt_remains_to_trade = paired_amnt_returned
-
-        try:
-            first_sell = self.exchange_client.market_sell(quantity=first_trade_amount)
-            paired_amnt_remains_to_trade = paired_amnt_returned - first_trade_amount
-        except Exception:
-            logger.warning(
-                "Ошибка в первой сделке. Наверное, недостаточный баланс. "
-                "Сделаем полную сделку во второй"
-            )
-            paired_amnt_remains_to_trade = paired_amnt_returned
+        # An exception does not establish rejection. Let the caller handle it
+        # without a second order or transfer based on an assumed zero fill.
+        first_sell = self.exchange_client.market_sell(quantity=first_trade_amount)
+        if not isinstance(first_sell, SellExecutionResult):
+            raise TypeError("market_sell must return SellExecutionResult")
+        if not first_sell.executed or first_sell.skip_reason:
+            return first_sell
+        paired_amnt_remains_to_trade = max(paired_amnt_returned - first_sell.sold, 0.0)
+        if paired_amnt_remains_to_trade <= 0:
+            return first_sell
 
         self.scheduler.sleep_stepped(
             seconds=self.split_rebalance_wait_sec,
             stop_event=self.stop_event,
         )
-        second_sell = self._sell_with_rebalance_and_wait(paired_amnt_remains_to_trade)
+        if self.stop_event.is_set():
+            return replace(first_sell, skip_reason="split_stopped_before_rebalance")
+        try:
+            second_sell = self._sell_with_rebalance_and_wait(paired_amnt_remains_to_trade)
+        except Exception as error:
+            return replace(first_sell, skip_reason=f"split_remaining_failed:{error}")
 
         return SellExecutionResult(
             sold=first_sell.sold + second_sell.sold,
@@ -294,10 +286,10 @@ class ExchangeSellPlanExecutor:
             raw1=second_sell.raw,
             executed=(first_sell.sold + second_sell.sold) > 0,
             skip_reason=(
-                None
-                if (first_sell.sold + second_sell.sold) > 0
-                else (second_sell.skip_reason or first_sell.skip_reason or "sell_not_executed")
+                second_sell.skip_reason
+                or (None if second_sell.executed else "sell_not_executed")
             ),
+            fees=first_sell.fees + second_sell.fees,
         )
 
     def execute_sell_plan(

@@ -67,8 +67,9 @@ bot objects, installs signal handlers, and enters `ArbBot.run_forever()`.
 
 `ArbBot` is the stateful shell. `app/composition/bot_runtime_wiring.py` attaches
 normal services; `TradingStepOrchestrator` and `RunForeverOrchestrator` own the
-step and loop. Lazy `_get_*` repair remains only for compatibility with older
-tests and scripts.
+step and loop. During normal construction, `ArbBot` also discovers simulation
+slots and executes the initial reset before the runner enters the loop. Lazy
+`_get_*` repair remains only for compatibility with older tests and scripts.
 
 ## Plan and action separation
 
@@ -104,9 +105,13 @@ action results in `app/ports/rpc_models.py`, and runtime/observation DTOs in
 `app/models/`.
 
 On-chain amounts remain integers in token base units at the RPC boundary.
-Human-readable token amounts are floats only after explicit decimal conversion.
-USD values and percentages must be named with `_usd`, `_pct`, or an equally
-clear suffix. Do not infer units from context.
+`rpcClient` queries token and LP `decimals()` from the deployed contracts and
+those returned values drive runtime conversion. The similarly named pair-JSON
+fields are required compatibility metadata, not the runtime source of truth;
+operators must still check that they match the contracts. Human-readable token
+amounts are floats only after explicit decimal conversion. USD values and
+percentages must be named with `_usd`, `_pct`, or an equally clear suffix. Do
+not infer units from context.
 
 ## Mutable state
 
@@ -114,6 +119,43 @@ The process retains loop flags, `balance_state`, volatility/TWAP values,
 discovered simulation slots, the last gas baseline, and the hot-reloaded capital
 target. Policy JSON, ratio JSONL, optional trade CSVs, logs, and artifacts are
 operational state, not source; see [Server operations](operations.md).
+
+## Durable action barrier
+
+`app/ports/action_guard.py` defines the barrier contract and distinct busy versus
+blocked errors. `adapters/persistence/action_guard.py` owns durable JSON and
+POSIX locks. `BinanceOrderExecutor`, `BinanceGateway.withdraw()` and
+`EvmTxSender` reserve an identity before submission and clear it only on their
+documented confirmation boundary. Failed persistence prevents submission.
+
+For wrapped-native BNB/ETH withdrawals, Binance acceptance is not the
+confirmation boundary. The reservation survives until the RPC owner observes
+the destination native balance increase. It is cleared immediately before the
+wrap transaction, which then records its own EVM identity. A crash before
+arrival therefore blocks restart; a crash after arrival can recover from the
+wallet balance during initial reset.
+
+One file covers every process sharing capital. The production shell holds its
+lock across the complete initial reset or trading step, including all sequential
+external effects; peers cannot interleave workflows. Each concrete submission
+also acquires it, reentrantly when called by that shell, and retains a pending
+record through its request/receipt wait. A pending record without a live lock
+remains blocked after errors or process death. No timeout,
+balance estimate, restart or configuration gate clears it. Atomic replacement
+and file/directory sync preserve the record before network IO; this relies on
+the persistent local filesystem and correct shared mount, not a network drive.
+
+The production runner checks the barrier before constructing adapters and
+injects it into `ArbBot`, which checks before initial reset and around each
+step. Busy steps wait normally; a blocked step stops the loop with an error and
+cleans up the stream. Monetary boundaries enforce the barrier even when an
+inner service catches the error. Legacy direct bot construction may omit the
+shell check; concrete monetary adapters still require the shared state path.
+
+This is a conservative submission barrier, not automatic reconciliation or a
+transaction spanning the entire arbitrage cycle. Terminal partial fills and
+confirmed EVM reverts permit existing inventory recovery; uncertain results
+require [operator reconciliation](operations.md#unresolved-action-recovery).
 
 ## Module placement
 
@@ -131,7 +173,7 @@ to keep one clear owner for each kind of responsibility.
 | Metrics or append-only operational output | `adapters/observability/` | trade CSV, deposit-ratio JSONL |
 | Process startup or signal handling | `app/runners/` | production runner |
 | Concrete dependency construction | `app/composition/` | bot runtime wiring |
-| Manual read-only operator utility | `scripts/` | consolidated balance report |
+| Manual read-only operator utility | `scripts/` | balance report, vault-limit inspection |
 
 Before adding a module, ask:
 
@@ -161,9 +203,13 @@ Compatibility RPC action names remain on the adapter, but are not required by
 
 - `RpcReadService.get_price()` supports the current Algebra-style pool ABI by
   calling `globalState()[0]`; it is not a generic AMM price reader.
-- The volatility stack exists, but every tracked pair currently bypasses it.
+- The volatility stack is optional per pair through `skip_vol_check`; inspect
+  the selected pair JSON rather than assuming the gate is active.
 - The Dockerfile is a minimal Python 3.11 process image, not a complete
   production platform: supervision, secret injection, mounts, health checks,
   and rollback are deployment responsibilities.
 - Capital allocation policy belongs to a separate service. The bot is only a
   consumer and executor of the JSON target contract.
+- `enable_action_execution` gates the main vault trade only. Capital sync and
+  pre-trade recovery actions have separate execution paths and may move capital
+  before the entry plan is built.

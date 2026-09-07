@@ -1,10 +1,103 @@
 from types import SimpleNamespace
+from threading import Event
+from unittest.mock import Mock
 
 import pytest
 
-from domain.models.exchange import SellExecutionResult
+from domain.models.exchange import ExchangeFee, SellExecutionResult
 from domain.models.rebalance import RebalanceExecutionResult
 from adapters.exchange.binance.binance_sell_plan_executor import BinanceSellPlanExecutor
+
+
+def _split_executor(market_sell):
+    return BinanceSellPlanExecutor(
+        exchange_client=SimpleNamespace(
+            market_sell=market_sell, paired_token_name="THE", deposit_token_name="USDC",
+        ),
+        scheduler=SimpleNamespace(sleep_stepped=Mock()),
+        stop_event=Event(),
+        rebalance_fn=Mock(),
+    )
+
+
+def test_split_does_not_retry_when_first_order_executed_but_response_was_lost():
+    external_sales = []
+
+    def response_lost(quantity):
+        external_sales.append(quantity)  # Exchange completed the effect.
+        raise TimeoutError("response lost")
+
+    executor = _split_executor(Mock(side_effect=response_lost))
+    executor._sell_with_rebalance_and_wait = Mock(
+        return_value=SellExecutionResult(10, 20, "THE", "USDC", {"orderId": 2})
+    )
+
+    with pytest.raises(TimeoutError, match="response lost"):
+        executor._execute_split_sell(10, 6)
+
+    assert external_sales == [6]
+    executor._sell_with_rebalance_and_wait.assert_not_called()
+    executor.rebalance_fn.assert_not_called()
+
+
+def test_split_uses_executed_first_amount_for_remaining_order():
+    first = SellExecutionResult(
+        6.12, 12.24, "THE", "USDC", {"orderId": 1},
+        fees=(ExchangeFee("BNB", 0.001),),
+    )
+    executor = _split_executor(Mock(return_value=first))
+    executor._sell_with_rebalance_and_wait = Mock(
+        return_value=SellExecutionResult(
+            3.88, 7.76, "THE", "USDC", {"orderId": 2},
+            fees=(ExchangeFee("USDC", 0.01),),
+        )
+    )
+
+    result = executor._execute_split_sell(10, 6.1234)
+
+    executor._sell_with_rebalance_and_wait.assert_called_once_with(pytest.approx(3.88))
+    assert result.sold == 10
+    assert result.received == 20
+    assert result.skip_reason is None
+    assert result.fees == (
+        ExchangeFee("BNB", 0.001),
+        ExchangeFee("USDC", 0.01),
+    )
+
+
+@pytest.mark.parametrize("outcome", ["skip", "timeout", "stop"])
+def test_split_preserves_first_fill_when_remaining_sale_does_not_complete(outcome):
+    first = SellExecutionResult(6, 12, "THE", "USDC", {"orderId": 1})
+    executor = _split_executor(Mock(return_value=first))
+    second = Mock(return_value=SellExecutionResult(
+        0, 0, "THE", "USDC", None, executed=False, skip_reason="expected_topup_not_confirmed",
+    ))
+    if outcome == "timeout":
+        second.side_effect = TimeoutError("credit not received")
+    elif outcome == "stop":
+        executor.scheduler.sleep_stepped.side_effect = lambda **kwargs: executor.stop_event.set()
+    executor._sell_with_rebalance_and_wait = second
+
+    result = executor._execute_split_sell(10, 6)
+
+    assert result.sold == 6
+    assert result.received == 12
+    assert result.raw == {"orderId": 1}
+    assert result.executed is True  # There was a confirmed first fill.
+    assert result.skip_reason is not None  # The overall sale is incomplete.
+    if outcome == "stop":
+        second.assert_not_called()
+
+
+def test_split_does_not_continue_an_incomplete_first_sell():
+    first = SellExecutionResult(3, 6, "THE", "USDC", {"orderId": 1}, skip_reason="partial_fill")
+    executor = _split_executor(Mock(return_value=first))
+    executor._sell_with_rebalance_and_wait = Mock(
+        return_value=SellExecutionResult(4, 8, "THE", "USDC", {"orderId": 2})
+    )
+
+    assert executor._execute_split_sell(10, 6) == first
+    executor._sell_with_rebalance_and_wait.assert_not_called()
 
 
 def test_plan_sell_execution_single_when_balance_is_enough():

@@ -135,7 +135,14 @@ class SpotHedgeActionService:
 
         try:
             hedge_exec = self._execute_exchange_hedge(plan.wallet_paired_balance)
-            if hedge_exec.remaining_quantity <= 0 and not self._is_sell_failure(hedge_exec):
+            if self._is_sell_failure(hedge_exec):
+                return SpotHedgeExecutionResult(
+                    action="hedge",
+                    reason=hedge_exec.reason,
+                    submitted=hedge_exec.submitted,
+                    state="changed",
+                )
+            if hedge_exec.remaining_quantity <= 0:
                 return SpotHedgeExecutionResult(
                     action="hedge",
                     reason="ok",

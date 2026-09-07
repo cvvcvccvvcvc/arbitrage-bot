@@ -15,7 +15,6 @@ htmlcov
 .DS_Store
 .claude
 
-tests
 docs
 artifacts
 runtime
@@ -23,7 +22,6 @@ trade_logs
 binance_logs
 tmp_charts
 infra
-scripts
 
 logs_*.txt
 dep_ratios.jsonl

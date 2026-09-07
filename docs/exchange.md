@@ -34,8 +34,9 @@ paired futures, and available deposit-spot caches.
 - routed pair: `main_pair_price / additional_pair_price`.
 
 For example, `THEBNB` values THE in BNB using `THEUSDT / BNBUSDT`.
-Routed planning includes fees for both legs. Execution passes full first-leg
-proceeds to the second and does not subtract the planned fee again.
+Routed planning includes fees for both legs. Execution uses the confirmed
+first-leg proceeds with the intermediate-balance buffers described below;
+it does not subtract the planner's fee estimate again.
 
 `get_token_price_usd()` is the single USD-price resolver exposed through
 `ExchangeReadPort` and used by the bot, exchange actions, and trade logger.
@@ -87,6 +88,10 @@ fills into `SellExecutionResult`. Callers consume `sold`, `received`, asset
 names, execution status, skip reason, and optional raw responses. They should
 not interpret vendor dictionaries.
 
+For the second routed leg, execution caps the previous fill to the observed
+free intermediate balance after a `0.999` factor and `0.01` absolute buffer.
+Failure to read that balance falls back to the factored planned amount.
+
 ## Reserve-aware sell execution
 
 After the on-chain trade, paired output may not yet be fully available on
@@ -103,19 +108,87 @@ Waiting is stop-aware: two-second polls and a 3,600-second default timeout.
 Arrival is confirmed from balance growth against the pre-transfer balance and
 expected top-up. No confirmed top-up returns a non-executed typed result.
 
-The trade orchestrator treats total `sold <= 0` as action failure and marks
-balances changed.
+The trade orchestrator requires a typed result, a finite positive `sold`,
+`executed=true`, and no `skip_reason`. Otherwise it marks balances changed and
+does not log a completed trade or update the successful-trade gas baseline.
+
+### Incomplete and unknown execution
+
+`BinanceOrderExecutor.execute_market_order()` explicitly requests Binance's
+`FULL` response and reads `executedQty`, `cummulativeQuoteQty`, and every fill's
+`commission`/`commissionAsset`. A request of 10 tokens with 3 filled reports 3,
+never 10. Amounts and commissions must be finite and non-negative; a `FILLED`
+order must have positive executed amounts, and any executed response must carry
+FULL commission details. `OrderFill.completed` is true only for `FILLED`.
+Amounts remain gross fills; confirmed commissions are carried separately as
+typed `ExchangeFee` values.
+
+`BinanceActionService.market_sell()` checks fill assets and stops the route
+after an incomplete leg. If a later leg fails, it preserves the confirmed first
+sale and returns a non-empty `skip_reason`. `SellExecutionResult.received` counts
+only confirmed final deposit-token proceeds; an intermediate USDT fill remains
+in the raw order data. Zero confirmed proceeds after a timeout do not establish
+that no conversion happened remotely. Route results retain commissions from
+every confirmed leg.
+
+`ExchangeSellPlanExecutor._execute_split_sell()` subtracts the first actual fill,
+preserves a later skip/error together with the first confirmed amounts, and
+checks stop before rebalance. A first-order exception propagates without a
+full-amount second attempt. An incomplete first result stops the split too.
+`executed=true` records a confirmed sale, not completion of the whole workflow.
+Completed split results retain commissions from both sells.
+
+The [order](../tests/test_binance_executor.py),
+[route](../tests/test_binance_market_sell_route.py),
+[split](../tests/test_bot_sell_execution_plan.py) and
+[connected trade](../tests/test_trade_workflow.py) regressions check these
+boundaries, including an external effect followed by a lost response.
+
+`BinanceOrderExecutor` now persists `newClientOrderId` and request parameters
+before calling the SDK. A response must match that identity, symbol and side.
+Only a parsed terminal status (`FILLED`, `CANCELED`, `REJECTED`, `EXPIRED` or
+`EXPIRED_IN_MATCH`) clears the reservation. Pending/partial responses, malformed
+fills and uncertain errors retain it across fresh adapters and process restarts.
+The [shared action barrier](architecture.md#durable-action-barrier) then prevents
+other orders, Binance withdrawals and EVM submissions using the same state file.
+
+Binance's [error contract](https://github.com/binance/binance-spot-api-docs/blob/master/errors.md)
+distinguishes API rejection from unknown execution. HTTP 400 with `-1013`, or
+`-2010` without a duplicate-order message, clears this rejected attempt and
+re-raises the error. A duplicate identity, timeout/5xx or another unclassified
+error remains blocked. No replacement order or automatic status inference is
+performed. Recovery uses the recorded identity and the
+[operator procedure](operations.md#unresolved-action-recovery).
+
+`BinanceGateway.withdraw()` similarly persists `withdrawOrderId` before the
+request. Errors and malformed responses retain it. A non-empty exchange
+withdrawal ID confirms acceptance. Ordinary calls clear the submission
+reservation at that boundary; wrapped-native BNB/ETH capital-sync and rebalance
+calls retain it until the RPC owner observes destination credit. The retained
+record blocks a fresh runtime and all monetary adapters if the process dies
+during that wait. After observed credit it is cleared before the wrap
+transaction records its own EVM identity.
 
 ## Capital sync, withdrawals, and hedging
 
 Exchange actions split plan from execution:
 
 - policy sync calculates whether/what to withdraw before submitting it;
-- deposit-token funding calculates the missing USD amount and respects order
-  minimums;
+- deposit-token funding for `THEETH` and `THEBNB` calculates the missing USD
+  amount and buys through available USDT/USDC balances above its order minimum;
 - reserve rebalance calculates the required transfer and available balance;
 - spot hedge calculates whether paired inventory exceeds the strategy
   condition before selling.
+
+The funding path is also the owner for a confirmed residual USDT balance after
+a terminal partial second leg in `THEETH` or `THEBNB`. On the next eligible
+capital sync it replans from remote wallet and exchange balances, buys only the
+remaining deposit-token deficit, then replans the withdrawal. It does not need
+the prior process's in-memory route result.
+
+Policy-sync withdrawals use the configured deadband as their minimum USD
+amount. The legacy reserve-rebalance withdrawal path has a separate fixed rule:
+the planned withdrawal must be strictly greater than USD 500.
 
 Withdrawal destinations and network are configuration-sensitive. Defaulting to
 `MY_ADDRESS` is adapter behavior, but callers must still verify the live Binance
@@ -124,13 +197,33 @@ account, coin, network, and address before enabling actions.
 `withdraw_for_policy_sync()` still exposes a dictionary compatibility result;
 new app code should use explicit plan and execute methods.
 
+Deposit funding may try another quote when preparation finds no usable balance,
+but stops after an order exception or incomplete fill. It reports only confirmed
+amounts and preserves `buy_failed:*` or `order_incomplete`; no confirmation is
+not proof of no execution. Capital sync may replan after a confirmed terminal
+outcome; the shared barrier rejects every subsequent submission while an order
+is unresolved, including a withdrawal attempted by recovery in the same step.
+
+Spot hedge propagates an incomplete route as `sell_failed:*`, preserving the
+confirmed sale. `SpotHedgeActionService` returns `state="changed"` without an
+immediate rebalance/retry after that failure. Ordinary reserve shortage still
+uses the existing bounded rebalance flow.
+
+Runtime P&L values the confirmed commissions in their actual charged assets
+(including BNB) through `get_token_price_usd()`. The planner continues to use
+the configured taker-fee estimate before execution; that estimate is not
+subtracted a second time from confirmed proceeds.
+
 ## Error semantics
 
 - Missing symbol metadata, impossible side selection, unknown sell mode, and
   invalid route configuration are hard errors.
 - A planner skip is an expected result, not an exception.
-- A timed-out or stop-interrupted balance wait raises and is mapped by the
-  calling action workflow.
+- A timed-out or stop-interrupted `ExchangeSellPlanExecutor` balance wait raises
+  and is mapped by the calling trade workflow.
+- The separate spot-hedge recovery wait polls for at most 120 seconds and maps
+  an unconfirmed arrival to `state="changed"`; it has no direct stop-event
+  check beyond its injected interruptible sleep.
 - A failed post-rebalance sell returns `executed=false` with a reason so the
   bot can preserve an unhealthy/changed balance state.
 - Raw Binance errors should gain context at the adapter boundary but must not be

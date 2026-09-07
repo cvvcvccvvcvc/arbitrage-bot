@@ -6,6 +6,7 @@ import time
 
 from loguru import logger
 from web3 import Web3
+from web3.logs import DISCARD
 
 from adapters.chain.evm.tx_sender import EvmTxSender
 from adapters.chain.evm.planner import (
@@ -17,6 +18,64 @@ from app.models.trade_runtime import TradeInfo
 
 
 class RpcTradeExecutor:
+    def _vault_event_for_wallet(self, event_name, receipt):
+        try:
+            decoded = getattr(self.vault_contract.events, event_name)().process_receipt(
+                receipt,
+                errors=DISCARD,
+            )
+        except Exception as error:
+            logger.warning(f"Unable to decode confirmed vault {event_name} event: {error}")
+            return None
+
+        wallet = self.MY_ADDRESS.lower()
+        vault = self.vault_address.lower()
+        matching = [
+            event
+            for event in decoded
+            if str(event.get("address", "")).lower() == vault
+            and str(event["args"].get("sender", "")).lower() == wallet
+            and str(event["args"].get("to", "")).lower() == wallet
+            and not event.get("removed", False)
+        ]
+        if len(matching) > 1:
+            raise RuntimeError(
+                f"Confirmed vault receipt contains multiple matching {event_name} events"
+            )
+        return matching[0] if matching else None
+
+    def _deposit_shares_from_receipt(self, receipt, expected_amount):
+        event = self._vault_event_for_wallet("Deposit", receipt)
+        if event is None:
+            return None
+        amount0 = int(event["args"]["amount0"])
+        amount1 = int(event["args"]["amount1"])
+        expected_amounts = (expected_amount, 0) if self.t0_deposit else (0, expected_amount)
+        if (amount0, amount1) != expected_amounts:
+            raise RuntimeError(
+                "Confirmed vault Deposit event amounts do not match the submitted deposit"
+            )
+        shares = int(event["args"]["shares"])
+        if shares <= 0:
+            raise RuntimeError("Confirmed vault Deposit event returned non-positive shares")
+        return shares
+
+    def _withdraw_amounts_from_receipt(self, receipt, expected_shares):
+        event = self._vault_event_for_wallet("Withdraw", receipt)
+        if event is None:
+            return None
+
+        withdrawn_shares = int(event["args"]["shares"])
+        if withdrawn_shares != expected_shares:
+            raise RuntimeError(
+                "Confirmed vault Withdraw event shares do not match the submitted withdrawal"
+            )
+        amount0 = int(event["args"]["amount0"])
+        amount1 = int(event["args"]["amount1"])
+        if self.t0_deposit:
+            return amount0, amount1
+        return amount1, amount0
+
     def _deposit(self, amount_with_decimals):
         if self.t0_deposit:
             func = self.vault_contract.functions.deposit(
@@ -60,9 +119,18 @@ class RpcTradeExecutor:
             deposit_token_decimals=self.deposit_token_decimals,
         )
         deposit_receipt = self._deposit(deposit_token_amount_with_decimals)
-        time.sleep(4)
 
-        lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
+        lp_balance_with_decimals = self._deposit_shares_from_receipt(
+            deposit_receipt,
+            deposit_token_amount_with_decimals,
+        )
+        receipt_event_path = lp_balance_with_decimals is not None
+        if not receipt_event_path:
+            logger.warning(
+                "Confirmed deposit receipt has no matching Deposit event; "
+                "falling back to LP balance checks"
+            )
+            lp_balance_with_decimals = self.lp_contract.functions.balanceOf(self.MY_ADDRESS).call()
         if lp_balance_with_decimals <= 0:
             logger.warning("LP balance is zero after deposit. Let's wait a bit more.")
             for i in range(5):
@@ -77,20 +145,35 @@ class RpcTradeExecutor:
                 "Aborting trade to avoid zero-withdraw flow."
             )
 
-        balance_deposit_before = self.get_balance("deposit")  # decimals included
-        balance_paired_before = self.get_balance("paired")
+        balance_deposit_before = None
+        balance_paired_before = None
+        if not receipt_event_path:
+            balance_deposit_before = self.get_balance("deposit")  # decimals included
+            balance_paired_before = self.get_balance("paired")
         withdraw_receipt = self._withdraw(lp_balance_with_decimals)
-        tokens_get = self.fetch_output(withdraw_receipt)
-        event_deposit_returned = tokens_get.get(self.deposit_token_adress, 0)
-        event_paired_returned = tokens_get.get(self.paired_token_adress, 0)
+        withdraw_amounts = self._withdraw_amounts_from_receipt(
+            withdraw_receipt,
+            lp_balance_with_decimals,
+        )
+        if withdraw_amounts is None:
+            tokens_get = self.fetch_output(withdraw_receipt)
+            event_deposit_returned = tokens_get.get(self.deposit_token_adress, 0)
+            event_paired_returned = tokens_get.get(self.paired_token_adress, 0)
+        else:
+            event_deposit_returned, event_paired_returned = withdraw_amounts
         resolution = resolve_withdraw_amounts(
             event_deposit_returned_with_decimals=event_deposit_returned,
             event_paired_returned_with_decimals=event_paired_returned,
-            balance_deposit_before_with_decimals=balance_deposit_before,
-            balance_paired_before_with_decimals=balance_paired_before,
-            balance_deposit_after_with_decimals=balance_deposit_before,
-            balance_paired_after_with_decimals=balance_paired_before,
+            balance_deposit_before_with_decimals=balance_deposit_before or 0,
+            balance_paired_before_with_decimals=balance_paired_before or 0,
+            balance_deposit_after_with_decimals=balance_deposit_before or 0,
+            balance_paired_after_with_decimals=balance_paired_before or 0,
         )
+        if resolution.source == "none" and receipt_event_path:
+            raise RuntimeError(
+                "Unable to resolve withdraw outputs from the confirmed receipt events. "
+                "Aborting trade for inventory recovery."
+            )
         if resolution.source == "none":
             logger.warning("Withdraw returned zero by events. Waiting for real balance update...")
             for i in range(5):
@@ -150,6 +233,7 @@ class RpcTradeExecutor:
             private_key=self.PRIVATE_KEY,
             sender_address=self.MY_ADDRESS,
             chain_id=getattr(self, "CHAIN_ID", 0),
+            action_guard=getattr(self, "action_guard", None),
         )
 
     def _get_tx_sender(self):
@@ -158,19 +242,15 @@ class RpcTradeExecutor:
             self.tx_sender = self._create_tx_sender()
         return self.tx_sender
 
-    def wait_for_inclusion(self, tx_hash, timeout=600, poll=2):
+    def wait_for_inclusion(self, tx_hash, timeout=600, poll=0.5):
         return self._get_tx_sender().wait_for_inclusion(
             tx_hash,
             timeout=timeout,
             poll=poll,
         )
 
-    def _send_with_nonce_retry(self, tx, max_retries=3, retry_delay=2):
-        return self._get_tx_sender().send_with_nonce_retry(
-            tx,
-            max_retries=max_retries,
-            retry_delay=retry_delay,
-        )
+    def _send_with_nonce_retry(self, tx):
+        return self._get_tx_sender().send_with_nonce_retry(tx)
 
     def _build_sign_send(self, func_tx, *, tx_overrides=None):
         return self._get_tx_sender().build_sign_send(

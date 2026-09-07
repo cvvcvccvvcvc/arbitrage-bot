@@ -24,7 +24,7 @@ class TestSendWithNonceRetry(unittest.TestCase):
     def test_normal_send_succeeds(self):
         """send_raw_transaction succeeds on first try — no retry needed."""
         expected_hash = b"\xaa" * 32
-        self.client.w3.eth.account.sign_transaction.return_value = MockSigned()
+        self.client.w3.eth.account.sign_transaction.return_value = MockSigned(hash_val=expected_hash)
         self.client.w3.eth.send_raw_transaction.return_value = expected_hash
 
         tx = {"nonce": 5, "gas": 100000}
@@ -74,29 +74,22 @@ class TestSendWithNonceRetry(unittest.TestCase):
         self.assertEqual(self.client.w3.eth.send_raw_transaction.call_count, 1)
         self.client.w3.eth.get_transaction.assert_called_once_with(signed.hash)
 
-    def test_nonce_error_tx_not_in_mempool_retries(self):
-        """Nonce error and TX is NOT in mempool — retry with new nonce."""
+    def test_nonce_error_tx_not_visible_requires_reconciliation(self):
+        """An unavailable lookup cannot authorize another monetary effect."""
         signed = MockSigned(hash_val=b"\xee" * 32)
-        expected_hash = b"\xff" * 32
         self.client.w3.eth.account.sign_transaction.return_value = signed
-
-        # First call: nonce error. Second call: success.
-        self.client.w3.eth.send_raw_transaction.side_effect = [
-            Exception("nonce too low"),
-            expected_hash,
-        ]
-        # TX not in mempool
+        self.client.w3.eth.send_raw_transaction.side_effect = Exception("nonce too low")
+        # The queried provider cannot establish whether this TX was accepted.
         self.client.w3.eth.get_transaction.side_effect = Exception("tx not found")
         self.client.w3.eth.get_transaction_count.return_value = 6
 
         tx = {"nonce": 5, "gas": 100000}
-        result = self.client._send_with_nonce_retry(tx)
+        with self.assertRaisesRegex(RuntimeError, "unresolved"):
+            self.client._send_with_nonce_retry(tx)
 
-        self.assertEqual(result, expected_hash)
-        # 2 send attempts
-        self.assertEqual(self.client.w3.eth.send_raw_transaction.call_count, 2)
-        # Nonce was updated
-        self.assertEqual(tx["nonce"], 6)
+        self.client.w3.eth.send_raw_transaction.assert_called_once()
+        self.client.w3.eth.get_transaction_count.assert_not_called()
+        self.assertEqual(tx["nonce"], 5)
 
     def test_non_nonce_error_raises(self):
         """Non-nonce errors are raised immediately, no retry."""

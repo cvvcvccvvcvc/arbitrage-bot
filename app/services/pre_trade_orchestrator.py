@@ -49,15 +49,24 @@ class PreTradeOrchestrator:
     def run(self) -> PreTradeOrchestrationResult:
         balance_state = self.get_balance_state_fn()
 
+        if balance_state is None or balance_state == "changed":
+            balance_state = self.reset_state_fn()
+            self.set_balance_state_fn(balance_state)
+            if balance_state != "ok":
+                logger.warning(
+                    f"Pre-trade recovery is incomplete (state={balance_state}); "
+                    "skipping new trade"
+                )
+                return PreTradeOrchestrationResult(
+                    should_stop=True,
+                    balance_state=balance_state,
+                )
+
         if self.run_volatility_gate_fn():
             return PreTradeOrchestrationResult(
                 should_stop=True,
                 balance_state=balance_state,
             )
-
-        if balance_state is None or balance_state == "changed":
-            balance_state = self.reset_state_fn()
-            self.set_balance_state_fn(balance_state)
 
         deposit_ratio = self.get_current_deposit_ratio_fn()
         ratio_decision = plan_deposit_ratio_guard(

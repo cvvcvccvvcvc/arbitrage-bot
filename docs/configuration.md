@@ -10,8 +10,9 @@ runtime defaults.
 `configs/params_{pair}.json`, injects
 `log_dir_path=trade_logs/trades_{pair}.csv`, and constructs `BotConfig`.
 
-Missing or unknown fields fail startup. Type annotations are not runtime schema
-validation, so review JSON value types and units.
+Missing required fields and unknown fields fail startup. Fields with dataclass
+defaults may be omitted. Type annotations are not runtime schema validation, so
+review JSON value types and units.
 
 `pair` is case-sensitive on a case-sensitive filesystem. The tracked names are
 `AVNTUSDC`, `SUSDC`, `THEBNB`, `THEETH`, `THEUSDC`, and `THEUSDT`.
@@ -26,15 +27,37 @@ validation, so review JSON value types and units.
 | `BINANCE_API_KEY` | yes for live runtime | Binance reads and actions |
 | `BINANCE_API_SECRET` | yes for live runtime | Binance authentication |
 | `PRIVATE_KEY` | yes for on-chain actions | signs EVM transactions; must correspond to `MY_ADDRESS` |
+| `ACTION_STATE_PATH` | yes | absolute persistent pending-action path, shared by all bots using the same funds; its parent directory must exist |
 | `BSC_RPC` | for BSC pairs | RPC endpoint selected from `network` |
 | `SONIC_RPC` | for Sonic pairs | RPC endpoint selected from `network` |
 | `BASE_RPC` | for Base pairs | RPC endpoint selected from `network` |
+| `{network}_RPC_FALLBACKS` | no | comma-separated backup endpoints tried after a bounded transport failure |
+| `RPC_HTTP_CONNECT_TIMEOUT_SEC` | no, default `2` | per-endpoint HTTP connect timeout |
+| `RPC_HTTP_READ_TIMEOUT_SEC` | no, default `3` | per-endpoint HTTP response timeout |
+| `RPC_HEDGE_DELAY_SEC` | no, default `0.1` | start the next RPC endpoint if the active one has not answered yet |
+| `RPC_SLOW_REQUEST_SEC` | no, default `2` | warning threshold for successful RPC calls |
 | `CAPITAL_TARGETS_PATH` | no | overrides `/shared/capital_targets.json` |
 | `DEPOSIT_RATIO_CHECKS_PATH` | no | overrides `/shared/deposit_ratio_checks.jsonl` |
 
 The RPC variable name is derived exactly as `{network}_RPC`. Tracked
 configurations use uppercase network names, so the variables above are also
 uppercase.
+
+RPC endpoints are checked against the pair's `CHAIN_ID` before first use. The
+transport performs one HTTP attempt per endpoint. If the active endpoint has
+not answered by `RPC_HEDGE_DELAY_SEC`, the next endpoint starts in parallel
+and the first response wins; the winner becomes the active endpoint. Immutable
+`eth_chainId` and client-version responses are cached. JSON-RPC errors such as
+contract reverts are returned to the caller and do not trigger another attempt.
+For `eth_sendRawTransaction`, a hedge may submit the exact same signed bytes to
+the next endpoint; its transaction hash, nonce, and durable action identity
+remain unchanged.
+
+The action-state path is validated by `FileActionGuard`; there is no ephemeral
+default or bypass flag. Missing configuration or unavailable storage prevents
+submission. Use a local persistent filesystem with POSIX file locks; configure
+the mounts and recovery procedure in
+[operations](operations.md#unresolved-action-recovery).
 
 ### Operator utilities
 
@@ -54,7 +77,10 @@ capitalization because changing them is an interface migration.
 | `test_deposit_token_amount` | deposit-token units | fixed amount used for storage-slot discovery, simulation, and the wallet-minimum guard |
 | `discrepancy_global_threshold` | percentage points | minimum signed net Binance-vs-pool discrepancy; comparison is strict `>` |
 | `min_expected_pnl` | USD | minimum scaled PnL after the last gas baseline; comparison is `>=` |
-| `enable_action_execution` | boolean, default `false` | when false, accepted plans are logged but no trade action begins |
+| `enable_action_execution` | boolean, default `false` | gates the main vault `deposit -> withdraw -> sell` action after plan acceptance |
+
+This flag is not a global read-only mode. Capital sync and pre-trade recovery
+run before the main-entry gate and may still move funds.
 
 The planner scales simulated PnL to current wallet balance. If
 `deposit_token_amount` is a fixed number instead of `"full"`, plan notional and
@@ -71,8 +97,8 @@ be reviewed before introducing fixed-amount configurations.
 
 `no_wait` is not a configuration value; it maps to a fixed two-second minimum
 delay. Capital sync has a fixed 1,200-second minimum interval in `app/bot.py`
-unless a policy update triggers it immediately. The deposit-ratio rejection
-sleep is fixed at 3,600 seconds.
+unless a policy update detected during the current step triggers it. The
+deposit-ratio rejection sleep is fixed at 3,600 seconds.
 
 ### Entry guards and market data
 
@@ -119,11 +145,16 @@ direct.
 | `vault_abi_path` | repository path | vault ABI JSON |
 | `token_abi_path` | repository path | ERC-20 ABI JSON |
 | `pool_abi_path` | repository path | pool ABI JSON expected to expose `globalState()` |
-| `deposit_token_decimals` | integer | decimal precision used for base-unit conversion |
-| `paired_token_decimals` | integer | decimal precision used for base-unit conversion |
+| `deposit_token_decimals` | integer | required declared precision for review/compatibility; runtime queries the token contract |
+| `paired_token_decimals` | integer | required declared precision for review/compatibility; runtime queries the token contract |
 
 `RpcReadService.get_price()` currently interprets `globalState()[0]`; supplying
 an ABI for a pool with only Uniswap-style `slot0()` is not supported.
+
+`rpcClient` calls `decimals()` on the deployed deposit, paired, and LP
+contracts and uses those values for conversions. The loader does not compare
+the JSON declarations with the returned values, so a mismatch is an operator
+configuration error even though runtime conversion follows the contracts.
 
 ### Accounts and transfer destinations
 
@@ -161,8 +192,8 @@ value, then changes whenever the external policy contains a different value.
 | `enable_deposit_ratio_check_logging` | boolean, default `true` | append pre-trade ratio observations to shared JSONL |
 | `log_dir_path` | injected string | generated by the loader; do not maintain it in pair JSON |
 
-The current pair files omit both logging flags, so trade CSV is off and
-deposit-ratio JSONL is on through defaults.
+The tracked pair files explicitly enable deposit-ratio JSONL and omit the trade
+CSV flag, so trade CSV remains off through its default.
 
 ### Removed legacy fields
 
@@ -192,9 +223,11 @@ Before a live start:
    records;
 3. confirm token decimals and Binance symbol/filter compatibility;
 4. set `enable_action_execution=false` for the diagnostic start;
-5. validate RPC/Binance reads and inspect the selected capital target;
-6. confirm shared paths are mounted and writable;
-7. re-enable actions only as an explicit deployment change.
+5. use non-production authority or otherwise prevent capital sync and recovery
+   from moving funds; the flag in step 4 disables only the main vault trade;
+6. validate RPC/Binance reads and inspect the selected capital target;
+7. confirm shared paths are mounted and writable;
+8. re-enable actions only as an explicit deployment change.
 
 Changing a tracked pair file changes live behavior and should receive the same
 review as code. See [Server operations](operations.md) for the complete

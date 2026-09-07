@@ -88,44 +88,64 @@ class BinanceActionService:
         )
 
         deal_results: list[OrderFill] = []
-        for leg in route_plan.legs:
+        skip_reason = None
+        for leg_number, leg in enumerate(route_plan.legs, start=1):
             leg_amount = self._resolve_sell_route_leg_amount(
                 leg=leg,
                 input_quantity=quantity,
                 deal_results=deal_results,
             )
 
-            deal_result = self.deal_on_binance(
-                symbol=leg.symbol,
-                quantity=leg_amount,
-                asset_to_sell=leg.asset_to_sell,
-            )
+            try:
+                deal_result = self.deal_on_binance(
+                    symbol=leg.symbol,
+                    quantity=leg_amount,
+                    asset_to_sell=leg.asset_to_sell,
+                )
+                if not isinstance(deal_result, OrderFill):
+                    raise TypeError("deal_on_binance must return OrderFill")
+                expected_received_asset = (
+                    route_plan.legs[leg_number].asset_to_sell
+                    if leg_number < len(route_plan.legs)
+                    else self.deposit_token_name
+                )
+                if (
+                    deal_result.sold_asset != leg.asset_to_sell
+                    or deal_result.received_asset != expected_received_asset
+                ):
+                    raise ValueError(f"Route leg {leg_number} returned mismatched fill assets")
+            except Exception as error:
+                if not deal_results:
+                    raise
+                # Preserve the confirmed first fill. The failed request may
+                # still have executed, so do not submit another route leg.
+                skip_reason = f"route_leg_{leg_number}_failed:{error}"
+                logger.warning(skip_reason)
+                break
             deal_results.append(deal_result)
             logger.info(
                 f"Продал на бинансе {deal_result.sold:.4f} {deal_result.sold_asset} "
                 f"за {deal_result.received:.4f} {deal_result.received_asset}"
             )
-
-        if len(deal_results) == 1:
-            leg = deal_results[0]
-            return SellExecutionResult(
-                sold=leg.sold,
-                received=leg.received,
-                sold_asset=leg.sold_asset,
-                received_asset=leg.received_asset,
-                raw=leg.raw,
-                raw1=None,
-            )
+            if not deal_result.completed:
+                skip_reason = f"route_leg_{leg_number}_incomplete"
+                break
 
         first_leg = deal_results[0]
         last_leg = deal_results[-1]
+        # Intermediate proceeds are retained in raw; only confirmed proceeds
+        # in the final deposit asset may be added to a split sale's total.
+        received = last_leg.received if last_leg.received_asset == self.deposit_token_name else 0.0
         return SellExecutionResult(
             sold=first_leg.sold,
-            received=last_leg.received,
+            received=received,
             sold_asset=self.paired_token_name,
-            received_asset=last_leg.received_asset,
+            received_asset=self.deposit_token_name,
             raw=first_leg.raw,
-            raw1=last_leg.raw,
+            raw1=last_leg.raw if len(deal_results) > 1 else None,
+            executed=first_leg.sold > 0,
+            skip_reason=skip_reason,
+            fees=tuple(fee for result in deal_results for fee in result.fees),
         )
 
     def deal_on_exchange(self, symbol, quantity, asset_to_sell) -> OrderFill:
@@ -195,6 +215,7 @@ class BinanceActionService:
         total_received = 0.0
         raw_orders = []
         used_quotes = []
+        funding_failure = None
 
         for quote_asset in self.POLICY_SYNC_FUNDING_QUOTES:
             if remaining_usd < min_order:
@@ -232,18 +253,22 @@ class BinanceActionService:
                 logger.warning(
                     f"[Capital Sync] Failed to buy {deposit_token} via {symbol}: {e}"
                 )
-                continue
+                funding_failure = f"buy_failed:{e}"
+                break
 
             total_spent += float(fill.sold)
             total_received += float(fill.received)
             raw_orders.append(fill.raw)
             used_quotes.append(quote_asset)
             remaining_usd = max(Decimal("0"), remaining_usd - Decimal(str(fill.sold)))
+            if not fill.completed:
+                funding_failure = "order_incomplete"
+                break
 
         if total_spent <= 0:
             return DepositFundingExecutionResult(
                 action="skip",
-                reason="insufficient_quote_balance",
+                reason=funding_failure or "insufficient_quote_balance",
                 submitted=False,
                 token_amount=0.0,
                 usd_amount=0.0,
@@ -251,7 +276,7 @@ class BinanceActionService:
 
         return DepositFundingExecutionResult(
             action="buy",
-            reason="ok",
+            reason=funding_failure or "ok",
             submitted=True,
             token_amount=total_received,
             usd_amount=total_spent,
@@ -259,13 +284,24 @@ class BinanceActionService:
             raw=raw_orders,
         )
 
-    def withdraw_asset(self, coin, amount, address=None, network=None):
+    def withdraw_asset(
+        self,
+        coin,
+        amount,
+        address=None,
+        network=None,
+        retain_until_destination=False,
+    ):
         return self.gateway.withdraw(
             coin=coin,
             address=address or self.MY_ADDRESS,
             amount=amount,
             network=network or self.network,
+            retain_until_destination=retain_until_destination,
         )
+
+    def confirm_withdrawal_action(self, operation_id):
+        self.gateway.confirm_withdrawal(operation_id)
 
     def plan_rebalance_withdraw(
         self,
@@ -313,6 +349,7 @@ class BinanceActionService:
         *,
         deposit_or_paired,
         decision: RebalanceWithdrawDecision,
+        retain_until_destination=False,
     ) -> RebalanceWithdrawExecutionResult:
         token_name = self.deposit_token_name if deposit_or_paired == "deposit" else self.paired_token_name
 
@@ -338,6 +375,7 @@ class BinanceActionService:
             raw = self.withdraw_asset(
                 coin=token_name,
                 amount=decision.token_amount,
+                retain_until_destination=retain_until_destination,
             )
             return RebalanceWithdrawExecutionResult(
                 action="withdraw",
@@ -363,6 +401,7 @@ class BinanceActionService:
         deposit_or_paired,
         wallet_balance,
         max_deposit_amnt=None,
+        retain_until_destination=False,
     ) -> RebalanceWithdrawExecutionResult:
         decision = self.plan_rebalance_withdraw(
             deposit_or_paired=deposit_or_paired,
@@ -372,6 +411,7 @@ class BinanceActionService:
         return self.execute_rebalance_withdraw(
             deposit_or_paired=deposit_or_paired,
             decision=decision,
+            retain_until_destination=retain_until_destination,
         )
 
     def withdraw_token_from_binance(
@@ -427,7 +467,11 @@ class BinanceActionService:
             precision=6,
         )
 
-    def execute_policy_sync_withdraw(self, decision: WithdrawDecision) -> dict:
+    def execute_policy_sync_withdraw(
+        self,
+        decision: WithdrawDecision,
+        retain_until_destination=False,
+    ) -> dict:
         if decision.action != "withdraw":
             return {
                 "action": decision.action,
@@ -443,15 +487,17 @@ class BinanceActionService:
                 f"[Capital Sync] Withdraw {token_amount:.6f} {self.deposit_token_name} "
                 f"(~${usd_amount:.2f}) from Binance"
             )
-            self.withdraw_asset(
+            raw = self.withdraw_asset(
                 coin=self.deposit_token_name,
                 amount=token_amount,
+                retain_until_destination=retain_until_destination,
             )
             return {
                 "action": decision.action,
                 "reason": decision.reason,
                 "token_amount": token_amount,
                 "usd_amount": usd_amount,
+                "raw": raw,
             }
         except Exception as e:
             logger.warning(f"[Capital Sync] Withdraw failed: {e}")
@@ -460,6 +506,7 @@ class BinanceActionService:
                 "reason": f"withdraw_failed:{e}",
                 "token_amount": token_amount,
                 "usd_amount": usd_amount,
+                "raw": None,
             }
 
     def withdraw_for_policy_sync(
@@ -569,12 +616,16 @@ class BinanceActionService:
         try:
             sell_result = self.market_sell(quantity=sell_now)
             remaining_quantity = max(decision.quantity - float(sell_result.sold), 0.0)
+            if sell_result.skip_reason or not sell_result.executed:
+                reason = f"sell_failed:{sell_result.skip_reason or 'sell_not_executed'}"
+            else:
+                reason = "ok" if remaining_quantity <= 0 else "partial_spot_only"
             return SpotHedgeSellExecutionResult(
                 action="sell",
-                reason="ok" if remaining_quantity <= 0 else "partial_spot_only",
+                reason=reason,
                 quantity=decision.quantity,
                 notional_usd=decision.notional_usd,
-                submitted=True,
+                submitted=sell_result.executed,
                 remaining_quantity=remaining_quantity,
                 sell_result=sell_result,
             )

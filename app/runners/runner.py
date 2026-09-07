@@ -9,6 +9,7 @@ from adapters.market_data.binance_price_stream import BinancePriceStream
 from adapters.market_data.volatility_service import VolatilityService
 from app.services.loop_scheduler import LoopScheduler
 from adapters.observability.TradeLogger import TradeLogger
+from adapters.persistence.action_guard import FileActionGuard
 
 def install_signal_handlers(bot):
     def _handler(signum, frame):
@@ -19,6 +20,8 @@ def install_signal_handlers(bot):
 
 def run_bot():
     config = load_bot_config()
+    action_guard = FileActionGuard.from_env()
+    action_guard.ensure_clear()
     price_window = PriceWindow(maxlen=5000)
 
     price_stream = BinancePriceStream(
@@ -27,8 +30,8 @@ def run_bot():
     )
     vol_service = VolatilityService(price_window=price_window)
     scheduler = LoopScheduler(config=config)
-    cex = ExchangeTradingService(config=config)
-    rpc = rpcClient(config=config)
+    cex = ExchangeTradingService(config=config, action_guard=action_guard)
+    rpc = rpcClient(config=config, action_guard=action_guard)
     trade_logger = TradeLogger(cex, rpc, config)
 
     bot = ArbBot(
@@ -38,7 +41,8 @@ def run_bot():
         price_stream=price_stream,
         vol_service=vol_service,
         TradeLogger=trade_logger,
-        scheduler=scheduler
+        scheduler=scheduler,
+        action_guard=action_guard,
     )
 
     install_signal_handlers(bot)

@@ -93,6 +93,16 @@ def test_execute_deposit_to_binance_paired_uses_fresh_price_not_stale_cache():
     assert calls[-1] == ("transfer", "0xdeposit", 3 * 10**18)
 
 
+def test_transferable_native_paired_balance_matches_transfer_reserve_policy():
+    rpc, _ = _make_rpc_for_wallet_transfer()
+    rpc.is_wrapped_native_paired_token = lambda: True
+    rpc.get_native_gas_balance = lambda: 110 * 10**18
+
+    amount = rpc.get_transferable_native_paired_balance(0.03)
+
+    assert amount == pytest.approx(10.0)
+
+
 def test_execute_deposit_to_binance_non_stable_requires_deposit_price_usd():
     rpc, calls = _make_rpc_for_wallet_transfer()
     rpc.deposit_token_name = "ETH"

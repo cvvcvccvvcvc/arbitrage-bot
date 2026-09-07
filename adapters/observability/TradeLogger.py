@@ -2,10 +2,12 @@ import time
 import datetime
 import os
 import csv
+import json
+import math
 from loguru import logger
 
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
-from domain.models.exchange import SellExecutionResult
+from domain.models.exchange import ExchangeFee, SellExecutionResult
 
 class TradeLogger:
     
@@ -20,23 +22,52 @@ class TradeLogger:
             getattr(config, "enable_trade_csv_logging", False)
         )
         self.last_gas_total_cost = 0
+        self.last_exchange_fee_usd = 0
+        self.last_pnl_after_costs = 0
 
     @staticmethod
-    def _extract_sell_order_values(sell_order) -> tuple[float, float, dict | None]:
+    def _extract_sell_order_values(
+        sell_order,
+    ) -> tuple[float, float, dict | None, tuple[ExchangeFee, ...]]:
         if isinstance(sell_order, SellExecutionResult):
-            return float(sell_order.sold), float(sell_order.received), sell_order.raw
+            return (
+                float(sell_order.sold),
+                float(sell_order.received),
+                sell_order.raw,
+                sell_order.fees,
+            )
 
         if isinstance(sell_order, dict):
             return (
                 float(sell_order.get('sold', 0.0)),
                 float(sell_order.get('received', 0.0)),
                 sell_order.get('raw'),
+                (),
             )
 
         sold = float(getattr(sell_order, "sold"))
         received = float(getattr(sell_order, "received"))
         raw = getattr(sell_order, "raw", None)
-        return sold, received, raw
+        fees = tuple(getattr(sell_order, "fees", ()))
+        return sold, received, raw, fees
+
+    @staticmethod
+    def _aggregate_exchange_fees(
+        fees: tuple[ExchangeFee, ...],
+    ) -> dict[str, float]:
+        totals: dict[str, float] = {}
+        for fee in fees:
+            amount = float(fee.amount)
+            if not fee.asset or not math.isfinite(amount) or amount < 0:
+                raise ValueError("Exchange fee must have a valid asset and non-negative amount")
+            totals[fee.asset] = totals.get(fee.asset, 0.0) + amount
+        return totals
+
+    def _exchange_fee_usd(self, fee_totals: dict[str, float]) -> float:
+        return sum(
+            amount * self.binanceClient.get_token_price_usd(asset)
+            for asset, amount in fee_totals.items()
+        )
 
     @staticmethod
     def _extract_receipt_gas(receipt) -> tuple[float, float]:
@@ -90,7 +121,12 @@ class TradeLogger:
             expected_discrepancy_pct: Expected discrepancy before trade
         """
         # deposit_amount - no decimals
-        sell_paired_binance, get_deposit_binance, raw_order = self._extract_sell_order_values(sell_order)
+        (
+            sell_paired_binance,
+            get_deposit_binance,
+            raw_order,
+            exchange_fees,
+        ) = self._extract_sell_order_values(sell_order)
         get_deposit_wallet = float(trade_info.deposit_returned) / 10**self.rpcClient.deposit_token_decimals
         get_paired_wallet = float(trade_info.paired_returned) / 10**self.rpcClient.paired_token_decimals
         realized_buy_price = float(trade_info.realized_price)
@@ -149,6 +185,23 @@ class TradeLogger:
         pnl_pct = (pnl_usd / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
         pnl_with_gas = pnl_usd - gas_total_cost  # both in USD now
         PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
+        exchange_fee_totals = self._aggregate_exchange_fees(exchange_fees)
+        exchange_fee_usd = self._exchange_fee_usd(exchange_fee_totals)
+        pnl_after_costs = pnl_with_gas - exchange_fee_usd
+        pnl_after_costs_pct = (
+            pnl_after_costs / total_value_in_bot_usd * 100
+            if total_value_in_bot_usd > 0
+            else 0.0
+        )
+        self.last_exchange_fee_usd = exchange_fee_usd
+        self.last_pnl_after_costs = pnl_after_costs
+        exchange_fees_json = json.dumps(
+            [
+                {"asset": asset, "amount": amount}
+                for asset, amount in sorted(exchange_fee_totals.items())
+            ],
+            separators=(",", ":"),
+        )
 
         ts = raw_order.get("transactTime", int(time.time())) if isinstance(raw_order, dict) else int(time.time())
         if ts > 1e12:
@@ -160,14 +213,23 @@ class TradeLogger:
             sell_paired_binance, get_deposit_binance, realized_sell_price, expected_discrepancy_pct,
             realized_discrepancy_pct, deposit_left, paired_left, total_value_left, gas_total_cost,
             pnl_usd, pnl_pct, pnl_with_gas, PnL_with_gas_pct,
-            volatility, twap
+            volatility, twap, exchange_fee_usd, pnl_after_costs,
+            pnl_after_costs_pct, exchange_fees_json
         ]
 
         no_wait = False
-        if pnl_with_gas < 0:
-            logger.warning(f"Сделка с убытком! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}")
+        if pnl_after_costs < 0:
+            logger.warning(
+                f"Сделка с убытком! P&L {pnl_usd:.3f}$, после газа {pnl_with_gas:.3f}$, "
+                f"комиссия Binance {exchange_fee_usd:.3f}$, итог {pnl_after_costs:.3f}$, "
+                f"реализованное расхождение {realized_discrepancy_pct:.2f}"
+            )
         else:
-            logger.success(f"Прибыльная сделка! P&L {pnl_usd:.3f}$ (с газом {pnl_with_gas:.3f}$), реализованное расхождение {realized_discrepancy_pct:.2f}")
+            logger.success(
+                f"Прибыльная сделка! P&L {pnl_usd:.3f}$, после газа {pnl_with_gas:.3f}$, "
+                f"комиссия Binance {exchange_fee_usd:.3f}$, итог {pnl_after_costs:.3f}$, "
+                f"реализованное расхождение {realized_discrepancy_pct:.2f}"
+            )
             no_wait = True
         return trade_details, no_wait
     
@@ -193,7 +255,8 @@ class TradeLogger:
                         'sell_paired_binance', 'get_deposit_binance', 'realized_sell_price', 'expected_discrepancy_pct',
                         'realized_discrepancy_pct', 'deposit_left', 'paired_left', 'total_value_left', 'gas_total_cost',
                         'pnl', 'pnl_pct', 'pnl_with_gas', 'PnL_with_gas_pct',
-                        'volatility', 'twap'
+                        'volatility', 'twap', 'exchange_fee_usd', 'pnl_after_costs',
+                        'pnl_after_costs_pct', 'exchange_fees'
                     ])
                 writer.writerow(trade_details)
         except IOError as e:

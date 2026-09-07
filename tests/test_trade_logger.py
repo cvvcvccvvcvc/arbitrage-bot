@@ -4,7 +4,7 @@ import pytest
 
 from adapters.observability.TradeLogger import TradeLogger
 from adapters.exchange.binance.binance_read_service import BinanceReadService
-from domain.models.exchange import SellExecutionResult
+from domain.models.exchange import ExchangeFee, SellExecutionResult
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 
 
@@ -77,7 +77,7 @@ def test_prepare_data_does_not_crash_when_gas_price_fields_are_missing():
         balance_snapshot=_snapshot(),
     )
 
-    assert len(trade_details) == 20
+    assert len(trade_details) == 24
     assert logger.last_gas_total_cost == pytest.approx(0.0)
     assert no_wait is True
 
@@ -106,6 +106,36 @@ def test_prepare_data_calculates_gas_cost_from_receipts():
     # (100k * 2 gwei * 2 tx) / 1e18 = 0.0004 gas token; * $300 = $0.12
     assert logger.last_gas_total_cost == pytest.approx(0.12)
     assert trade_details[13] == pytest.approx(0.12)
+
+
+def test_prepare_data_subtracts_actual_binance_commissions_from_net_pnl():
+    logger = _make_logger(gas_price_usd=300.0)
+    sell_order = SellExecutionResult(
+        sold=10.0,
+        received=100.0,
+        sold_asset="THE",
+        received_asset="USDT",
+        raw=None,
+        fees=(ExchangeFee("BNB", 0.001), ExchangeFee("USDT", 0.05)),
+    )
+
+    trade_details, no_wait = logger.prepare_data(
+        deposit_amount=1000.0,
+        sell_order=sell_order,
+        trade_info=_trade_info(gas_receipt={"gasUsed": 0, "gasPrice": 0}),
+        expected_discrepancy_pct=0.0,
+        balance_snapshot=_snapshot(),
+    )
+
+    assert trade_details[20] == pytest.approx(0.35)
+    assert trade_details[21] == pytest.approx(-0.35)
+    assert trade_details[22] < 0
+    assert trade_details[23] == (
+        '[{"asset":"BNB","amount":0.001},{"asset":"USDT","amount":0.05}]'
+    )
+    assert logger.last_exchange_fee_usd == pytest.approx(0.35)
+    assert logger.last_pnl_after_costs == pytest.approx(-0.35)
+    assert no_wait is False
 
 
 def test_prepare_data_requires_balance_snapshot():

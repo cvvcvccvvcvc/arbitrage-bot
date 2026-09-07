@@ -3,11 +3,13 @@ Trade execution orchestration service.
 """
 
 from dataclasses import dataclass
+import math
 from typing import Callable, Literal
 
 from loguru import logger
 
 from domain.planners.trade_execution import plan_trade_amount
+from domain.models.exchange import SellExecutionResult
 
 
 @dataclass(frozen=True)
@@ -71,10 +73,17 @@ class TradeExecutionOrchestrator:
                 "Invariant violation: paired_returned cannot be negative, "
                 f"got {trade_info.paired_returned}"
             )
-            sold_amount = float(getattr(trade_result, "sold", 0.0) or 0.0)
-            if sold_amount <= 0:
+            if not isinstance(trade_result, SellExecutionResult):
+                raise TypeError("Trade execution must return SellExecutionResult")
+            sold_amount = float(trade_result.sold)
+            if (
+                not math.isfinite(sold_amount)
+                or sold_amount <= 0
+                or not trade_result.executed
+                or trade_result.skip_reason
+            ):
                 skip_reason = str(
-                    getattr(trade_result, "skip_reason", None) or "sell_not_executed"
+                    trade_result.skip_reason or "sell_not_executed"
                 )
                 logger.warning(
                     "[ACTION]\n"
@@ -86,25 +95,8 @@ class TradeExecutionOrchestrator:
                     action="failed",
                     reason=f"sell_not_executed:{skip_reason}",
                     new_balance_state="changed",
-                    new_no_wait=False,
+                    new_no_wait=True,
                 )
-
-            balance_snapshot = self.collect_balance_snapshot_fn()
-            no_wait = self.log_trade_fn(
-                deposit_amount=trade_amount_plan.amount_token,
-                sell_order=trade_result,
-                trade_info=trade_info,
-                expected_discrepancy_pct=execution_input.expected_discrepancy_pct,
-                volatility=execution_input.volatility,
-                twap=execution_input.twap,
-                balance_snapshot=balance_snapshot,
-            )
-            return TradeExecutionResult(
-                action="success",
-                reason="ok",
-                new_balance_state="changed",
-                new_no_wait=bool(no_wait),
-            )
         except AssertionError:
             raise
         except Exception as e:
@@ -115,3 +107,33 @@ class TradeExecutionOrchestrator:
                 new_balance_state="changed",
                 new_no_wait=True,
             )
+
+        try:
+            balance_snapshot = self.collect_balance_snapshot_fn()
+            no_wait = self.log_trade_fn(
+                deposit_amount=trade_amount_plan.amount_token,
+                sell_order=trade_result,
+                trade_info=trade_info,
+                expected_discrepancy_pct=execution_input.expected_discrepancy_pct,
+                volatility=execution_input.volatility,
+                twap=execution_input.twap,
+                balance_snapshot=balance_snapshot,
+            )
+        except Exception as error:
+            logger.error(
+                "Trade execution succeeded, but P&L observability failed: "
+                f"{error}"
+            )
+            return TradeExecutionResult(
+                action="success",
+                reason=f"observability_failed:{error}",
+                new_balance_state="changed",
+                new_no_wait=True,
+            )
+
+        return TradeExecutionResult(
+            action="success",
+            reason="ok",
+            new_balance_state="changed",
+            new_no_wait=bool(no_wait),
+        )

@@ -3,10 +3,17 @@
 Read this when changing loop order, gates, planning, execution, recovery, or
 runtime state transitions.
 
-The core invariant is:
+The main-entry invariant is:
 
-> Market reads and simulations produce a `TradePlanDecision`. No capital moves
-> until that decision is accepted and action execution is enabled.
+> Market reads and simulations produce a `TradePlanDecision`. The main ICHI
+> `deposit -> withdraw -> sell` action does not start until that decision is
+> accepted and `enable_action_execution` is enabled.
+
+This is not a process-wide read-only gate. Capital reconciliation, orphan
+cleanup, gas top-up, LP unwind, spot hedge, reserve recovery, and wrapped-native
+synchronization can run before the entry plan. See
+[Server operations](operations.md#action-disabled-diagnostic-start) before a
+diagnostic launch.
 
 ## Code map
 
@@ -19,6 +26,20 @@ The core invariant is:
 | entry plan | `app/services/trade_plan_orchestrator.py`, `domain/planners/trade.py` |
 | capital-moving action | `app/services/trade_execution_orchestrator.py`, `app/services/trade_execution_action_service.py` |
 
+## Startup
+
+The production runner first checks the
+[durable action barrier](architecture.md#durable-action-barrier), then constructs adapters and `ArbBot` with
+`initial_reset=True`. Bot construction discovers the vault simulation slots and
+immediately runs the reset sequence before signal handlers are installed and
+before `run_forever()` begins. That reset may synchronize wrapped native funds,
+top up gas, unwind LP, hedge paired inventory, or rebalance reserves. It is not
+gated by `enable_action_execution`.
+
+`ArbBot` checks the injected barrier before reset and around every step. The
+concrete adapters also guard each monetary submission, so catching an error
+inside capital control or recovery cannot bypass an unresolved action.
+
 ## Outer loop
 
 `RunForeverOrchestrator` repeatedly:
@@ -28,6 +49,11 @@ The core invariant is:
    minimum-delay path;
 3. asks `LoopScheduler` to wait on the stop event with a timeout;
 4. stops the price stream when the stop event ends the loop.
+
+A live action owned by a peer produces `ActionBusyError`: this iteration waits
+through the scheduler. Unresolved or unreadable state produces
+`ActionBlockedError`: the loop sets stop, raises an error and cleans up the
+stream. It does not use the ordinary fast-retry path for this condition.
 
 Delay priority is `no_wait`, then `long_wait`, then `short_wait`, then the
 regular interval. `no_wait` still sleeps for two seconds to avoid a hot failure
@@ -53,22 +79,34 @@ Its outcomes are deliberately explicit:
 | `stopped_in_pretrade` | a guard or recovery path consumed the iteration | set by that path |
 | `planning_failed` | a read/calculation unexpectedly raised | long wait |
 | `plan_rejected` | expected gate rejection | long wait |
-| `action_disabled` | plan accepted, but `enable_action_execution=false` | no long wait |
+| `action_disabled` | plan accepted, but the main vault trade is disabled | no long wait; earlier control/recovery work may already have run |
 | `trade_executed` | action path was invoked | no long wait; execution sets detailed state |
 
 ### 1. Capital control
 
 `FileCapitalPolicyReader` reads the target for the configured symbol from
-`/shared/capital_targets.json`, or `CAPITAL_TARGETS_PATH` when set. The runtime
-reader checks modification every step. A changed value reconciles immediately;
-otherwise reconciliation runs at most once per 1,200 seconds. Invalid input
-keeps the last target. Schema and zero-target semantics are owned by the
+`/shared/capital_targets.json`, or `CAPITAL_TARGETS_PATH` when set. Capital
+control invokes it every step, and the runtime constructs it with
+`check_interval=0`, so each invocation may stat/read the file. A detected
+change reconciles in that step; otherwise reconciliation runs no more
+frequently than once per 1,200 seconds. A missing file, malformed JSON,
+unreadable value, or absent symbol keeps the last target. The bot casts a
+present value to `float` but does not independently enforce finiteness or
+non-negativity; publisher validation is therefore part of the safety boundary.
+Capital-control exceptions are logged and the trading step continues. Schema
+and zero-target semantics are owned by the
 [capital manager](../../capital-manager/docs/capital-policy-contract.md).
 
 The planner sends excess wallet capital to Binance above the configured
 deadband, withdraws a deficit below it, and skips inside the band.
 Wrapped-native pairs synchronize native/wrapped balances in this path. Any
-submitted capital action marks `balance_state="changed"`.
+submitted excess-send or exchange-withdraw reconciliation marks
+`balance_state="changed"`.
+
+An accepted BNB/ETH withdrawal remains in the durable action state while the
+RPC owner waits for native balance growth. Observed arrival clears that exact
+withdrawal identity before wrapping; timeout or process death leaves it blocked
+for operator reconciliation instead of allowing another funding/withdrawal.
 
 The 3,600-second deposit-ratio wait is split into `interval` heartbeats that
 continue policy checks. Regular loop sleeps do not run this heartbeat.
@@ -77,15 +115,25 @@ continue policy checks. Regular loop sleeps do not run this heartbeat.
 
 `ArbBot.pre_trade_things()` runs these checks in order:
 
-1. **Orphan spot cleanup.** Only `THEUSDT` enables it. A consumed or deferred
-   cleanup stops the iteration.
-2. **Volatility gate.** When enabled, warm up the in-memory window and reject
+1. **Orphan spot cleanup.** `THEUSDT` is the single cleanup owner for shared
+   THE spot across all THE pairs on the same Binance account. It subtracts
+   wallet and futures offsets, observes a stable residual for 59 seconds, then
+   sells it through `THEUSDT`. A consumed or deferred cleanup stops the
+   iteration. The other THE bots must not independently sell the same shared
+   inventory.
+2. **State reset.** For `balance_state` of `None` or `"changed"`, run the
+   applicable wrapped-native sync, gas top-up, LP unwind, spot hedge, and
+   reserve-recovery paths in that order. A reset result other than `"ok"`
+   consumes the iteration: planning and a new vault trade cannot begin while
+   recovery remains incomplete. Reset runs before the volatility gate so an
+   outstanding exposure is not delayed by market-entry checks.
+3. **Volatility gate.** When enabled, warm up the in-memory window and reject
    unfavorable volatility/TWAP. Routed pairs disable the TWAP drawdown check;
    `skip_vol_check=true` bypasses the gate and warm-up.
-3. **State reset.** For `balance_state` of `None` or `"changed"`, refresh state
-   and run required reserve, approval, unwind, hedge, and gas recovery paths.
 4. **Deposit-ratio gate.** Append telemetry when enabled. A ratio strictly above
-   `deposit_ratio_thershold` (historical spelling) waits 3,600 seconds and skips.
+   `deposit_ratio_thershold` (historical spelling) waits 3,600 seconds and
+   skips. A vault with non-positive computed total value is assigned ratio
+   `1.0`, which normally selects this safety wait.
 5. **Wallet minimum.** Require `test_deposit_token_amount`; positive LP with an
    insufficient wallet forces reset, while no LP selects a long wait.
 6. **Unhealthy state.** `balance_state=False` retries reserve recovery and stops
@@ -133,8 +181,9 @@ realized baseline stored by `TradeLogger`, or its initial value before a trade.
 
 ### 4. Action execution
 
-Action execution only begins when the plan is accepted and
-`enable_action_execution=true`.
+The main vault-trade action only begins when the plan is accepted and
+`enable_action_execution=true`. This flag does not govern the capital-control
+or recovery effects listed above.
 
 `plan_trade_amount()` uses the wallet balance for `"full"`, converts a numeric
 value to base units, and skips a non-positive result. Tracked pairs use
@@ -149,20 +198,35 @@ value to base units, and skips a non-positive result. Tracked pairs use
 4. builds and executes a single, split, or wait-then-single sell plan;
 5. returns typed trade and sell results.
 
-The orchestrator requires non-negative on-chain paired output and a positive
-sold amount. A missing sell fails the action and marks balances changed. A
-successful sell refreshes caches and sends a typed snapshot to `TradeLogger`.
+The orchestrator requires non-negative on-chain paired output and a typed sell
+result with finite positive `sold`, `executed=true`, and no skip/failure reason.
+A missing or incomplete sell marks balances changed and skips success logging.
+A missing/incomplete sell also selects the minimum-delay path so the next
+iteration enters recovery after the two-second hot-loop guard instead of the
+regular interval. A successful sell refreshes caches and sends a typed snapshot
+to `TradeLogger`.
+Confirmed amounts and partial/unknown outcomes are owned by the
+[exchange contract](exchange.md#incomplete-and-unknown-execution).
 
-Assertions are allowed to escape because they represent invariant violations.
-Other action exceptions are logged, mark balances changed, and select the
-minimum-delay retry path.
+A negative paired output raises an assertion past the action-level mapper, so
+that path does not update `balance_state`; the outer loop still catches it and
+selects the minimum-delay path. Other action exceptions are mapped to
+`balance_state="changed"` and the same minimum-delay retry path.
 
 ## Observability
 
-`TradeLogger` always calculates realized metrics and updates its gas-cost
-baseline. CSV output is off by default (`enable_trade_csv_logging`). Deposit-ratio
-checks append JSONL to `/shared/deposit_ratio_checks.jsonl` with file locking;
-logging failure warns but does not stop trading.
+`TradeLogger` calculates gross realized P&L, P&L after the vault deposit/withdraw
+gas receipts, actual confirmed Binance commission in USD, and the final
+`pnl_after_costs`. Commission is valued in the asset Binance charged rather than
+reusing the planner's taker-fee estimate. The CSV appends the USD fee, final P&L,
+final percentage, and auditable per-asset fee list. A failure to price or log a
+commission after a confirmed sell is an observability failure: the sale remains
+successful and the bot moves immediately to balance recovery instead of
+misclassifying it as a failed monetary action.
+
+CSV output is off by default (`enable_trade_csv_logging`). Deposit-ratio checks
+append JSONL to `/shared/deposit_ratio_checks.jsonl` with file locking; logging
+failure warns but does not stop trading.
 
 File locations, first-start checks, and rollback are in
 [Server operations](operations.md).

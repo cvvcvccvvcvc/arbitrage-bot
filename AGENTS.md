@@ -24,6 +24,10 @@ token routing as safety-critical.
 - Keep chain-boundary amounts in integer base units and conversions explicit.
 - Keep waits bounded and stop-aware; long waits continue capital-policy checks
   where required.
+- Treat `enable_action_execution` as the main vault-trade gate, not a global
+  read-only switch; capital sync and recovery actions run before that gate.
+- Every capital submission must use the durable action guard. Preserve an
+  unresolved identity across retries/restarts; never bypass or auto-clear it.
 
 ## Engineering method
 
@@ -32,8 +36,11 @@ token routing as safety-critical.
    parallel path or flag.
 3. Fail with a concrete message on invalid input, mismatched contracts, or
    invalid empty output. Never turn wiring failure into partial success.
-4. Add the narrowest realistic tests, then run `pytest tests/` for runtime
-   behavior changes.
+4. For runtime, configuration, or dependency changes, first read
+   [Testing](docs/testing.md#choosing-evidence-for-a-change). Identify the
+   failure being prevented and the test boundary that can observe it. Add the
+   narrowest realistic evidence, run the focused checks, then `pytest tests/`.
+   Report missing evidence; a passing unit suite alone is not release approval.
 5. Update the owning document when an interface, workflow, configuration, or
    operator action changes.
 6. Review the final diff for duplicate logic, stale docs, unnecessary branches,
@@ -51,13 +58,16 @@ documented line numbers.
 | loop and step order | `app/services/run_forever_orchestrator.py`, `app/services/trading_step_orchestrator.py` | `docs/trading_logic.md` | `test_run_forever_orchestrator.py`, `test_trading_step_orchestrator.py` |
 | entry price and PnL | `domain/planners/trade.py`, `app/services/trade_plan_orchestrator.py` | `docs/trading_logic.md` | `test_plan_logic.py`, `test_trade_plan_orchestrator.py` |
 | trade execution | `domain/planners/trade_execution.py`, `app/services/trade_execution_orchestrator.py`, `app/services/trade_execution_action_service.py` | `docs/trading_logic.md` | `test_trade_execution_planner.py`, `test_trade_execution_orchestrator.py`, `test_trade_execution_action_service.py` |
-| pre-trade and recovery | `app/services/pre_trade_orchestrator.py`, `reset_state_*`, `reserve_*`, `orphan_spot_*` | `docs/trading_logic.md` | matching `test_pre_trade_*`, `test_reset_state_*`, `test_reserve_*`, `test_orphan_spot_*` |
+| pre-trade and recovery | `app/services/pre_trade_orchestrator.py`, `app/services/reset_state_action_service.py`, focused `reserve_*`, `lp_unwind_*`, `spot_hedge_*`, `orphan_spot_*`, `gas_topup_*` services | `docs/trading_logic.md` | matching focused service/planner tests |
 | capital policy and sync | `adapters/config/file_capital_policy.py`, `domain/planners/capital_*`, `app/services/capital_sync_*` | `docs/trading_logic.md`, `../capital-manager/docs/capital-policy-contract.md` | `test_capital_*`, `test_file_capital_policy_reader.py` |
+| volatility and price window | `adapters/market_data/`, `domain/planners/volatility_*`, `app/services/volatility_gate_orchestrator.py` | `docs/trading_logic.md` | `test_volatility_*`, `test_volatility_gate_orchestrator.py` |
 | Binance reads and actions | `adapters/exchange/binance/` | `docs/exchange.md` | `test_binance_*`, `test_bot_sell_execution_plan.py` |
 | EVM reads and actions | `adapters/chain/evm/` | `docs/onchain.md` | `test_rpc_*`, `test_tx_sender.py`, `test_nonce_retry.py`, `test_vault_simulation_orchestrator.py` |
-| configuration | `settings/bot_config.py`, `configs/params_*.json` | `docs/configuration.md` | `test_bot_init_wiring.py`, `test_bot_runtime_wiring.py`, `test_bot_amount_handling.py`, then `pytest tests/` |
-| logging and operator tools | `adapters/observability/`, `scripts/` | `docs/operations.md` | `test_trade_logger.py`, `test_deposit_ratio_check_logger.py`, `test_arbitrage_balance_report.py` |
+| configuration | `settings/bot_config.py`, `configs/params_*.json` | `docs/configuration.md` | `test_bot_config.py`, `test_bot_init_wiring.py`, `test_bot_runtime_wiring.py`, `test_bot_amount_handling.py`, then `pytest tests/` |
+| logging and operator tools | `adapters/observability/`, `scripts/arbitrage_balance_report.py`, `scripts/inspect_vault_limits.py` | `docs/operations.md` | `test_trade_logger.py`, `test_deposit_ratio_check_logger.py`, `test_arbitrage_balance_report.py` |
 | test design | `tests/`, nearest production owner | `docs/testing.md` | the affected focused test, then `pytest tests/` |
+| unresolved actions and restart barrier | `adapters/persistence/action_guard.py`, `app/ports/action_guard.py`, effectful adapter owner | `docs/architecture.md#durable-action-barrier`, `docs/operations.md#unresolved-action-recovery` | `test_action_guard.py`, `test_vault_workflow.py`, `test_runtime_startup.py`, `test_run_forever_orchestrator.py` |
+| documentation routing | `README.md`, `AGENTS.md`, owning `docs/*.md`, then referenced code/tests | `docs/testing.md` | local links/anchors, referenced paths/symbols, `git diff --check` |
 
 Product scope and local setup are in `README.md`. `docs/operations.md` owns live
 deployment and rollback. The capital manager owns the shared-file contract in

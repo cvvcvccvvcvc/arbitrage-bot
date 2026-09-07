@@ -11,6 +11,8 @@ def _service(resolve_price=None):
     if resolve_price is None:
         resolve_price = MagicMock(return_value=2.5)
     rpc = MagicMock()
+    rpc.is_wrapped_native_deposit_token.return_value = False
+    rpc.is_wrapped_native_paired_token.return_value = False
     exchange = MagicMock()
     service = RebalanceActionService(
         rpc=rpc,
@@ -90,6 +92,7 @@ def test_execute_full_rebalance_without_price_uses_none_and_withdraws():
         deposit_or_paired="deposit",
         wallet_balance=8.0,
         max_deposit_amnt=100.0,
+        retain_until_destination=False,
     )
     assert result.submitted is True
     assert result.reason == "full_rebalanced"
@@ -98,6 +101,8 @@ def test_execute_full_rebalance_without_price_uses_none_and_withdraws():
 
 def test_execute_full_rebalance_uses_canonical_withdraw_method():
     rpc = MagicMock()
+    rpc.is_wrapped_native_deposit_token.return_value = False
+    rpc.is_wrapped_native_paired_token.return_value = False
     rpc.execute_deposit_to_binance.return_value = SimpleNamespace(
         submitted=True,
         amount_token=4.5,
@@ -128,6 +133,25 @@ def test_execute_full_rebalance_uses_canonical_withdraw_method():
         deposit_or_paired="deposit",
         wallet_balance=6.0,
         max_deposit_amnt=90.0,
+        retain_until_destination=False,
     )
     assert result.submitted is True
     assert result.paired_sent_amount_token == 4.5
+
+
+def test_wrapped_native_paired_transfer_uses_exchange_price_without_rpc_price_call():
+    service, rpc, exchange, _ = _service()
+    rpc.is_wrapped_native_paired_token.return_value = True
+    rpc.execute_deposit_to_binance.return_value = SimpleNamespace(
+        submitted=True,
+        amount_token=100.0,
+    )
+    exchange.get_price.return_value = 0.03
+
+    service.execute(RebalancePlan("paired_only", "run", False, 0.0, 1000.0))
+
+    rpc.execute_deposit_to_binance.assert_called_once_with(
+        deposit_or_paired="paired",
+        deposit_token_price_usd=None,
+        paired_token_price_in_deposit=0.03,
+    )

@@ -3,6 +3,7 @@ Wallet-transfer RPC actions: wallet->exchange transfer flows.
 """
 
 import time
+from collections.abc import Callable
 
 from loguru import logger
 
@@ -22,6 +23,8 @@ from app.ports.rpc_models import (
 class RpcWalletTransferExecutor:
     STABLE_DEPOSIT_TOKENS = {"USDT", "USDC"}
     MIN_TRANSFER_NOTIONAL_USD = 2.0
+    NATIVE_PAIRED_RESERVE_IN_DEPOSIT = 3.0
+    NATIVE_PAIRED_MIN_TRANSFER_TOKEN = 1.0
 
     def _send_native_to_exchange(self, amount_with_decimals: int):
         tx = {
@@ -80,6 +83,33 @@ class RpcWalletTransferExecutor:
         # Planner threshold is in deposit-token units, so convert target USD notional to deposit units.
         return float(self.MIN_TRANSFER_NOTIONAL_USD / price_usd)
 
+    def _plan_native_paired_transfer(
+        self,
+        *,
+        native_balance_with_decimals: int,
+        paired_token_price_in_deposit: float,
+    ):
+        return plan_native_token_transfer_to_exchange(
+            native_balance_with_decimals=native_balance_with_decimals,
+            token_decimals=self.paired_token_decimals,
+            token_price_in_deposit=paired_token_price_in_deposit,
+            reserve_in_deposit=self.NATIVE_PAIRED_RESERVE_IN_DEPOSIT,
+            min_transfer_token=self.NATIVE_PAIRED_MIN_TRANSFER_TOKEN,
+        )
+
+    def get_transferable_native_paired_balance(
+        self,
+        paired_token_price_in_deposit: float,
+    ) -> float:
+        """Return native paired inventory that the transfer action can actually send."""
+        if not self.is_wrapped_native_paired_token():
+            return 0.0
+        plan = self._plan_native_paired_transfer(
+            native_balance_with_decimals=self.get_native_gas_balance(),
+            paired_token_price_in_deposit=paired_token_price_in_deposit,
+        )
+        return float(plan.amount_token) if plan.action == "send" else 0.0
+
     def execute_sync_wrapped_native_deposit(
         self,
         *,
@@ -87,6 +117,7 @@ class RpcWalletTransferExecutor:
         wait_for_incoming: bool = False,
         timeout_sec: int = 120,
         poll_sec: int = 2,
+        on_incoming_observed: Callable[[], None] | None = None,
     ) -> WrappedNativeDepositSyncExecutionResult:
         if not self.is_wrapped_native_deposit_token():
             return WrappedNativeDepositSyncExecutionResult(
@@ -109,6 +140,8 @@ class RpcWalletTransferExecutor:
                 timeout_sec=timeout_sec,
                 poll_sec=poll_sec,
             )
+            if incoming_observed and on_incoming_observed is not None:
+                on_incoming_observed()
 
         plan = plan_wrap_native_surplus(
             native_balance_with_decimals=native_balance_with_decimals,
@@ -156,6 +189,7 @@ class RpcWalletTransferExecutor:
         self,
         deposit_or_paired,
         deposit_token_price_usd: float | None = None,
+        paired_token_price_in_deposit: float | None = None,
     ) -> DepositToBinanceExecutionResult:
         if deposit_or_paired not in ["deposit", "paired"]:
             raise ValueError("deposit_or_paired должен быть deposit или paired")
@@ -190,13 +224,14 @@ class RpcWalletTransferExecutor:
             logger.debug(
                 f"S balance after unwrap: {native_balance_after / 10 ** self.paired_token_decimals:.6f} S"
             )
-            s_price = self.get_price()
-            native_plan = plan_native_token_transfer_to_exchange(
+            s_price = (
+                float(paired_token_price_in_deposit)
+                if paired_token_price_in_deposit is not None
+                else self.get_price()
+            )
+            native_plan = self._plan_native_paired_transfer(
                 native_balance_with_decimals=native_balance_after,
-                token_decimals=self.paired_token_decimals,
-                token_price_in_deposit=s_price,
-                reserve_in_deposit=3.0,
-                min_transfer_token=1.0,
+                paired_token_price_in_deposit=s_price,
             )
 
             if native_plan.action != "send":
@@ -301,11 +336,13 @@ class RpcWalletTransferExecutor:
         self,
         deposit_or_paired,
         deposit_token_price_usd: float | None = None,
+        paired_token_price_in_deposit: float | None = None,
     ):
         """Compatibility wrapper preserving legacy method name."""
         return self.execute_deposit_to_binance(
             deposit_or_paired,
             deposit_token_price_usd=deposit_token_price_usd,
+            paired_token_price_in_deposit=paired_token_price_in_deposit,
         )
 
     def execute_excess_deposit_transfer(

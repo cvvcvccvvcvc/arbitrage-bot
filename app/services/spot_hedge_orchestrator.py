@@ -9,10 +9,10 @@ from domain.planners.spot_hedge import plan_spot_hedge, should_skip_spot_hedge
 
 
 class SpotHedgeOrchestrator:
-    def __init__(self, *, rpc, exchange, action_service):
-        self.rpc = rpc
+    def __init__(self, *, exchange, action_service, get_wallet_paired_balance_fn):
         self.exchange = exchange
         self.action_service = action_service
+        self.get_wallet_paired_balance_fn = get_wallet_paired_balance_fn
 
     def run(self, *, symbol: str) -> str | bool:
         if should_skip_spot_hedge(symbol):
@@ -25,19 +25,11 @@ class SpotHedgeOrchestrator:
             )
             return result.state
 
-        wallet_paired_balance = self.rpc.get_balance("paired") / 10**self.rpc.paired_token_decimals
-        wallet_paired_balance_second = 0.0
-
-        if "THE" in self.exchange.symbol:
-            wallet_paired_balance_second = (
-                self.rpc.get_secondary_paired_balance() / 10**self.rpc.paired_token_decimals
-            )
-
         plan = plan_spot_hedge(
             symbol=symbol,
             exchange_symbol=self.exchange.symbol,
-            wallet_paired_balance=wallet_paired_balance,
-            secondary_wallet_paired_balance=wallet_paired_balance_second,
+            wallet_paired_balance=self.get_wallet_paired_balance_fn(),
+            secondary_wallet_paired_balance=0.0,
         )
         result = self.action_service.execute(plan)
         if result.state == "changed":

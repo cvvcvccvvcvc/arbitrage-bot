@@ -324,7 +324,10 @@ def test_hourly_capital_sync_withdraws_when_wallet_below_target():
         deadband_usd=495.0,
         min_withdraw_usd=495.0,
     )
-    execute_withdraw.assert_called_once_with(decision)
+    execute_withdraw.assert_called_once_with(
+        decision,
+        retain_until_destination=False,
+    )
     bot.rpcClient.execute_excess_deposit_transfer.assert_not_called()
 
 

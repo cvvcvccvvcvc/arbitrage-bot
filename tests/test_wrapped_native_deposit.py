@@ -157,6 +157,29 @@ def test_execute_sync_wrapped_native_deposit_wraps_surplus():
     assert sent[0][1] == {"value": 10_000_000_000_000_000}
 
 
+def test_incoming_confirmation_runs_before_wrapped_transaction():
+    rpc = DummyWalletTransferExecutor()
+    rpc.deposit_token_decimals = 18
+    rpc.deposit_token_name = "BNB"
+    rpc.native_gas_reserve = 0.005
+    rpc.deposit_token_contract = FakeContract()
+    balances = iter([0, 15_000_000_000_000_000])
+    events = []
+
+    rpc.is_wrapped_native_deposit_token = lambda: True
+    rpc.get_native_gas_balance = lambda: next(balances)
+    rpc._build_sign_send = lambda func, tx_overrides=None: events.append("wrap") or {"ok": True}
+
+    result = rpc.execute_sync_wrapped_native_deposit(
+        native_balance_before_with_decimals=0,
+        wait_for_incoming=True,
+        on_incoming_observed=lambda: events.append("confirm"),
+    )
+
+    assert result.submitted is True
+    assert events == ["confirm", "wrap"]
+
+
 def test_rpc_trade_executor_forwards_tx_overrides_to_sender():
     rpc = DummyTradeExecutor()
     seen = []
@@ -261,20 +284,30 @@ def test_capital_sync_action_service_wraps_after_exchange_withdraw():
             return 123
 
         def execute_sync_wrapped_native_deposit(self, **kwargs):
+            confirm_destination = kwargs.pop("on_incoming_observed")
             self.sync_calls.append(kwargs)
+            confirm_destination()
             return _sync_result()
 
     class Exchange:
+        def __init__(self):
+            self.confirmed = []
+
         def plan_policy_sync_withdraw(self, **kwargs):
             return WithdrawDecision("withdraw", "below_target", 1.2, 700.0)
 
-        def execute_policy_sync_withdraw(self, decision):
+        def execute_policy_sync_withdraw(self, decision, retain_until_destination=False):
+            assert retain_until_destination is True
             return {
                 "action": "withdraw",
                 "reason": "below_target",
                 "token_amount": 1.2,
                 "usd_amount": 700.0,
+                "raw": {"action_operation_id": "withdraw-guard-1"},
             }
+
+        def confirm_withdrawal_action(self, operation_id):
+            self.confirmed.append(operation_id)
 
     service = CapitalSyncActionService(rpc=Rpc(), exchange=Exchange())
     result = service.execute(
@@ -298,6 +331,7 @@ def test_capital_sync_action_service_wraps_after_exchange_withdraw():
             "wait_for_incoming": True,
         }
     ]
+    assert service.exchange.confirmed == ["withdraw-guard-1"]
 
 
 def test_capital_sync_action_service_preserves_withdraw_action_when_wrap_fails():
@@ -312,16 +346,24 @@ def test_capital_sync_action_service_preserves_withdraw_action_when_wrap_fails()
             return _sync_result(submitted=False, reason="incoming_not_observed")
 
     class Exchange:
+        def __init__(self):
+            self.confirmed = []
+
         def plan_policy_sync_withdraw(self, **kwargs):
             return WithdrawDecision("withdraw", "below_target", 1.2, 700.0)
 
-        def execute_policy_sync_withdraw(self, decision):
+        def execute_policy_sync_withdraw(self, decision, retain_until_destination=False):
+            assert retain_until_destination is True
             return {
                 "action": "withdraw",
                 "reason": "below_target",
                 "token_amount": 1.2,
                 "usd_amount": 700.0,
+                "raw": {"action_operation_id": "withdraw-guard-2"},
             }
+
+        def confirm_withdrawal_action(self, operation_id):
+            self.confirmed.append(operation_id)
 
     service = CapitalSyncActionService(rpc=Rpc(), exchange=Exchange())
     result = service.execute(
@@ -341,6 +383,7 @@ def test_capital_sync_action_service_preserves_withdraw_action_when_wrap_fails()
     assert result.action == "withdraw"
     assert result.submitted is False
     assert result.reason == "deposit_sync_failed:incoming_not_observed"
+    assert service.exchange.confirmed == []
 
 
 def test_rebalance_action_service_wraps_after_exchange_withdraw():
@@ -358,12 +401,24 @@ def test_rebalance_action_service_wraps_after_exchange_withdraw():
             return None
 
         def execute_sync_wrapped_native_deposit(self, **kwargs):
+            confirm_destination = kwargs.pop("on_incoming_observed")
             self.sync_calls.append(kwargs)
+            confirm_destination()
             return _sync_result()
 
     class Exchange:
+        def __init__(self):
+            self.confirmed = []
+
         def withdraw_for_rebalance(self, **kwargs):
-            return SimpleNamespace(submitted=True)
+            assert kwargs["retain_until_destination"] is True
+            return SimpleNamespace(
+                submitted=True,
+                raw={"action_operation_id": "withdraw-guard-3"},
+            )
+
+        def confirm_withdrawal_action(self, operation_id):
+            self.confirmed.append(operation_id)
 
     service = RebalanceActionService(
         rpc=Rpc(),
@@ -387,3 +442,4 @@ def test_rebalance_action_service_wraps_after_exchange_withdraw():
             "wait_for_incoming": True,
         }
     ]
+    assert service.exchange.confirmed == ["withdraw-guard-3"]

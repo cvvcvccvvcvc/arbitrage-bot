@@ -27,16 +27,35 @@ class OrderRequest:
 
 
 @dataclass(frozen=True)
+class ExchangeFee:
+    """A confirmed exchange commission in the asset charged by the venue."""
+
+    asset: str
+    amount: float
+
+
+@dataclass(frozen=True)
 class OrderFill:
+    """Confirmed gross fills; completed excludes pending or partial orders."""
+
     sold: float
     received: float
     sold_asset: str
     received_asset: str
     raw: Optional[dict[str, Any]]
+    completed: bool = True
+    fees: tuple[ExchangeFee, ...] = ()
 
 
 @dataclass(frozen=True)
 class SellExecutionResult:
+    """Confirmed totals in the requested assets, not a live balance snapshot.
+
+    executed records a confirmed sale; skip_reason also covers incomplete later
+    legs. Success requires executed=True and skip_reason=None. A zero confirmed
+    amount after an error does not prove that the remote action never happened.
+    """
+
     sold: float
     received: float
     sold_asset: str
@@ -45,6 +64,7 @@ class SellExecutionResult:
     raw1: Optional[dict[str, Any]] = None
     executed: bool = True
     skip_reason: Optional[str] = None
+    fees: tuple[ExchangeFee, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,34 @@
 import pytest
+from unittest.mock import Mock
 
 from domain.models.exchange import SellExecutionResult
+from domain.models.spot_hedge import SpotHedgePlan
+from app.services.spot_hedge_action_service import SpotHedgeActionService
 from adapters.exchange.binance.binance_trading_service import BinanceTradingService
+
+
+def test_failed_conversion_is_not_rebalanced_or_reported_as_completed_hedge():
+    client = BinanceTradingService.__new__(BinanceTradingService)
+    client.deposit_token_name = "USDC"
+    client.paired_token_name = "THE"
+    client.get_price = lambda specific_symbol=None: 10.0
+    client.get_balance = lambda asset, spot_or_futures="spot", **kwargs: 5 if spot_or_futures == "spot" else 0
+    client.market_sell = Mock(return_value=SellExecutionResult(
+        5, 0, "THE", "USDC", {"orderId": 1}, skip_reason="route_leg_2_incomplete",
+    ))
+    rebalance = Mock()
+    service = SpotHedgeActionService(
+        exchange=client, rebalance_with_result_fn=rebalance,
+        sleep_fn=Mock(), balance_wait_timeout_sec=10,
+    )
+
+    result = service.execute(SpotHedgePlan("hedge", "test", 0))
+
+    assert result.state == "changed"
+    assert result.submitted is True
+    assert result.reason == "sell_failed:route_leg_2_incomplete"
+    client.market_sell.assert_called_once_with(quantity=5)
+    rebalance.assert_not_called()
 
 
 def test_spot_hedge_plan_and_execute_sell_flow():

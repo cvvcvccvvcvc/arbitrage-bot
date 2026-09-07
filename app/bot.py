@@ -21,6 +21,7 @@ from app.composition.bot_runtime_wiring import (
     wire_runtime_services,
 )
 from app.ports.exchange import ExchangePort
+from app.ports.action_guard import ActionGuardPort
 from app.ports.rpc import RpcPort
 from app.services.capital_sync_action_service import CapitalSyncActionService
 from app.services.capital_sync_orchestrator import CapitalSyncOrchestrator
@@ -91,6 +92,7 @@ class ArbBot:
         scheduler=None,
         initial_reset: bool = True,
         BinanceClient=None,
+        action_guard: ActionGuardPort | None = None,
     ):
         exchange_service = resolve_exchange_service(
             exchange_service=exchange_service,
@@ -105,6 +107,9 @@ class ArbBot:
         )
 
         self.config = config
+        self.action_guard = action_guard
+        if action_guard is not None:
+            action_guard.ensure_clear()
         self.rpcClient: RpcPort = rpcClient
         self.exchange: ExchangePort = exchange_service
         self.price_stream = price_stream
@@ -150,7 +155,13 @@ class ArbBot:
 
         if initial_reset:
             logger.info("Initial reset state")
-            self.balance_state = self.reset_state()
+            if action_guard is None:
+                self.balance_state = self.reset_state()
+            else:
+                with action_guard.hold():
+                    action_guard.ensure_clear()
+                    self.balance_state = self.reset_state()
+                    action_guard.ensure_clear()
 
     @property
     def BinanceClient(self):
@@ -265,15 +276,25 @@ class ArbBot:
 
     def step(self):
         """Execute one trading iteration via step orchestrator."""
-        result = self._get_trading_step_orchestrator().run(
+        guard = getattr(self, "action_guard", None)
+        if guard is None:
+            result = self._run_guarded_step()
+        else:
+            with guard.hold():
+                guard.ensure_clear()
+                result = self._run_guarded_step()
+                guard.ensure_clear()
+        if result.set_long_wait is not None:
+            self.long_wait = result.set_long_wait
+
+    def _run_guarded_step(self):
+        return self._get_trading_step_orchestrator().run(
             TradingStepInput(
                 enable_action_execution=bool(
                     getattr(self.config, "enable_action_execution", False)
                 )
             )
         )
-        if result.set_long_wait is not None:
-            self.long_wait = result.set_long_wait
 
     def _get_deposit_token_price_usd(self) -> float:
         return self.exchange.get_token_price_usd(self.exchange.deposit_token_name)
@@ -440,15 +461,15 @@ class ArbBot:
         service = getattr(self, "spot_hedge_orchestrator", None)
         if service is None:
             service = SpotHedgeOrchestrator(
-                rpc=self.rpcClient,
                 exchange=self.exchange,
                 action_service=self._get_spot_hedge_action_service(),
+                get_wallet_paired_balance_fn=self._get_total_wallet_paired_balance_for_spot_hedge,
             )
             self.spot_hedge_orchestrator = service
         else:
-            service.rpc = self.rpcClient
             service.exchange = self.exchange
             service.action_service = self._get_spot_hedge_action_service()
+            service.get_wallet_paired_balance_fn = self._get_total_wallet_paired_balance_for_spot_hedge
         return service
 
     def _get_orphan_spot_cleanup_orchestrator(self) -> OrphanSpotCleanupOrchestrator:
@@ -882,6 +903,10 @@ class ArbBot:
 
     def _get_total_wallet_paired_balance_for_spot_hedge(self) -> float:
         wallet_paired_balance = self.rpcClient.get_balance("paired") / 10**self.rpcClient.paired_token_decimals
+        if self.rpcClient.is_wrapped_native_paired_token():
+            wallet_paired_balance += self.rpcClient.get_transferable_native_paired_balance(
+                self.exchange.get_price()
+            )
         if "THE" not in self.exchange.symbol:
             return wallet_paired_balance
         return wallet_paired_balance + (
