@@ -102,13 +102,24 @@ call state, then performs `eth_call` simulation for a base-unit deposit amount.
 `VaultSimulationOrchestrator` coordinates readiness and returns human-readable
 deposit/paired outputs plus realized price.
 
+Every planning simulation uses the exact base-unit amount retained for later
+execution. Deposit, `totalSupply`, and overridden withdraw calls are pinned to
+one block so the modeled state cannot change between calls. The two `eth_call`
+operations are isolated: the withdraw override reproduces newly minted shares
+and total supply but cannot carry the deposit-token transfer from the first
+call. The simulator therefore adds the new shares' proportional part of that
+missing transfer (`deposit_amount * shares // new_supply`) to the withdraw
+output. Historical SUSDC receipt replay is the required regression evidence
+for changing this correction.
+
 Slot behavior:
 
 - slot scanning is bounded by `VAULT_SLOT_SCAN_MAX=200`;
 - a failed readiness state may be rediscovered after
   `VAULT_SLOT_REDISCOVERY_INTERVAL_SEC=300`;
 - the initial discovery amount is `test_deposit_token_amount` converted to base
-  units;
+  units; this small amount is only for slot discovery and the wallet-minimum
+  guard, never for trade PnL;
 - if the wallet is below that test amount, discovery is deferred; once the
   balance recovers, readiness retries immediately instead of waiting 300
   seconds;

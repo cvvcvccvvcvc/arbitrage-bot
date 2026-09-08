@@ -13,6 +13,8 @@ def _make_rpc_for_simulation(*, t0_deposit=True):
     rpc.t0_deposit = t0_deposit
     rpc.deposit_token_decimals = 0
     rpc.paired_token_decimals = 0
+    rpc.w3 = MagicMock()
+    rpc.w3.eth.block_number = 123
 
     vault_functions = MagicMock()
     vault_contract = SimpleNamespace(functions=vault_functions)
@@ -30,9 +32,9 @@ def _make_rpc_for_simulation(*, t0_deposit=True):
     # simulate withdraw(shares) -> amount0, amount1
     withdraw_call = MagicMock()
     if t0_deposit:
-        withdraw_call.call.return_value = (900, 100)
+        withdraw_call.call.return_value = (734, 100)
     else:
-        withdraw_call.call.return_value = (100, 900)
+        withdraw_call.call.return_value = (100, 734)
     vault_functions.withdraw.return_value = withdraw_call
 
     rpc.vault_contract = vault_contract
@@ -45,6 +47,18 @@ def test_simulate_trade_requires_discovered_slots():
 
     with pytest.raises(RuntimeError, match="slots not discovered"):
         service.simulate_trade(1000, supply_slot=None, balance_slot=None)
+
+
+def test_simulate_trade_rejects_zero_minted_shares():
+    rpc = _make_rpc_for_simulation()
+    rpc.vault_contract.functions.deposit.return_value.call.return_value = 0
+    service = RpcSimulationService(rpc=rpc)
+
+    with pytest.raises(RuntimeError, match="must mint positive shares"):
+        service.simulate_trade(1000, supply_slot=2, balance_slot=0)
+
+    rpc.vault_contract.functions.totalSupply.assert_not_called()
+    rpc.vault_contract.functions.withdraw.assert_not_called()
 
 
 def test_simulate_trade_returns_expected_components_t0_deposit():
@@ -60,6 +74,19 @@ def test_simulate_trade_returns_expected_components_t0_deposit():
     assert realized_price == pytest.approx(1.0)
     assert deposit_returned_h == pytest.approx(900.0)
     assert paired_returned_h == pytest.approx(100.0)
+    deposit_call = rpc.vault_contract.functions.deposit.return_value.call
+    supply_call = rpc.vault_contract.functions.totalSupply.return_value.call
+    withdraw_call = rpc.vault_contract.functions.withdraw.return_value.call
+    deposit_call.assert_called_once_with(
+        {"from": rpc.MY_ADDRESS},
+        block_identifier=123,
+    )
+    supply_call.assert_called_once_with(block_identifier=123)
+    withdraw_args = rpc.vault_contract.functions.withdraw.return_value.call.call_args
+    assert withdraw_args.kwargs["block_identifier"] == 123
+    assert withdraw_args.kwargs["state_override"][rpc.vault_address][
+        "stateDiff"
+    ]
 
 
 def test_simulate_trade_returns_expected_components_t1_deposit():

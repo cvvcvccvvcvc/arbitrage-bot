@@ -12,8 +12,7 @@ from domain.models.exchange import SellExecutionResult
 
 def _input(**overrides) -> TradeExecutionInput:
     base = dict(
-        configured_amount="full",
-        wallet_deposit_with_decimals=10 * 10**18,
+        planned_amount_with_decimals=10 * 10**18,
         deposit_token_decimals=18,
         deposit_token_name="USDC",
         expected_discrepancy_pct=0.5,
@@ -34,7 +33,7 @@ def test_run_skips_when_trade_amount_is_non_positive():
         log_trade_fn=log_trade,
     )
 
-    result = orchestrator.run(_input(configured_amount="0"))
+    result = orchestrator.run(_input(planned_amount_with_decimals=0))
 
     assert result.action == "skip"
     assert result.new_balance_state is None

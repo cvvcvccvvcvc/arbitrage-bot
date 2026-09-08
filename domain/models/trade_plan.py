@@ -5,6 +5,8 @@ Dataclasses for plan-phase outputs.
 from dataclasses import dataclass
 from typing import Optional
 
+from domain.models.exchange import MarketSellQuote
+
 
 @dataclass(frozen=True)
 class MarketSnapshot:
@@ -19,14 +21,18 @@ class MarketSnapshot:
 
 @dataclass(frozen=True)
 class SimulationResult:
+    target_amount_with_decimals: int
     sim_amount: float
     realized_price: float
     deposit_returned: float
     paired_returned: float
     sim_pnl_pct: float
-    scaled_pnl_gross_usd: float
-    scaled_pnl_after_gas_usd: float
-    wallet_target_amount: float
+    expected_pnl_gross_usd: float
+    latency_risk_bps: float
+    latency_risk_usd: float
+    expected_pnl_after_costs_usd: float
+    trade_amount: float
+    market_sell_quote: Optional[MarketSellQuote]
 
 
 @dataclass(frozen=True)
@@ -35,4 +41,3 @@ class TradePlanDecision:
     skip_reason: Optional[str]
     market: MarketSnapshot
     simulation: Optional[SimulationResult]
-

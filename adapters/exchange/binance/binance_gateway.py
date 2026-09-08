@@ -18,6 +18,21 @@ class BinanceGateway:
     def get_symbol_ticker(self, symbol):
         return self.client.get_symbol_ticker(symbol=symbol)
 
+    def get_order_book(self, symbol, limit):
+        return self.client.get_order_book(symbol=symbol, limit=limit)
+
+    def get_account_commission(self, symbol):
+        # python-binance 1.0.31 does not expose this Spot endpoint yet.
+        return self.client._get(
+            "account/commission",
+            signed=True,
+            version="v3",
+            data={"symbol": symbol},
+        )
+
+    def get_klines(self, symbol, interval, limit):
+        return self.client.get_klines(symbol=symbol, interval=interval, limit=limit)
+
     def get_asset_balance(self, asset):
         return self.client.get_asset_balance(asset=asset)
 

@@ -6,6 +6,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from domain.models.exchange import (
     DepositFundingExecutionResult,
+    MarketSellQuote,
     OrderFill,
     RebalanceWithdrawExecutionResult,
     SellExecutionResult,
@@ -25,6 +26,12 @@ class ExchangeReadPort(Protocol):
     deposit_spot_last: float
 
     def get_price(self, specific_symbol: str | None = None) -> float: ...
+
+    def get_best_bid_price(self) -> float: ...
+
+    def get_market_sell_quote(self, paired_amount: float) -> MarketSellQuote: ...
+
+    def get_recent_1s_price_points(self, limit: int) -> tuple[tuple[float, float], ...]: ...
 
     def get_token_price_usd(self, token_name: str) -> float: ...
 

@@ -17,6 +17,43 @@ class SymbolMeta:
 
 
 @dataclass(frozen=True)
+class CommissionSchedule:
+    """Current account commission rates for one exchange symbol."""
+
+    standard_taker: Decimal
+    standard_seller: Decimal
+    special_taker: Decimal
+    special_seller: Decimal
+    tax_taker: Decimal
+    tax_seller: Decimal
+    discount_enabled: bool
+    discount_asset: str
+    discount_multiplier: Decimal
+
+
+@dataclass(frozen=True)
+class OrderBookLevel:
+    price: Decimal
+    quantity: Decimal
+
+
+@dataclass(frozen=True)
+class MarketSellQuote:
+    """Executable sell estimate at the current bid depth, before submission."""
+
+    executable_quantity: Decimal
+    best_bid_price: Decimal
+    vwap_price: Decimal
+    gross_quote: Decimal
+    commission_rate: Decimal
+    expected_commission: Decimal
+    net_quote: Decimal
+    depth_cost_bps: Decimal
+    levels_consumed: int
+    commission_discount_applied: bool
+
+
+@dataclass(frozen=True)
 class OrderRequest:
     symbol: str
     side: str

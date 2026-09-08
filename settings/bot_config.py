@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass
+import math
 import os
 from dotenv import load_dotenv
 from loguru import logger
@@ -52,6 +53,32 @@ class BotConfig:
     exchange_deposit_token_reserve: float = 0.0
     enable_trade_csv_logging: bool = False
     enable_deposit_ratio_check_logging: bool = True
+    latency_horizon_seconds: int = 0
+    latency_risk_lookback_seconds: int = 0
+    latency_risk_sigma_multiplier: float = 0.0
+
+    def __post_init__(self) -> None:
+        multiplier = float(self.latency_risk_sigma_multiplier)
+        if not math.isfinite(multiplier) or multiplier < 0:
+            raise ValueError("latency_risk_sigma_multiplier must be finite and non-negative")
+        if multiplier == 0:
+            return
+        if self.additional_pair:
+            raise ValueError("Latency risk is only supported for direct Binance pairs")
+        if not isinstance(self.latency_horizon_seconds, int) or isinstance(
+            self.latency_horizon_seconds, bool
+        ):
+            raise ValueError("latency_horizon_seconds must be an integer")
+        if not isinstance(self.latency_risk_lookback_seconds, int) or isinstance(
+            self.latency_risk_lookback_seconds, bool
+        ):
+            raise ValueError("latency_risk_lookback_seconds must be an integer")
+        if self.latency_horizon_seconds <= 0:
+            raise ValueError("latency_horizon_seconds must be positive")
+        if not 2 <= self.latency_risk_lookback_seconds <= 1000:
+            raise ValueError("latency_risk_lookback_seconds must be in [2, 1000]")
+        if self.latency_risk_lookback_seconds - self.latency_horizon_seconds < 120:
+            raise ValueError("Latency risk configuration must provide at least 120 observations")
 
 
 def load_bot_config() -> BotConfig:

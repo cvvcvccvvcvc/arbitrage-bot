@@ -199,6 +199,7 @@ class RpcSimulationService:
         if amount_wei <= 0:
             raise ValueError(f"deposit_amount_with_decimals must be positive, got {amount_wei}")
         deposit_amount = amount_wei / 10**rpc.deposit_token_decimals
+        block_identifier = rpc.w3.eth.block_number
 
         # Step 1: simulate deposit -> shares
         if rpc.t0_deposit:
@@ -206,17 +207,23 @@ class RpcSimulationService:
                 amount_wei,
                 0,
                 rpc.MY_ADDRESS,
-            ).call({"from": rpc.MY_ADDRESS})
+            ).call({"from": rpc.MY_ADDRESS}, block_identifier=block_identifier)
         else:
             shares = rpc.vault_contract.functions.deposit(
                 0,
                 amount_wei,
                 rpc.MY_ADDRESS,
-            ).call({"from": rpc.MY_ADDRESS})
+            ).call({"from": rpc.MY_ADDRESS}, block_identifier=block_identifier)
+        if shares <= 0:
+            raise RuntimeError("Simulated vault deposit must mint positive shares")
 
         # Step 2: simulate withdraw with state overrides
-        current_supply = rpc.vault_contract.functions.totalSupply().call()
+        current_supply = rpc.vault_contract.functions.totalSupply().call(
+            block_identifier=block_identifier
+        )
         new_supply = current_supply + shares
+        if new_supply <= 0:
+            raise RuntimeError("Simulated vault total supply must be positive")
 
         balance_key = self.compute_balance_storage_key(rpc.MY_ADDRESS, balance_slot)
         balance_key_hex = "0x" + balance_key.hex()
@@ -236,7 +243,11 @@ class RpcSimulationService:
         amount0, amount1 = rpc.vault_contract.functions.withdraw(
             shares,
             rpc.MY_ADDRESS,
-        ).call({"from": rpc.MY_ADDRESS}, state_override=state_override)
+        ).call(
+            {"from": rpc.MY_ADDRESS},
+            block_identifier=block_identifier,
+            state_override=state_override,
+        )
 
         if rpc.t0_deposit:
             deposit_returned = amount0
@@ -244,6 +255,12 @@ class RpcSimulationService:
         else:
             deposit_returned = amount1
             paired_returned = amount0
+
+        # The deposit eth_call is isolated from the withdraw eth_call. The share
+        # and total-supply overrides reproduce the vault ERC-20 state, while the
+        # deposit-token transfer into the vault is still absent. A proportional
+        # withdraw returns this exact share of that missing transfer.
+        deposit_returned += amount_wei * shares // new_supply
 
         deposit_returned_h = deposit_returned / 10**rpc.deposit_token_decimals
         paired_returned_h = paired_returned / 10**rpc.paired_token_decimals

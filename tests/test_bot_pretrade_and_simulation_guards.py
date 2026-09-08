@@ -1,8 +1,30 @@
 import time
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from app.bot import ArbBot
+from domain.models.exchange import MarketSellQuote
+
+
+def _market_quote(quantity: float, price: float = 1.01) -> MarketSellQuote:
+    qty = Decimal(str(quantity))
+    bid = Decimal(str(price))
+    gross = qty * bid
+    rate = Decimal("0.001")
+    fee = gross * rate
+    return MarketSellQuote(
+        executable_quantity=qty,
+        best_bid_price=bid,
+        vwap_price=bid,
+        gross_quote=gross,
+        commission_rate=rate,
+        expected_commission=fee,
+        net_quote=gross - fee,
+        depth_cost_bps=Decimal("0"),
+        levels_consumed=1,
+        commission_discount_applied=False,
+    )
 
 
 def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
@@ -187,6 +209,7 @@ def _build_bot_for_plan_test():
         discrepancy_global_threshold=0.4,
         min_expected_pnl=0.1,
         test_deposit_token_amount=0.01,
+        deposit_token_amount="full",
     )
     bot.rpcClient = SimpleNamespace(
         deposit_token_decimals=18,
@@ -195,7 +218,10 @@ def _build_bot_for_plan_test():
     bot.BinanceClient = SimpleNamespace(
         taker_fee=0.001,
         deposit_token_name="USDC",
+        additional_pair=False,
         get_price=lambda specific_symbol=None: 1.01 if specific_symbol is None else 1.0,
+        get_best_bid_price=lambda: 1.01,
+        get_market_sell_quote=lambda quantity: _market_quote(quantity),
         get_token_price_usd=lambda token_name: 1.0,
     )
     bot.TradeLogger = SimpleNamespace(last_gas_total_cost=0.0)
@@ -205,7 +231,7 @@ def _build_bot_for_plan_test():
 
 def test_build_trade_plan_rejects_negative_discrepancy_without_simulation():
     bot = _build_bot_for_plan_test()
-    bot.BinanceClient.get_price = lambda specific_symbol=None: 0.99 if specific_symbol is None else 1.0
+    bot.BinanceClient.get_best_bid_price = lambda: 0.99
 
     called = {"simulate": False}
 
@@ -223,13 +249,11 @@ def test_build_trade_plan_rejects_negative_discrepancy_without_simulation():
     assert called["simulate"] is False
 
 
-def test_build_trade_plan_rejects_when_scaled_pnl_below_min():
+def test_build_trade_plan_rejects_when_exact_pnl_below_min():
     bot = _build_bot_for_plan_test()
 
     # Positive entry discrepancy so we reach simulation.
-    bot.BinanceClient.get_price = lambda specific_symbol=None: 1.01 if specific_symbol is None else 1.0
-    # Very poor simulation outcome -> negative pnl_pct.
-    bot.simulate_trade = lambda _amount: (1.0, 0.0099, 0.00001)
+    bot.simulate_trade = lambda _amount: (1.0, 9.9, 0.05)
 
     decision = bot.build_trade_plan(wallet_deposit_with_decimals=10 * 10**18)
 
@@ -238,17 +262,16 @@ def test_build_trade_plan_rejects_when_scaled_pnl_below_min():
     assert decision.simulation is not None
 
 
-def test_build_trade_plan_scales_on_full_wallet_balance():
+def test_build_trade_plan_simulates_and_values_full_wallet_balance():
     bot = _build_bot_for_plan_test()
     bot.config.min_expected_pnl = 0.0
-    bot.BinanceClient.get_price = lambda specific_symbol=None: 1.01 if specific_symbol is None else 1.0
 
     captured = {}
 
     def fake_simulate_trade(amount_with_decimals):
         captured["sim_amount_with_decimals"] = amount_with_decimals
         # Nice outcome: almost all returned in deposit + enough paired for profit.
-        return 1.0, 0.009, 0.001
+        return 1.0, 18.0, 2.0
 
     bot.simulate_trade = fake_simulate_trade
 
@@ -256,6 +279,6 @@ def test_build_trade_plan_scales_on_full_wallet_balance():
     decision = bot.build_trade_plan(wallet_deposit_with_decimals=wallet_balance_with_decimals)
 
     assert decision.accepted is True
-    assert captured["sim_amount_with_decimals"] == int(0.01 * 10**18)
+    assert captured["sim_amount_with_decimals"] == wallet_balance_with_decimals
     assert decision.simulation is not None
-    assert decision.simulation.wallet_target_amount == 20.0
+    assert decision.simulation.trade_amount == 20.0

@@ -14,8 +14,7 @@ from domain.models.exchange import SellExecutionResult
 
 @dataclass(frozen=True)
 class TradeExecutionInput:
-    configured_amount: str
-    wallet_deposit_with_decimals: int
+    planned_amount_with_decimals: int
     deposit_token_decimals: int
     deposit_token_name: str
     expected_discrepancy_pct: float
@@ -45,8 +44,8 @@ class TradeExecutionOrchestrator:
 
     def run(self, execution_input: TradeExecutionInput) -> TradeExecutionResult:
         trade_amount_plan = plan_trade_amount(
-            configured_amount=execution_input.configured_amount,
-            wallet_deposit_with_decimals=execution_input.wallet_deposit_with_decimals,
+            configured_amount="full",
+            wallet_deposit_with_decimals=execution_input.planned_amount_with_decimals,
             deposit_token_decimals=execution_input.deposit_token_decimals,
         )
         if trade_amount_plan.action == "skip":

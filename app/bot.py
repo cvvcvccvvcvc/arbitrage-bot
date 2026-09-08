@@ -303,18 +303,30 @@ class ArbBot:
         """Build pre-trade decision via dedicated orchestration service."""
         planning_input = TradePlanningInput(
             wallet_deposit_with_decimals=wallet_deposit_with_decimals,
+            configured_amount=self.config.deposit_token_amount,
             last_twap=self.last_twap,
             discrepancy_global_threshold=self.config.discrepancy_global_threshold,
             min_expected_pnl=self.config.min_expected_pnl,
-            test_deposit_token_amount=self.config.test_deposit_token_amount,
             gas_total_cost_usd=self.TradeLogger.last_gas_total_cost,
+            latency_horizon_seconds=getattr(self.config, "latency_horizon_seconds", 0),
+            latency_risk_lookback_seconds=getattr(
+                self.config,
+                "latency_risk_lookback_seconds",
+                0,
+            ),
+            latency_risk_sigma_multiplier=getattr(
+                self.config,
+                "latency_risk_sigma_multiplier",
+                0.0,
+            ),
         )
         return self._get_trade_plan_orchestrator().build_plan(planning_input)
 
     def execute_trade(self, plan: TradePlanDecision):
+        if plan.simulation is None:
+            raise ValueError("Accepted trade plan must include its simulation and execution amount")
         execution_input = TradeExecutionInput(
-            configured_amount=self.config.deposit_token_amount,
-            wallet_deposit_with_decimals=self._get_wallet_deposit_balance_with_decimals(),
+            planned_amount_with_decimals=plan.simulation.target_amount_with_decimals,
             deposit_token_decimals=self.rpcClient.deposit_token_decimals,
             deposit_token_name=self.exchange.deposit_token_name,
             expected_discrepancy_pct=plan.market.signed_discrepancy_vs_spot,
@@ -508,7 +520,6 @@ class ArbBot:
                 exchange=self.exchange,
                 simulate_trade_fn=self.simulate_trade,
                 resolve_deposit_token_price_usd_fn=self._get_deposit_token_price_usd,
-                to_base_units_fn=self._to_base_units,
                 from_base_units_fn=self._from_base_units,
             )
             self.trade_plan_orchestrator = service
@@ -517,7 +528,6 @@ class ArbBot:
             service.exchange = self.exchange
             service.simulate_trade_fn = self.simulate_trade
             service.resolve_deposit_token_price_usd_fn = self._get_deposit_token_price_usd
-            service.to_base_units_fn = self._to_base_units
             service.from_base_units_fn = self._from_base_units
         return service
 

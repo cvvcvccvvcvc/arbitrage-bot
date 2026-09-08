@@ -21,12 +21,29 @@ from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 from app.ports.rpc_models import DepositToBinanceExecutionResult
 from app.services.orphan_spot_cleanup_orchestrator import OrphanSpotCleanupOrchestrator
 from domain.models.exchange import SellExecutionResult, SymbolMeta
-from domain.models.trade_plan import MarketSnapshot, TradePlanDecision
+from domain.models.trade_plan import MarketSnapshot, SimulationResult, TradePlanDecision
 
 
 DEPOSIT_BASE_UNITS = 10 * 10**18 + 123
 PAIRED_BASE_UNITS = 100_123_400
 PAIRED_AMOUNT = Decimal("100.1234")
+
+
+def _planned_simulation() -> SimulationResult:
+    return SimulationResult(
+        target_amount_with_decimals=DEPOSIT_BASE_UNITS,
+        sim_amount=DEPOSIT_BASE_UNITS / 10**18,
+        realized_price=2.0,
+        deposit_returned=0.0,
+        paired_returned=float(PAIRED_AMOUNT),
+        sim_pnl_pct=0.0,
+        expected_pnl_gross_usd=0.0,
+        latency_risk_bps=0.0,
+        latency_risk_usd=0.0,
+        expected_pnl_after_costs_usd=0.0,
+        trade_amount=DEPOSIT_BASE_UNITS / 10**18,
+        market_sell_quote=None,
+    )
 
 
 @dataclass
@@ -246,7 +263,7 @@ def test_trade_rebalance_wait_and_sell_work_together(
         accepted=True,
         skip_reason=None,
         market=MarketSnapshot(2.0, 2.0, 2.1, 2.09, 0.001, 4.5, 1.0),
-        simulation=None,
+        simulation=_planned_simulation(),
     )
 
     bot.execute_trade(plan)
@@ -319,7 +336,8 @@ def test_partial_order_residual_is_recovered_by_theusdt_cleanup_owner():
     bot.exchange.market_sell = route.market_sell
     plan = TradePlanDecision(
         accepted=True, skip_reason=None,
-        market=MarketSnapshot(2.0, 2.0, 2.1, 2.09, 0.001, 4.5, 1.0), simulation=None,
+        market=MarketSnapshot(2.0, 2.0, 2.1, 2.09, 0.001, 4.5, 1.0),
+        simulation=_planned_simulation(),
     )
 
     bot.execute_trade(plan)

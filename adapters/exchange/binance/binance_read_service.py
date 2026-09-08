@@ -6,10 +6,23 @@ from decimal import Decimal
 
 from loguru import logger
 
-from domain.models.exchange import SymbolMeta
+from adapters.exchange.binance.planner import build_market_order_request
+from domain.models.exchange import (
+    CommissionSchedule,
+    MarketSellQuote,
+    OrderBookLevel,
+    SymbolMeta,
+)
+from domain.planners.market_sell_quote import (
+    effective_sell_commission_rate,
+    quote_market_sell,
+)
 
 
 class BinanceReadService:
+    MARKET_QUOTE_DEPTH_LIMIT = 100
+    DISCOUNT_BALANCE_SAFETY_FACTOR = Decimal("1.20")
+
     def _init_read_service(self, *, config, gateway) -> None:
         self.config = config
         self.gateway = gateway
@@ -57,6 +70,145 @@ class BinanceReadService:
 
         ticker = self.gateway.get_symbol_ticker(symbol=self.symbol)
         return float(ticker["price"])
+
+    def get_best_bid_price(self) -> float:
+        if self.additional_pair:
+            raise NotImplementedError("Best-bid prefilter is not implemented for routed pairs")
+        bids = self._read_bid_levels(self.symbol, limit=5)
+        return float(bids[0].price)
+
+    @staticmethod
+    def _parse_commission_schedule(payload: dict) -> CommissionSchedule:
+        try:
+            standard = payload["standardCommission"]
+            special = payload["specialCommission"]
+            tax = payload["taxCommission"]
+            discount = payload["discount"]
+            enabled = bool(discount["enabledForAccount"] and discount["enabledForSymbol"])
+            return CommissionSchedule(
+                standard_taker=Decimal(standard["taker"]),
+                standard_seller=Decimal(standard["seller"]),
+                special_taker=Decimal(special["taker"]),
+                special_seller=Decimal(special["seller"]),
+                tax_taker=Decimal(tax["taker"]),
+                tax_seller=Decimal(tax["seller"]),
+                discount_enabled=enabled,
+                discount_asset=str(discount["discountAsset"]).upper(),
+                discount_multiplier=Decimal(discount["discount"]),
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("Invalid Binance account commission response") from error
+
+    def _read_bid_levels(self, symbol: str, *, limit: int) -> tuple[OrderBookLevel, ...]:
+        payload = self.gateway.get_order_book(symbol=symbol, limit=limit)
+        try:
+            raw_bids = payload["bids"]
+            bids = tuple(
+                OrderBookLevel(price=Decimal(level[0]), quantity=Decimal(level[1]))
+                for level in raw_bids
+            )
+        except (KeyError, TypeError, ValueError, IndexError) as error:
+            raise ValueError(f"Invalid Binance order book response for {symbol}") from error
+        if not bids:
+            raise ValueError(f"Binance order book has no bids for {symbol}")
+        return bids
+
+    def _get_discount_balance_quote_value(
+        self,
+        *,
+        schedule: CommissionSchedule,
+        quote_asset: str,
+    ) -> Decimal | None:
+        if not schedule.discount_enabled or schedule.discount_asset != "BNB":
+            return None
+
+        try:
+            free_bnb = Decimal(self.gateway.get_asset_balance(asset="BNB")["free"])
+            bnb_quote_bids = self._read_bid_levels(f"BNB{quote_asset}", limit=5)
+            conservative_bnb_price = bnb_quote_bids[0].price
+        except Exception as error:
+            logger.warning(f"Unable to verify BNB commission balance; discount ignored: {error}")
+            return None
+        return free_bnb * conservative_bnb_price
+
+    def get_market_sell_quote(self, paired_amount: float) -> MarketSellQuote:
+        """Estimate a direct market sell using executable depth and account fees."""
+        if self.additional_pair:
+            raise NotImplementedError("Exact market quote is not implemented for routed pairs")
+
+        symbol_meta = self.get_symbol_meta(self.symbol)
+        order_request = build_market_order_request(
+            symbol_meta=symbol_meta,
+            amount_to_sell=Decimal(str(paired_amount)),
+            asset_to_sell=self.paired_token_name,
+        )
+        if order_request.side != "SELL" or order_request.quantity is None:
+            raise ValueError(f"Expected direct SELL request for {self.symbol}")
+
+        quantity = Decimal(order_request.quantity)
+        if quantity <= 0:
+            raise ValueError("Executable Binance market sell quantity is zero")
+        try:
+            schedule = self._parse_commission_schedule(
+                self.gateway.get_account_commission(symbol=self.symbol)
+            )
+        except Exception as error:
+            raise RuntimeError("Exact Binance account commission is unavailable") from error
+
+        discount_balance_quote_value = self._get_discount_balance_quote_value(
+            schedule=schedule,
+            quote_asset=symbol_meta.quote_asset,
+        )
+
+        # Read the main book last so its bids are as fresh as possible when the
+        # plan is accepted.
+        bids = self._read_bid_levels(self.symbol, limit=self.MARKET_QUOTE_DEPTH_LIMIT)
+        undiscounted_rate = effective_sell_commission_rate(
+            schedule,
+            apply_standard_discount=False,
+        )
+        undiscounted_quote = quote_market_sell(
+            quantity=quantity,
+            bids=bids,
+            commission_rate=undiscounted_rate,
+            commission_discount_applied=False,
+        )
+        discounted_rate = effective_sell_commission_rate(
+            schedule,
+            apply_standard_discount=True,
+        )
+        required_discount_quote_value = (
+            undiscounted_quote.gross_quote
+            * discounted_rate
+            * self.DISCOUNT_BALANCE_SAFETY_FACTOR
+        )
+        use_discount = (
+            discount_balance_quote_value is not None
+            and discount_balance_quote_value >= required_discount_quote_value
+        )
+        if not use_discount:
+            return undiscounted_quote
+
+        return quote_market_sell(
+            quantity=quantity,
+            bids=bids,
+            commission_rate=discounted_rate,
+            commission_discount_applied=True,
+        )
+
+    def get_recent_1s_price_points(self, limit: int) -> tuple[tuple[float, float], ...]:
+        if self.additional_pair:
+            raise NotImplementedError("Latency price history is not implemented for routed pairs")
+        if limit < 2 or limit > 1000:
+            raise ValueError("Binance 1s price history limit must be in [2, 1000]")
+        payload = self.gateway.get_klines(symbol=self.symbol, interval="1s", limit=limit)
+        try:
+            points = tuple((float(row[0]) / 1000.0, float(row[4])) for row in payload)
+        except (TypeError, ValueError, IndexError) as error:
+            raise ValueError(f"Invalid Binance kline response for {self.symbol}") from error
+        if len(points) < 2:
+            raise ValueError(f"Insufficient Binance kline history for {self.symbol}")
+        return points
 
     def get_token_price_usd(self, token_name: str) -> float:
         token = str(token_name or "").upper()

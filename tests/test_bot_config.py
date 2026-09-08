@@ -39,3 +39,21 @@ def test_obsolete_config_keys_are_rejected(removed_key):
 
     with pytest.raises(TypeError, match=removed_key):
         BotConfig(**data)
+
+
+def test_latency_risk_configuration_requires_enough_direct_pair_history():
+    data = json.loads((PROJECT_ROOT / "configs/params_SUSDC.json").read_text())
+    data["log_dir_path"] = "unused.csv"
+    data["latency_risk_lookback_seconds"] = 100
+
+    with pytest.raises(ValueError, match="at least 120 observations"):
+        BotConfig(**data)
+
+
+def test_latency_risk_configuration_rejects_routed_pair():
+    data = json.loads((PROJECT_ROOT / "configs/params_SUSDC.json").read_text())
+    data["log_dir_path"] = "unused.csv"
+    data["additional_pair"] = "BNBUSDC"
+
+    with pytest.raises(ValueError, match="only supported for direct"):
+        BotConfig(**data)

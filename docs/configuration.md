@@ -74,18 +74,25 @@ capitalization because changing them is an interface migration.
 | Field | Type / unit | Meaning |
 | --- | --- | --- |
 | `deposit_token_amount` | `"full"` or numeric-compatible value | actual on-chain deposit amount; `"full"` uses the current wallet balance |
-| `test_deposit_token_amount` | deposit-token units | fixed amount used for storage-slot discovery, simulation, and the wallet-minimum guard |
-| `discrepancy_global_threshold` | percentage points | minimum signed net Binance-vs-pool discrepancy; comparison is strict `>` |
-| `min_expected_pnl` | USD | minimum scaled PnL after the last gas baseline; comparison is `>=` |
+| `test_deposit_token_amount` | deposit-token units | small amount used only for storage-slot discovery and the wallet-minimum guard |
+| `discrepancy_global_threshold` | percentage points | cheap direct-pair gross-best-bid prefilter (routed pairs retain fee-adjusted pricing); comparison is strict `>` |
+| `min_expected_pnl` | USD | minimum full-size expected PnL after exact modeled commission, depth, last gas baseline, and latency reserve; comparison is `>=` |
+| `latency_horizon_seconds` | seconds | delay horizon used to calculate market-move returns; must be positive when latency risk is enabled |
+| `latency_risk_lookback_seconds` | one-second observations, `2..1000` | recent Binance kline window; it must leave at least 120 horizon returns |
+| `latency_risk_sigma_multiplier` | non-negative multiplier | number of horizon standard deviations reserved from expected PnL; `0` disables the reserve |
 | `enable_action_execution` | boolean, default `false` | gates the main vault `deposit -> withdraw -> sell` action after plan acceptance |
 
 This flag is not a global read-only mode. Capital sync and pre-trade recovery
 run before the main-entry gate and may still move funds.
 
-The planner scales simulated PnL to current wallet balance. If
-`deposit_token_amount` is a fixed number instead of `"full"`, plan notional and
-execution notional can therefore differ. This is existing behavior and should
-be reviewed before introducing fixed-amount configurations.
+The planner simulates `deposit_token_amount` at full size and binds that exact
+integer base-unit amount into the accepted execution plan. A fixed amount and
+`"full"` therefore use the same notional in simulation and execution.
+
+Latency risk currently supports direct Binance pairs only. Enabling it on a
+routed pair fails configuration at startup. SUSDC uses a six-second horizon,
+900 observations, and a `1.0` sigma multiplier; its discrepancy prefilter is
+`0.01%`, while the final economic threshold remains `0.20 USD`.
 
 ### Timing
 

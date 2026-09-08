@@ -153,7 +153,6 @@ def wire_runtime_services(
         exchange=bot.exchange,
         simulate_trade_fn=bot.simulate_trade,
         resolve_deposit_token_price_usd_fn=bot._get_deposit_token_price_usd,
-        to_base_units_fn=bot._to_base_units,
         from_base_units_fn=bot._from_base_units,
     )
     bot.trading_step_orchestrator = TradingStepOrchestrator(

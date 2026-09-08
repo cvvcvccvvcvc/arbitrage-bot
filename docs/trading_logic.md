@@ -141,43 +141,67 @@ continue policy checks. Regular loop sleeps do not run this heartbeat.
 
 ### 3. Trade planning
 
-`TradePlanOrchestrator` reads pool spot, Binance executable price, taker fee,
-and current TWAP but submits no orders or transactions.
+`TradePlanOrchestrator` reads pool spot, Binance market data, account
+commissions, recent one-second prices, and current TWAP but submits no orders
+or transactions.
 
 #### Discrepancy and simulation
 
-It calculates:
+For a direct pair, the first gate is deliberately cheap. It compares the pool
+spot with the current gross best bid:
 
 ```text
-net_sell_price = binance_price * (1 - taker_fee)
-signed_discrepancy_pct = (net_sell_price / pool_spot_price - 1) * 100
+prefilter_discrepancy_pct = (best_bid / pool_spot_price - 1) * 100
 ```
 
 The discrepancy must be strictly greater than
 `discrepancy_global_threshold`; a non-positive pool price cannot pass a
-positive threshold. The bot then converts `test_deposit_token_amount` to base
-units and simulates the vault cycle with `eth_call`. Simulation failure rejects
-the plan with `simulation_failed` and never enters actions.
+positive threshold. This gate only avoids expensive simulations for clearly
+bad candidates; it is not a profitability decision and does not estimate a
+fee. Routed pairs retain their two-ticker, configured-fee prefilter.
 
-The simulated return is valued at the Binance net sell price:
+The bot resolves the exact execution amount from `deposit_token_amount` and
+the current wallet balance, then simulates that full vault cycle with
+`eth_call`. The accepted plan retains the exact integer base-unit amount and
+execution cannot replace it with a later balance read. Simulation failure
+rejects the plan with `simulation_failed` and never enters actions.
+
+#### Direct-pair execution quote and risk
+
+After simulation, direct-pair planning normalizes the returned paired quantity
+with the same four-decimal and Binance `LOT_SIZE` rules used by execution. It
+then walks up to 100 current bid levels to calculate gross proceeds and VWAP.
+The account-specific standard, special, tax, seller, and taker components come
+from Binance's account-commission endpoint. The standard BNB discount is used
+only when enabled for both account and symbol and the observed BNB balance
+covers 120% of its estimated discounted component. If exact commission data or
+sufficient order-book depth is unavailable, the plan fails closed with
+`market_quote_failed`.
+
+When `latency_risk_sigma_multiplier` is positive, the planner also reads recent
+one-second closes. It forward-fills them to a one-second grid and calculates
+the sample standard deviation of overlapping returns separated by
+`latency_horizon_seconds`. The configured multiplier turns that standard
+deviation into a basis-point reserve. Missing or malformed history fails closed
+with `market_risk_failed`; a genuinely constant valid window yields zero risk.
+
+The final direct-pair economics are:
 
 ```text
-total_back = deposit_returned + paired_returned * net_sell_price
-sim_pnl_fraction = total_back / simulated_amount - 1
+gross_pnl_usd =
+  (deposit_returned + orderbook_gross_quote - expected_commission - trade_amount)
+  * deposit_token_usd_price
+latency_risk_usd =
+  orderbook_gross_quote * deposit_token_usd_price * latency_risk_bps / 10_000
+expected_pnl_after_costs_usd = gross_pnl_usd - gas_usd - latency_risk_usd
 ```
 
-#### Scaling and PnL gate
-
-The same PnL fraction is scaled to the current wallet deposit-token balance,
-not `max_deposit_amnt` or a configured fixed execution amount:
-
-```text
-gross_pnl_usd = sim_pnl_fraction * wallet_amount * deposit_token_usd_price
-after_gas_usd = gross_pnl_usd - last_observed_gas_cost_usd
-```
-
-The plan passes when `after_gas_usd >= min_expected_pnl`. Gas uses the last
-realized baseline stored by `TradeLogger`, or its initial value before a trade.
+The plan passes only when
+`expected_pnl_after_costs_usd >= min_expected_pnl`. Gas uses the last realized
+baseline stored by `TradeLogger`, or its initial value before a trade. There is
+no small-simulation scaling in this path. Routed pairs retain their existing
+fee-adjusted price calculation and are rejected at startup if latency risk is
+enabled for them.
 
 ### 4. Action execution
 

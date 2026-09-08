@@ -72,3 +72,38 @@ def compute_volatility_and_twap(
 
     return float(sigma), twap
 
+
+def compute_horizon_volatility_bps(
+    *,
+    data: Sequence[tuple[float, float]],
+    horizon_seconds: int,
+    min_observations: int = 120,
+) -> float:
+    """Sample standard deviation of overlapping horizon returns, in basis points."""
+    if horizon_seconds <= 0:
+        raise ValueError("Latency horizon must be positive")
+    if min_observations < 2:
+        raise ValueError("At least two latency observations are required")
+    if len(data) < 2:
+        raise ValueError("Insufficient price history for latency risk")
+
+    times = np.array([int(t) for t, _ in data], dtype=int)
+    prices = np.array([float(p) for _, p in data], dtype=float)
+    if not np.all(np.isfinite(prices)) or np.any(prices <= 0):
+        raise ValueError("Latency price history must contain finite positive prices")
+    if np.any(np.diff(times) < 0):
+        raise ValueError("Latency price history must be sorted by timestamp")
+
+    interpolated = _interpolate_to_grid(times=times, prices=prices, interval=1)
+    if len(interpolated) <= horizon_seconds:
+        raise ValueError("Insufficient price span for latency horizon")
+
+    log_returns = np.log(interpolated[horizon_seconds:] / interpolated[:-horizon_seconds])
+    if len(log_returns) < min_observations:
+        raise ValueError(
+            f"Insufficient latency observations: {len(log_returns)} < {min_observations}"
+        )
+    sigma_bps = np.std(log_returns, ddof=1) * 10_000
+    if not np.isfinite(sigma_bps):
+        raise ValueError("Latency volatility is not finite")
+    return float(sigma_bps)

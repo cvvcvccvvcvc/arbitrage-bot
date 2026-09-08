@@ -1,6 +1,7 @@
 import pytest
 
 from domain.planners.trade import (
+    compute_expected_pnl_usd,
     compute_net_sell_price,
     compute_signed_discrepancy,
     compute_sim_pnl_pct,
@@ -45,6 +46,22 @@ def test_scale_pnl_usd():
     )
     assert gross == pytest.approx(15.0)
     assert after == pytest.approx(14.8)
+
+
+def test_expected_pnl_subtracts_exact_commission_and_latency_reserve_once():
+    gross, latency, after = compute_expected_pnl_usd(
+        deposit_returned=40.0,
+        market_sell_gross_quote=60.0,
+        market_sell_net_quote=59.94,
+        trade_amount=99.0,
+        deposit_price_usd=1.0,
+        gas_usd=0.2,
+        latency_risk_bps=10.0,
+    )
+
+    assert gross == pytest.approx(0.94)
+    assert latency == pytest.approx(0.06)
+    assert after == pytest.approx(0.68)
 
 
 def test_discrepancy_gate():

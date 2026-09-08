@@ -44,6 +44,39 @@ def scale_pnl_usd(
     return gross, after_gas
 
 
+def compute_expected_pnl_usd(
+    *,
+    deposit_returned: float,
+    market_sell_gross_quote: float,
+    market_sell_net_quote: float,
+    trade_amount: float,
+    deposit_price_usd: float,
+    gas_usd: float,
+    latency_risk_bps: float,
+) -> tuple[float, float, float]:
+    """Return gross PnL, latency reserve, and final expected PnL in USD."""
+    if trade_amount <= 0:
+        raise ValueError("Trade amount must be positive")
+    if deposit_price_usd <= 0:
+        raise ValueError("Deposit-token USD price must be positive")
+    if gas_usd < 0:
+        raise ValueError("Gas cost cannot be negative")
+    if latency_risk_bps < 0:
+        raise ValueError("Latency risk cannot be negative")
+
+    gross_pnl_usd = (
+        deposit_returned + market_sell_net_quote - trade_amount
+    ) * deposit_price_usd
+    latency_risk_usd = (
+        market_sell_gross_quote
+        * deposit_price_usd
+        * latency_risk_bps
+        / 10_000
+    )
+    expected_after_costs_usd = gross_pnl_usd - gas_usd - latency_risk_usd
+    return gross_pnl_usd, latency_risk_usd, expected_after_costs_usd
+
+
 def passes_discrepancy_gate(discrepancy: float, threshold: float) -> bool:
     """Plan proceeds only when signed discrepancy is strictly above threshold."""
     return discrepancy > threshold
@@ -52,4 +85,3 @@ def passes_discrepancy_gate(discrepancy: float, threshold: float) -> bool:
 def passes_pnl_gate(pnl_usd_after_gas: float, min_expected_pnl: float) -> bool:
     """Plan proceeds only when scaled P&L passes configured minimum."""
     return pnl_usd_after_gas >= min_expected_pnl
-

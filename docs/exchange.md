@@ -38,6 +38,29 @@ Routed planning includes fees for both legs. Execution uses the confirmed
 first-leg proceeds with the intermediate-balance buffers described below;
 it does not subtract the planner's fee estimate again.
 
+Direct-pair entry planning does not use `get_price()` or the last-trade ticker.
+`get_best_bid_price()` supplies only the cheap prefilter. After the exact vault
+simulation, `get_market_sell_quote()` normalizes the planned quantity with
+`build_market_order_request()`, consumes current bids in descending order, and
+returns typed gross proceeds, VWAP, depth cost, commission, and net proceeds.
+Insufficient depth in the 100-level snapshot is an error rather than a partial
+quote. Routed pairs do not yet implement this exact quote path.
+
+The quote uses Binance's signed `GET /api/v3/account/commission` response,
+including standard, special, tax, taker, and seller components. Only the
+standard component receives the configured discount. BNB discounting is
+assumed only when it is enabled for account and symbol and the current BNB
+balance, valued conservatively at the `BNB{quote}` bid, covers the estimated
+discounted standard fee with a 20% balance cushion. An unavailable commission
+endpoint fails the candidate closed; inability to prove sufficient BNB falls
+back to the exact undiscounted rate. See Binance's
+[commission FAQ](https://github.com/binance/binance-spot-api-docs/blob/master/faqs/commission_faq.md)
+and [order-book endpoint](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#order-book).
+
+`get_recent_1s_price_points()` reads at most 1,000 one-second Binance klines for
+the direct symbol. The domain planner, not the adapter, converts these points
+into the configured execution-horizon standard deviation.
+
 `get_token_price_usd()` is the single USD-price resolver exposed through
 `ExchangeReadPort` and used by the bot, exchange actions, and trade logger.
 USDT/USDC resolve to 1 without a ticker read; other tokens try USDT and then

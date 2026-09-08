@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from domain.models.trade_plan import MarketSnapshot, TradePlanDecision
+from domain.models.trade_plan import MarketSnapshot, SimulationResult, TradePlanDecision
 from domain.models.exchange import SellExecutionResult
 from app.models.trade_runtime import TradeInfo
 from app.bot import ArbBot
@@ -56,7 +56,7 @@ def _dummy_trade_result():
     )
 
 
-def _accepted_plan():
+def _accepted_plan(amount_with_decimals=10**18):
     market = MarketSnapshot(
         pool_spot_price=1.0,
         pool_twap_price=1.0,
@@ -70,7 +70,20 @@ def _accepted_plan():
         accepted=True,
         skip_reason=None,
         market=market,
-        simulation=None,
+        simulation=SimulationResult(
+            target_amount_with_decimals=amount_with_decimals,
+            sim_amount=amount_with_decimals / 10**18,
+            realized_price=1.0,
+            deposit_returned=0.0,
+            paired_returned=0.0,
+            sim_pnl_pct=0.0,
+            expected_pnl_gross_usd=0.0,
+            latency_risk_bps=0.0,
+            latency_risk_usd=0.0,
+            expected_pnl_after_costs_usd=0.0,
+            trade_amount=amount_with_decimals / 10**18,
+            market_sell_quote=None,
+        ),
     )
 
 
@@ -134,7 +147,7 @@ def test_execute_trade_full_uses_exact_wallet_base_units():
 
     bot.real_trade = fake_real_trade
 
-    bot.execute_trade(_accepted_plan())
+    bot.execute_trade(_accepted_plan(wallet_wei))
 
     assert captured["real_amount"] == wallet_wei
     assert isinstance(captured["real_amount"], int)
@@ -150,10 +163,9 @@ def test_execute_trade_fixed_amount_converts_to_integer_base_units():
         return _dummy_trade_result()
 
     bot.real_trade = fake_real_trade
-
-    bot.execute_trade(_accepted_plan())
-
     expected_wei = 20100000000000000000
+    bot.execute_trade(_accepted_plan(expected_wei))
+
     assert captured["real_amount"] == expected_wei
 
 
@@ -173,7 +185,7 @@ def test_execute_trade_refreshes_balance_caches_before_logging():
     bot.real_trade = lambda _amount: _dummy_trade_result()
     bot.TradeLogger.log_trade = lambda **kwargs: captured.update(snapshot=kwargs.get("balance_snapshot")) or False
 
-    bot.execute_trade(_accepted_plan())
+    bot.execute_trade(_accepted_plan(wallet_wei))
 
     assert captured["cex_refresh"] == 1
     assert captured["rpc_refresh"] == 1
@@ -201,7 +213,7 @@ def test_execute_trade_uses_fallback_snapshot_when_refresh_fails():
     bot.real_trade = lambda _amount: _dummy_trade_result()
     bot.TradeLogger.log_trade = lambda **kwargs: captured.update(snapshot=kwargs.get("balance_snapshot")) or False
 
-    bot.execute_trade(_accepted_plan())
+    bot.execute_trade(_accepted_plan(wallet_wei))
 
     snapshot = captured["snapshot"]
     assert snapshot is not None
