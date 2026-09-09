@@ -319,6 +319,11 @@ class ArbBot:
                 "latency_risk_sigma_multiplier",
                 0.0,
             ),
+            latency_risk_floor_bps=getattr(
+                self.config,
+                "latency_risk_floor_bps",
+                0.0,
+            ),
         )
         return self._get_trade_plan_orchestrator().build_plan(planning_input)
 

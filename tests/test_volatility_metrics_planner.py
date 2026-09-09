@@ -5,6 +5,7 @@ import pytest
 
 from domain.planners.volatility_metrics import (
     compute_horizon_volatility_bps,
+    compute_latency_risk_bps,
     compute_volatility_and_twap,
 )
 
@@ -72,4 +73,29 @@ def test_horizon_volatility_rejects_too_few_observations():
             data=[(float(second), 100.0) for second in range(10)],
             horizon_seconds=6,
             min_observations=120,
+        )
+
+
+@pytest.mark.parametrize(
+    ("sigma_bps", "expected"),
+    [(0.0, 3.5), (3.5, 3.5), (4.0, 4.0)],
+)
+def test_latency_risk_uses_floor_until_scaled_sigma_exceeds_it(
+    sigma_bps,
+    expected,
+):
+    assert compute_latency_risk_bps(
+        sigma_bps=sigma_bps,
+        sigma_multiplier=1.0,
+        floor_bps=3.5,
+    ) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
+def test_latency_risk_rejects_invalid_floor(value):
+    with pytest.raises(ValueError, match="floor_bps"):
+        compute_latency_risk_bps(
+            sigma_bps=1.0,
+            sigma_multiplier=1.0,
+            floor_bps=value,
         )

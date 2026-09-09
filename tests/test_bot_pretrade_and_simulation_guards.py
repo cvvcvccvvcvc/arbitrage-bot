@@ -279,6 +279,6 @@ def test_build_trade_plan_simulates_and_values_full_wallet_balance():
     decision = bot.build_trade_plan(wallet_deposit_with_decimals=wallet_balance_with_decimals)
 
     assert decision.accepted is True
-    assert captured["sim_amount_with_decimals"] == wallet_balance_with_decimals
+    assert captured["sim_amount_with_decimals"] == wallet_balance_with_decimals - 1
     assert decision.simulation is not None
     assert decision.simulation.trade_amount == 20.0

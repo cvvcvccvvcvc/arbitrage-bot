@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Sequence
 
 import numpy as np
@@ -107,3 +108,24 @@ def compute_horizon_volatility_bps(
     if not np.isfinite(sigma_bps):
         raise ValueError("Latency volatility is not finite")
     return float(sigma_bps)
+
+
+def compute_latency_risk_bps(
+    *,
+    sigma_bps: float,
+    sigma_multiplier: float,
+    floor_bps: float,
+) -> float:
+    """Apply a minimum reserve to the scaled execution-horizon volatility."""
+    values = {
+        "sigma_bps": float(sigma_bps),
+        "sigma_multiplier": float(sigma_multiplier),
+        "floor_bps": float(floor_bps),
+    }
+    for name, value in values.items():
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{name} must be finite and non-negative")
+    return max(
+        values["sigma_bps"] * values["sigma_multiplier"],
+        values["floor_bps"],
+    )

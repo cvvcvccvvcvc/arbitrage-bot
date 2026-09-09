@@ -164,8 +164,9 @@ def test_build_plan_accepts_exact_full_size_vault_and_market_quote():
     assert decision.skip_reason is None
     assert decision.simulation is not None
     assert decision.simulation.trade_amount == 20.0
-    simulate_trade.assert_called_once_with(20 * 10**18)
-    assert decision.simulation.target_amount_with_decimals == 20 * 10**18
+    expected_amount = 20 * 10**18 - 1
+    simulate_trade.assert_called_once_with(expected_amount)
+    assert decision.simulation.target_amount_with_decimals == expected_amount
     assert decision.market.taker_fee == pytest.approx(0.001)
     exchange.get_market_sell_quote.assert_called_once_with(2.0)
 
@@ -202,6 +203,37 @@ def test_build_plan_subtracts_one_sigma_six_second_latency_risk():
         - decision.simulation.latency_risk_usd
     )
     exchange.get_recent_1s_price_points.assert_called_once_with(900)
+
+
+def test_build_plan_rejects_constant_market_when_latency_floor_consumes_profit():
+    rpc = SimpleNamespace(deposit_token_decimals=18, get_price=lambda: 1.0)
+    exchange = _exchange(best_bid=1.01, quote=_quote(2.0, best_bid=1.01))
+    exchange.get_recent_1s_price_points.return_value = tuple(
+        (float(second), 1.0) for second in range(200)
+    )
+    service = _service(
+        rpc=rpc,
+        exchange=exchange,
+        simulate_trade=MagicMock(return_value=(1.0, 18.0, 2.0)),
+        resolve_price=MagicMock(return_value=1.0),
+    )
+
+    decision = service.build_plan(
+        _input(
+            wallet_deposit_with_decimals=20 * 10**18,
+            min_expected_pnl=0.0175,
+            latency_horizon_seconds=6,
+            latency_risk_lookback_seconds=900,
+            latency_risk_sigma_multiplier=1.0,
+            latency_risk_floor_bps=3.5,
+        )
+    )
+
+    assert decision.accepted is False
+    assert decision.skip_reason == "below_min_expected_pnl"
+    assert decision.simulation is not None
+    assert decision.simulation.latency_risk_bps == pytest.approx(3.5)
+    assert decision.simulation.expected_pnl_after_costs_usd < 0.0175
 
 
 def test_build_plan_fails_closed_when_exact_market_quote_is_unavailable():

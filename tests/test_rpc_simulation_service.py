@@ -61,6 +61,39 @@ def test_simulate_trade_rejects_zero_minted_shares():
     rpc.vault_contract.functions.withdraw.assert_not_called()
 
 
+def test_simulate_trade_identifies_deposit_call_failure():
+    rpc = _make_rpc_for_simulation()
+    rpc.vault_contract.functions.deposit.return_value.call.side_effect = RuntimeError("revert")
+    service = RpcSimulationService(rpc=rpc)
+
+    with pytest.raises(RuntimeError, match="Vault deposit simulation failed: revert"):
+        service.simulate_trade(1000, supply_slot=2, balance_slot=0)
+
+    rpc.vault_contract.functions.totalSupply.assert_not_called()
+
+
+def test_simulate_trade_identifies_total_supply_read_failure():
+    rpc = _make_rpc_for_simulation()
+    rpc.vault_contract.functions.totalSupply.return_value.call.side_effect = RuntimeError(
+        "unavailable"
+    )
+    service = RpcSimulationService(rpc=rpc)
+
+    with pytest.raises(RuntimeError, match="Vault total-supply read failed: unavailable"):
+        service.simulate_trade(1000, supply_slot=2, balance_slot=0)
+
+    rpc.vault_contract.functions.withdraw.assert_not_called()
+
+
+def test_simulate_trade_identifies_withdraw_call_failure():
+    rpc = _make_rpc_for_simulation()
+    rpc.vault_contract.functions.withdraw.return_value.call.side_effect = RuntimeError("revert")
+    service = RpcSimulationService(rpc=rpc)
+
+    with pytest.raises(RuntimeError, match="Vault withdraw simulation failed: revert"):
+        service.simulate_trade(1000, supply_slot=2, balance_slot=0)
+
+
 def test_simulate_trade_returns_expected_components_t0_deposit():
     rpc = _make_rpc_for_simulation(t0_deposit=True)
     service = RpcSimulationService(rpc=rpc)

@@ -18,7 +18,10 @@ from domain.planners.trade import (
     scale_pnl_usd,
 )
 from domain.planners.trade_execution import plan_trade_amount
-from domain.planners.volatility_metrics import compute_horizon_volatility_bps
+from domain.planners.volatility_metrics import (
+    compute_horizon_volatility_bps,
+    compute_latency_risk_bps,
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,7 @@ class TradePlanningInput:
     latency_horizon_seconds: int = 0
     latency_risk_lookback_seconds: int = 0
     latency_risk_sigma_multiplier: float = 0.0
+    latency_risk_floor_bps: float = 0.0
 
 
 class TradePlanOrchestrator:
@@ -160,10 +164,11 @@ class TradePlanOrchestrator:
                         data=points,
                         horizon_seconds=planning_input.latency_horizon_seconds,
                     )
-                    latency_risk_bps = (
-                        latency_sigma_bps
-                        * planning_input.latency_risk_sigma_multiplier
-                    )
+                latency_risk_bps = compute_latency_risk_bps(
+                    sigma_bps=latency_sigma_bps,
+                    sigma_multiplier=planning_input.latency_risk_sigma_multiplier,
+                    floor_bps=planning_input.latency_risk_floor_bps,
+                )
             except Exception as error:
                 logger.warning(f"[MARKET RISK]\n  failed={error}")
                 logger.info("[PLAN RESULT]\n  accepted=false\n  reason=market_risk_failed")
@@ -221,6 +226,7 @@ class TradePlanOrchestrator:
                 f"  lookback_seconds={planning_input.latency_risk_lookback_seconds}\n"
                 f"  sigma_bps={latency_sigma_bps:.4f}\n"
                 f"  sigma_multiplier={planning_input.latency_risk_sigma_multiplier:.4f}\n"
+                f"  floor_bps={planning_input.latency_risk_floor_bps:.4f}\n"
                 f"  reserve_bps={latency_risk_bps:.4f}"
             )
             expected_pnl_gross_usd, latency_risk_usd, expected_pnl_after_costs_usd = (
@@ -238,7 +244,10 @@ class TradePlanOrchestrator:
                 deposit_returned_h + float(market_sell_quote.net_quote)
             ) / sim_amount - 1
         else:
-            if planning_input.latency_risk_sigma_multiplier > 0:
+            if (
+                planning_input.latency_risk_sigma_multiplier > 0
+                or planning_input.latency_risk_floor_bps > 0
+            ):
                 logger.info(
                     "[PLAN RESULT]\n"
                     "  accepted=false\n"

@@ -56,12 +56,20 @@ class BotConfig:
     latency_horizon_seconds: int = 0
     latency_risk_lookback_seconds: int = 0
     latency_risk_sigma_multiplier: float = 0.0
+    latency_risk_floor_bps: float = 0.0
 
     def __post_init__(self) -> None:
         multiplier = float(self.latency_risk_sigma_multiplier)
         if not math.isfinite(multiplier) or multiplier < 0:
             raise ValueError("latency_risk_sigma_multiplier must be finite and non-negative")
+        floor_bps = float(self.latency_risk_floor_bps)
+        if not math.isfinite(floor_bps) or floor_bps < 0:
+            raise ValueError("latency_risk_floor_bps must be finite and non-negative")
         if multiplier == 0:
+            if floor_bps > 0:
+                raise ValueError(
+                    "latency_risk_floor_bps requires a positive latency_risk_sigma_multiplier"
+                )
             return
         if self.additional_pair:
             raise ValueError("Latency risk is only supported for direct Binance pairs")

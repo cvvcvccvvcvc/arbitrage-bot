@@ -8,8 +8,8 @@ from typing import Callable, Literal
 
 from loguru import logger
 
-from domain.planners.trade_execution import plan_trade_amount
 from domain.models.exchange import SellExecutionResult
+from domain.planners.trade_execution import from_base_units
 
 
 @dataclass(frozen=True)
@@ -43,29 +43,29 @@ class TradeExecutionOrchestrator:
         self.log_trade_fn = log_trade_fn
 
     def run(self, execution_input: TradeExecutionInput) -> TradeExecutionResult:
-        trade_amount_plan = plan_trade_amount(
-            configured_amount="full",
-            wallet_deposit_with_decimals=execution_input.planned_amount_with_decimals,
-            deposit_token_decimals=execution_input.deposit_token_decimals,
-        )
-        if trade_amount_plan.action == "skip":
+        planned_amount_with_decimals = int(execution_input.planned_amount_with_decimals)
+        if planned_amount_with_decimals <= 0:
             logger.warning("[ACTION]\n  skipped=true\n  reason=non_positive_amount")
             return TradeExecutionResult(
                 action="skip",
-                reason=trade_amount_plan.reason,
+                reason="non_positive_amount",
                 new_balance_state=None,
                 new_no_wait=None,
             )
+        planned_amount_token = from_base_units(
+            planned_amount_with_decimals,
+            execution_input.deposit_token_decimals,
+        )
 
         logger.info(
             "[ACTION]\n"
-            f"  executing_trade_amount={trade_amount_plan.amount_token:.6f} "
+            f"  executing_trade_amount={planned_amount_token:.6f} "
             f"{execution_input.deposit_token_name}"
         )
 
         try:
             trade_info, trade_result = self.execute_chain_and_sell_fn(
-                trade_amount_plan.amount_with_decimals
+                planned_amount_with_decimals
             )
 
             assert trade_info.paired_returned >= 0, (
@@ -110,7 +110,7 @@ class TradeExecutionOrchestrator:
         try:
             balance_snapshot = self.collect_balance_snapshot_fn()
             no_wait = self.log_trade_fn(
-                deposit_amount=trade_amount_plan.amount_token,
+                deposit_amount=planned_amount_token,
                 sell_order=trade_result,
                 trade_info=trade_info,
                 expected_discrepancy_pct=execution_input.expected_discrepancy_pct,

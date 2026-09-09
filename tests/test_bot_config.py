@@ -57,3 +57,22 @@ def test_latency_risk_configuration_rejects_routed_pair():
 
     with pytest.raises(ValueError, match="only supported for direct"):
         BotConfig(**data)
+
+
+@pytest.mark.parametrize("value", [-1, "nan", "inf"])
+def test_latency_risk_configuration_rejects_invalid_floor(value):
+    data = json.loads((PROJECT_ROOT / "configs/params_SUSDC.json").read_text())
+    data["log_dir_path"] = "unused.csv"
+    data["latency_risk_floor_bps"] = value
+
+    with pytest.raises(ValueError, match="latency_risk_floor_bps"):
+        BotConfig(**data)
+
+
+def test_latency_risk_floor_requires_enabled_sigma_model():
+    data = json.loads((PROJECT_ROOT / "configs/params_SUSDC.json").read_text())
+    data["log_dir_path"] = "unused.csv"
+    data["latency_risk_sigma_multiplier"] = 0
+
+    with pytest.raises(ValueError, match="requires a positive"):
+        BotConfig(**data)

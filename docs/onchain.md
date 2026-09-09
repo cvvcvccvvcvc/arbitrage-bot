@@ -74,6 +74,8 @@ on-chain upgrade or prove that the configured addresses are the intended pair.
 - ERC-20 amounts crossing the RPC boundary are integer base units.
 - Conversion uses contract-reported token decimals and rounds down when
   creating base units.
+- A `"full"` vault trade retains one indivisible deposit-token base unit in the
+  wallet to tolerate a one-unit difference between adjacent RPC balance views.
 - Human token values are produced only after explicit division by
   `10 ** decimals`.
 - Native gas balances and reserves use the native-token unit indicated by their
@@ -124,7 +126,8 @@ Slot behavior:
   balance recovers, readiness retries immediately instead of waiting 300
   seconds;
 - planning failure returns a rejected `simulation_failed` decision; it never
-  falls through to a real transaction.
+  falls through to a real transaction; errors identify whether the failing
+  simulation stage was deposit, total-supply read, or overridden withdraw.
 
 Storage layout is implementation-specific. Treat a vault upgrade as a
 simulation compatibility change, not only an address edit.

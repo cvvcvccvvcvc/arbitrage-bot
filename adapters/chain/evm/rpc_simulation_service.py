@@ -202,25 +202,31 @@ class RpcSimulationService:
         block_identifier = rpc.w3.eth.block_number
 
         # Step 1: simulate deposit -> shares
-        if rpc.t0_deposit:
-            shares = rpc.vault_contract.functions.deposit(
-                amount_wei,
-                0,
-                rpc.MY_ADDRESS,
-            ).call({"from": rpc.MY_ADDRESS}, block_identifier=block_identifier)
-        else:
-            shares = rpc.vault_contract.functions.deposit(
-                0,
-                amount_wei,
-                rpc.MY_ADDRESS,
-            ).call({"from": rpc.MY_ADDRESS}, block_identifier=block_identifier)
+        try:
+            if rpc.t0_deposit:
+                shares = rpc.vault_contract.functions.deposit(
+                    amount_wei,
+                    0,
+                    rpc.MY_ADDRESS,
+                ).call({"from": rpc.MY_ADDRESS}, block_identifier=block_identifier)
+            else:
+                shares = rpc.vault_contract.functions.deposit(
+                    0,
+                    amount_wei,
+                    rpc.MY_ADDRESS,
+                ).call({"from": rpc.MY_ADDRESS}, block_identifier=block_identifier)
+        except Exception as error:
+            raise RuntimeError(f"Vault deposit simulation failed: {error}") from error
         if shares <= 0:
             raise RuntimeError("Simulated vault deposit must mint positive shares")
 
         # Step 2: simulate withdraw with state overrides
-        current_supply = rpc.vault_contract.functions.totalSupply().call(
-            block_identifier=block_identifier
-        )
+        try:
+            current_supply = rpc.vault_contract.functions.totalSupply().call(
+                block_identifier=block_identifier
+            )
+        except Exception as error:
+            raise RuntimeError(f"Vault total-supply read failed: {error}") from error
         new_supply = current_supply + shares
         if new_supply <= 0:
             raise RuntimeError("Simulated vault total supply must be positive")
@@ -240,14 +246,17 @@ class RpcSimulationService:
             }
         }
 
-        amount0, amount1 = rpc.vault_contract.functions.withdraw(
-            shares,
-            rpc.MY_ADDRESS,
-        ).call(
-            {"from": rpc.MY_ADDRESS},
-            block_identifier=block_identifier,
-            state_override=state_override,
-        )
+        try:
+            amount0, amount1 = rpc.vault_contract.functions.withdraw(
+                shares,
+                rpc.MY_ADDRESS,
+            ).call(
+                {"from": rpc.MY_ADDRESS},
+                block_identifier=block_identifier,
+                state_override=state_override,
+            )
+        except Exception as error:
+            raise RuntimeError(f"Vault withdraw simulation failed: {error}") from error
 
         if rpc.t0_deposit:
             deposit_returned = amount0

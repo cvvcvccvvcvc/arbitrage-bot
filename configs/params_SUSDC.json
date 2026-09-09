@@ -13,6 +13,7 @@
   "latency_horizon_seconds": 6,
   "latency_risk_lookback_seconds": 900,
   "latency_risk_sigma_multiplier": 1.0,
+  "latency_risk_floor_bps": 3.5,
   "min_paired_pct_binance": 0.1,
   "min_deposit_wallet_to_rebalance": 150,
   "vol_window_seconds": 600,

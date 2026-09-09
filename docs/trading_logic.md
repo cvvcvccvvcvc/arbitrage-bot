@@ -162,9 +162,11 @@ fee. Routed pairs retain their two-ticker, configured-fee prefilter.
 
 The bot resolves the exact execution amount from `deposit_token_amount` and
 the current wallet balance, then simulates that full vault cycle with
-`eth_call`. The accepted plan retains the exact integer base-unit amount and
-execution cannot replace it with a later balance read. Simulation failure
-rejects the plan with `simulation_failed` and never enters actions.
+`eth_call`. `"full"` leaves one indivisible deposit-token base unit in the
+wallet so a one-unit balance disagreement between RPC reads cannot revert the
+simulation. The accepted plan retains the resulting exact integer base-unit
+amount and execution cannot replace it with a later balance read. Simulation
+failure rejects the plan with `simulation_failed` and never enters actions.
 
 #### Direct-pair execution quote and risk
 
@@ -182,8 +184,10 @@ When `latency_risk_sigma_multiplier` is positive, the planner also reads recent
 one-second closes. It forward-fills them to a one-second grid and calculates
 the sample standard deviation of overlapping returns separated by
 `latency_horizon_seconds`. The configured multiplier turns that standard
-deviation into a basis-point reserve. Missing or malformed history fails closed
-with `market_risk_failed`; a genuinely constant valid window yields zero risk.
+deviation into a basis-point estimate; the applied reserve is the greater of
+that estimate and `latency_risk_floor_bps`. Missing or malformed history fails
+closed with `market_risk_failed`; a constant valid window therefore uses the
+configured floor instead of silently producing zero risk.
 
 The final direct-pair economics are:
 
@@ -209,9 +213,9 @@ The main vault-trade action only begins when the plan is accepted and
 `enable_action_execution=true`. This flag does not govern the capital-control
 or recovery effects listed above.
 
-`plan_trade_amount()` uses the wallet balance for `"full"`, converts a numeric
-value to base units, and skips a non-positive result. Tracked pairs use
-`"full"`.
+`plan_trade_amount()` uses the wallet balance minus one base unit for `"full"`,
+converts a numeric value to base units, and skips a non-positive result. Tracked
+pairs use `"full"`.
 
 `TradeExecutionActionService` then:
 

@@ -73,13 +73,14 @@ capitalization because changing them is an interface migration.
 
 | Field | Type / unit | Meaning |
 | --- | --- | --- |
-| `deposit_token_amount` | `"full"` or numeric-compatible value | actual on-chain deposit amount; `"full"` uses the current wallet balance |
+| `deposit_token_amount` | `"full"` or numeric-compatible value | actual on-chain deposit amount; `"full"` uses the current wallet balance minus one indivisible base unit to tolerate one-unit RPC balance skew |
 | `test_deposit_token_amount` | deposit-token units | small amount used only for storage-slot discovery and the wallet-minimum guard |
 | `discrepancy_global_threshold` | percentage points | cheap direct-pair gross-best-bid prefilter (routed pairs retain fee-adjusted pricing); comparison is strict `>` |
 | `min_expected_pnl` | USD | minimum full-size expected PnL after exact modeled commission, depth, last gas baseline, and latency reserve; comparison is `>=` |
 | `latency_horizon_seconds` | seconds | delay horizon used to calculate market-move returns; must be positive when latency risk is enabled |
 | `latency_risk_lookback_seconds` | one-second observations, `2..1000` | recent Binance kline window; it must leave at least 120 horizon returns |
 | `latency_risk_sigma_multiplier` | non-negative multiplier | number of horizon standard deviations reserved from expected PnL; `0` disables the reserve |
+| `latency_risk_floor_bps` | non-negative basis points | minimum reserve applied after scaling horizon volatility; requires a positive sigma multiplier |
 | `enable_action_execution` | boolean, default `false` | gates the main vault `deposit -> withdraw -> sell` action after plan acceptance |
 
 This flag is not a global read-only mode. Capital sync and pre-trade recovery
