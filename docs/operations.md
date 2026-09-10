@@ -2,6 +2,60 @@
 
 Read this before deploying, restarting, diagnosing, or rolling back a live bot.
 
+## Production access
+
+The SUSDC production bot runs on the RUVDS host below. There is no repository
+SSH alias; connect with the workstation key directly:
+
+```bash
+ssh -i /Users/cvv/.ssh/id_ed25519 \
+  -o BatchMode=yes -o ConnectTimeout=20 \
+  root@176.119.157.58
+```
+
+The private key is workstation state, not repository content. Never print,
+copy, or commit it. An SSH timeout does not prove that the bot is down; retry
+the connection once with a bounded timeout before reporting the host as
+unreachable.
+
+The live service is a standalone Docker container, not a Compose service:
+
+- container: `arbitrage-susdc`;
+- persistent host directory: `/var/lib/arbitrage/susdc`;
+- container mount: `/shared` (read-write).
+
+Discover the current image and any rollback containers instead of relying on a
+remembered tag. Start diagnosis with bounded, read-only checks:
+
+```bash
+date -Is
+docker inspect \
+  --format='status={{.State.Status}} started={{.State.StartedAt}} restarts={{.RestartCount}} image={{.Config.Image}}' \
+  arbitrage-susdc
+docker ps -a --filter name=arbitrage-susdc \
+  --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+docker logs --since 30m arbitrage-susdc 2>&1 | tail -n 200
+if test -s /var/lib/arbitrage/susdc/pending_action.json; then
+  echo action_state=NONEMPTY
+else
+  echo action_state=empty
+fi
+```
+
+Always bound log reads with `--since` and a final `tail`; never dump the full
+log. Do not print or export the container's full environment: it contains the
+wallet private key, Binance credentials, and authenticated RPC URLs. A running
+container alone is not proof of health; also check recent loop activity,
+restart count, unresolved action state, and trade or recovery errors.
+
+Read-only inspection is the default. Do not stop, restart, replace, or remove a
+container; edit `/var/lib/arbitrage/susdc`; resolve action state; or submit a
+transaction or order unless the task explicitly authorizes that action. For
+lifecycle work, continue with [Preflight](#preflight) and
+[Stop, restart, and rollback](#stop-restart-and-rollback). Do not use
+`docker restart` as a diagnostic shortcut: first reconcile any pending or
+in-flight action.
+
 ## Safety model
 
 The process has no interactive confirmation between an accepted plan and live

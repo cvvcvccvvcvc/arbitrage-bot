@@ -74,6 +74,10 @@ deployment and rollback. The capital manager owns the shared-file contract in
 `../capital-manager/docs/capital-policy-contract.md`. Code and tests override
 documentation; correct the owning document in the same change.
 
+For live RUVDS access, the current Docker/filesystem layout, and bounded
+read-only diagnosis, start with
+[`Production access`](docs/operations.md#production-access).
+
 ## Commands
 
 ```bash
