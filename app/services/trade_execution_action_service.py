@@ -5,7 +5,7 @@ Action service for chain trade + exchange sell execution.
 from loguru import logger
 
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
-from domain.models.exchange import SellExecutionResult
+from domain.models.exchange import SellExecutionResult, SellRoutePlan
 
 
 class TradeExecutionActionService:
@@ -18,6 +18,7 @@ class TradeExecutionActionService:
     def execute_chain_and_sell(
         self,
         deposit_amount_with_decimals: int,
+        sell_route: SellRoutePlan | None = None,
     ) -> tuple[TradeInfo, SellExecutionResult]:
         if self.sell_plan_executor is None:
             raise RuntimeError("sell_plan_executor is required for chain+sell execution")
@@ -38,10 +39,13 @@ class TradeExecutionActionService:
             paired_needed=paired_amount_returned,
             paired_available=paired_amount_exchange,
         )
-        sell_result = self.sell_plan_executor.execute_sell_plan(
-            paired_amnt_returned=paired_amount_returned,
-            sell_plan=sell_plan,
-        )
+        execute_arguments = {
+            "paired_amnt_returned": paired_amount_returned,
+            "sell_plan": sell_plan,
+        }
+        if sell_route is not None:
+            execute_arguments["route_plan"] = sell_route
+        sell_result = self.sell_plan_executor.execute_sell_plan(**execute_arguments)
         return trade_info, sell_result
 
     def log_trade(
@@ -54,8 +58,13 @@ class TradeExecutionActionService:
         volatility: float,
         twap: float,
         balance_snapshot,
+        attempt_id: str = "",
+        expected_cash_pnl_usd: float = 0.0,
+        expected_score_after_risk_usd: float = 0.0,
+        modeled_paired_returned: float = 0.0,
+        action_elapsed_ms: float = 0.0,
     ) -> bool:
-        return self.trade_logger.log_trade(
+        no_wait = self.trade_logger.log_trade(
             deposit_amount=deposit_amount,
             sell_order=sell_order,
             trade_info=trade_info,
@@ -64,6 +73,21 @@ class TradeExecutionActionService:
             twap=twap,
             balance_snapshot=balance_snapshot,
         )
+        actual_pnl = getattr(self.trade_logger, "last_pnl_after_costs", None)
+        if actual_pnl is not None:
+            logger.info(
+                "[FORECAST ERROR]\n"
+                f"  attempt_id={attempt_id}\n"
+                f"  expected_cash_pnl_usd={expected_cash_pnl_usd:+.6f}\n"
+                f"  expected_score_after_risk_usd={expected_score_after_risk_usd:+.6f}\n"
+                f"  actual_pnl_after_costs_usd={float(actual_pnl):+.6f}\n"
+                f"  cash_forecast_error_usd="
+                f"{float(actual_pnl) - expected_cash_pnl_usd:+.6f}\n"
+                f"  modeled_paired={modeled_paired_returned:.6f}\n"
+                f"  actual_paired={float(trade_info.paired_returned) / 10**self.rpc.paired_token_decimals:.6f}\n"
+                f"  action_elapsed_ms={action_elapsed_ms:.3f}"
+            )
+        return no_wait
 
     def collect_balance_snapshot(self) -> BalanceSnapshot:
         if hasattr(self.exchange, "refresh_balance_cache"):

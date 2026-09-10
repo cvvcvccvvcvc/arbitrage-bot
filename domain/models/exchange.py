@@ -2,6 +2,8 @@
 Exchange-facing value objects used across planning and execution.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Optional
@@ -14,6 +16,14 @@ class SymbolMeta:
     quote_asset: str
     step_size: Decimal
     quote_precision: int
+    min_qty: Decimal = Decimal("0")
+    max_qty: Decimal = Decimal("Infinity")
+    market_min_qty: Decimal = Decimal("0")
+    market_max_qty: Decimal = Decimal("Infinity")
+    market_step_size: Decimal = Decimal("0")
+    min_notional: Decimal = Decimal("0")
+    max_notional: Decimal = Decimal("Infinity")
+    notional_avg_price_mins: int = 0
 
 
 @dataclass(frozen=True)
@@ -29,6 +39,9 @@ class CommissionSchedule:
     discount_enabled: bool
     discount_asset: str
     discount_multiplier: Decimal
+    standard_buyer: Decimal = Decimal("0")
+    special_buyer: Decimal = Decimal("0")
+    tax_buyer: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)
@@ -51,6 +64,62 @@ class MarketSellQuote:
     depth_cost_bps: Decimal
     levels_consumed: int
     commission_discount_applied: bool
+
+
+@dataclass(frozen=True)
+class MarketSellContext:
+    """One reusable Binance snapshot for local sell-size evaluation."""
+
+    symbol_meta: SymbolMeta
+    commission_schedule: CommissionSchedule
+    bids: tuple[OrderBookLevel, ...]
+    discount_balance_quote_value: Decimal | None
+    paired_available: Decimal
+    inventory_buffer_rate: Decimal
+    captured_at_monotonic: float
+    notional_reference_price: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class MarketBuyContext:
+    """Quantity-independent inputs for a quote-asset MARKET BUY."""
+
+    symbol_meta: SymbolMeta
+    commission_schedule: CommissionSchedule
+    asks: tuple[OrderBookLevel, ...]
+    captured_at_monotonic: float
+    notional_reference_price: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class MarketExitContext:
+    """One executable direct or two-leg exit route into the deposit token."""
+
+    route: SellRoutePlan
+    sell: MarketSellContext
+    buy: MarketBuyContext | None
+    discount_balance_deposit_value: Decimal | None
+
+
+@dataclass(frozen=True)
+class MarketExitQuote:
+    """Economic output of one exit route expressed in the deposit token."""
+
+    route: SellRoutePlan
+    executable_quantity: Decimal
+    best_bid_price: Decimal
+    vwap_price: Decimal
+    gross_quote: Decimal
+    net_quote: Decimal
+    expected_commission: Decimal
+    commission_rate: Decimal
+    depth_cost_bps: Decimal
+    commission_discount_applied: bool
+    first_leg: MarketSellQuote
+    second_leg_quote_amount: Decimal | None = None
+    second_leg_gross_base: Decimal | None = None
+    second_leg_net_base: Decimal | None = None
+    intermediate_residual: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)
@@ -85,6 +154,15 @@ class OrderFill:
 
 
 @dataclass(frozen=True)
+class ExchangeResidual:
+    """Confirmed intermediate inventory, valued at the conversion fill's VWAP."""
+
+    asset: str
+    amount: float
+    deposit_value: float
+
+
+@dataclass(frozen=True)
 class SellExecutionResult:
     """Confirmed totals in the requested assets, not a live balance snapshot.
 
@@ -102,6 +180,8 @@ class SellExecutionResult:
     executed: bool = True
     skip_reason: Optional[str] = None
     fees: tuple[ExchangeFee, ...] = ()
+    fees_in_proceeds: tuple[ExchangeFee, ...] = ()
+    intermediate_residuals: tuple[ExchangeResidual, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -131,6 +211,7 @@ class SellRouteLeg:
 @dataclass(frozen=True)
 class SellRoutePlan:
     legs: tuple[SellRouteLeg, ...]
+    name: str = "configured"
 
 
 @dataclass(frozen=True)

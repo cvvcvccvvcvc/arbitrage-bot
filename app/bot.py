@@ -67,7 +67,6 @@ VAULT_SLOT_SCAN_MAX = 200
 VAULT_SLOT_REDISCOVERY_INTERVAL_SEC = 300
 CAPITAL_SYNC_MIN_INTERVAL_SEC = 1200
 CAPITAL_SYNC_DEADBAND_USD = 495.0
-DEPOSIT_RATIO_SLEEP_SEC = 3600
 REBALANCE_RETRY_SLEEP_SEC = 120
 MIN_LP_BALANCE_WITH_DECIMALS = 0.01
 
@@ -301,6 +300,7 @@ class ArbBot:
 
     def build_trade_plan(self, wallet_deposit_with_decimals: int) -> TradePlanDecision:
         """Build pre-trade decision via dedicated orchestration service."""
+        vault_snapshot = getattr(self, "_latest_vault_snapshot", None)
         planning_input = TradePlanningInput(
             wallet_deposit_with_decimals=wallet_deposit_with_decimals,
             configured_amount=self.config.deposit_token_amount,
@@ -324,6 +324,36 @@ class ArbBot:
                 "latency_risk_floor_bps",
                 0.0,
             ),
+            vault_deposit_amount=(
+                vault_snapshot.vault_deposit_amount
+                if vault_snapshot is not None
+                else None
+            ),
+            vault_paired_amount=(
+                vault_snapshot.vault_paired_amount
+                if vault_snapshot is not None
+                else None
+            ),
+            vault_valuation_price=(
+                vault_snapshot.vault_valuation_price
+                if vault_snapshot is not None
+                else None
+            ),
+            vault_snapshot_block=(
+                vault_snapshot.block_number
+                if vault_snapshot is not None
+                else None
+            ),
+            vault_pool_spot_price=(
+                vault_snapshot.paired_price_in_deposit
+                if vault_snapshot is not None
+                else None
+            ),
+            route_min_increment_usd=getattr(
+                self.config,
+                "route_min_increment_usd",
+                0.05,
+            ),
         )
         return self._get_trade_plan_orchestrator().build_plan(planning_input)
 
@@ -337,6 +367,17 @@ class ArbBot:
             expected_discrepancy_pct=plan.market.signed_discrepancy_vs_spot,
             volatility=self.last_vol,
             twap=self.last_twap,
+            attempt_id=plan.attempt_id,
+            planning_elapsed_ms=plan.planning_elapsed_ms,
+            expected_cash_pnl_usd=(
+                plan.simulation.expected_pnl_after_costs_usd
+                + plan.simulation.latency_risk_usd
+            ),
+            expected_score_after_risk_usd=(
+                plan.simulation.expected_pnl_after_costs_usd
+            ),
+            modeled_paired_returned=plan.simulation.modeled_paired_returned,
+            sell_route=plan.simulation.sell_route,
         )
         result = self._get_trade_execution_orchestrator().run(execution_input)
         if result.new_balance_state is not None:
@@ -693,21 +734,23 @@ class ArbBot:
             set_balance_state_fn=lambda value: setattr(self, "balance_state", value),
             run_volatility_gate_fn=lambda: self._run_volatility_gate(),
             reset_state_fn=lambda: self.reset_state(),
-            get_current_deposit_ratio_fn=self._measure_deposit_ratio_for_pre_trade,
-            sleep_fn=lambda seconds: self._sleep_with_capital_control(seconds),
+            observe_deposit_ratio_fn=self._measure_deposit_ratio_for_pre_trade,
             ensure_wallet_deposit_minimum_fn=lambda: self._ensure_wallet_deposit_minimum(),
             try_recover_unhealthy_balance_state_fn=lambda: self._try_recover_unhealthy_balance_state(),
-            deposit_ratio_threshold=self.config.deposit_ratio_thershold,
-            deposit_ratio_sleep_sec=DEPOSIT_RATIO_SLEEP_SEC,
         )
 
     def run_forever(self):
         self._get_run_forever_orchestrator().run()
 
-    def real_trade(self, deposit_token_amount) -> tuple[TradeInfo, SellExecutionResult]:
+    def real_trade(
+        self,
+        deposit_token_amount,
+        sell_route=None,
+    ) -> tuple[TradeInfo, SellExecutionResult]:
         """Execute full flow: on-chain trade then exchange sell."""
         return self._get_trade_execution_action_service().execute_chain_and_sell(
             deposit_amount_with_decimals=deposit_token_amount,
+            sell_route=sell_route,
         )
 
     def _get_trade_execution_orchestrator(self) -> TradeExecutionOrchestrator:
@@ -1017,14 +1060,26 @@ class ArbBot:
         if service is None:
             service = SharedDepositRatioCheckLogger(
                 symbol=self.config.symbol,
-                threshold=self.config.deposit_ratio_thershold,
+                threshold=None,
             )
             self.deposit_ratio_check_logger = service
         return service
 
     def get_current_deposit_ratio_snapshot(self) -> DepositRatioSnapshot:
-        total_deposit_amount, total_paired_amount = self.rpcClient.get_total_amounts_in_vault()
-        price = self.exchange.get_price()
+        if getattr(self.config, "deposit_token_amount", "full") == "optimal":
+            vault_snapshot = self.rpcClient.get_vault_planning_snapshot()
+            total_deposit_amount = vault_snapshot.vault_deposit_amount
+            total_paired_amount = vault_snapshot.vault_paired_amount
+            price = vault_snapshot.pool_spot_price
+            valuation_price = vault_snapshot.valuation_price
+            block_number = vault_snapshot.block_number
+        else:
+            total_deposit_amount, total_paired_amount = (
+                self.rpcClient.get_total_amounts_in_vault()
+            )
+            price = self.exchange.get_price()
+            valuation_price = None
+            block_number = None
         denominator = total_paired_amount * price + total_deposit_amount
         if denominator <= 0:
             deposit_ratio = 1.0
@@ -1035,16 +1090,24 @@ class ArbBot:
             vault_deposit_amount=float(total_deposit_amount),
             vault_paired_amount=float(total_paired_amount),
             paired_price_in_deposit=float(price),
+            vault_valuation_price=valuation_price,
+            block_number=block_number,
         )
 
     def _measure_deposit_ratio_for_pre_trade(self) -> float:
         snapshot = self.get_current_deposit_ratio_snapshot()
+        self._latest_vault_snapshot = snapshot
         if bool(getattr(self.config, "enable_deposit_ratio_check_logging", True)):
-            self._get_deposit_ratio_check_logger().log_check(
+            log_values = dict(
                 deposit_ratio=snapshot.deposit_ratio,
                 vault_deposit_amount=snapshot.vault_deposit_amount,
                 vault_paired_amount=snapshot.vault_paired_amount,
                 paired_price_in_deposit=snapshot.paired_price_in_deposit,
                 capital_target=self.max_deposit_amnt,
             )
+            if snapshot.vault_valuation_price is not None:
+                log_values["vault_valuation_price"] = snapshot.vault_valuation_price
+            if snapshot.block_number is not None:
+                log_values["block_number"] = snapshot.block_number
+            self._get_deposit_ratio_check_logger().log_check(**log_values)
         return snapshot.deposit_ratio

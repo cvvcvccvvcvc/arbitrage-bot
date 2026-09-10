@@ -7,7 +7,7 @@ from app.services.trade_execution_orchestrator import (
     TradeExecutionInput,
     TradeExecutionOrchestrator,
 )
-from domain.models.exchange import SellExecutionResult
+from domain.models.exchange import SellExecutionResult, SellRouteLeg, SellRoutePlan
 
 
 def _input(**overrides) -> TradeExecutionInput:
@@ -58,7 +58,14 @@ def test_run_success_sets_changed_state_and_uses_log_trade_result():
         log_trade_fn=log_trade,
     )
 
-    result = orchestrator.run(_input())
+    result = orchestrator.run(
+        _input(
+            attempt_id="attempt-1",
+            expected_cash_pnl_usd=1.25,
+            expected_score_after_risk_usd=1.0,
+            modeled_paired_returned=0.9,
+        )
+    )
 
     assert result.action == "success"
     assert result.new_balance_state == "changed"
@@ -66,6 +73,36 @@ def test_run_success_sets_changed_state_and_uses_log_trade_result():
     execute_chain_and_sell.assert_called_once_with(10 * 10**18)
     collect_snapshot.assert_called_once_with()
     log_trade.assert_called_once()
+    assert log_trade.call_args.kwargs["attempt_id"] == "attempt-1"
+    assert log_trade.call_args.kwargs["expected_cash_pnl_usd"] == 1.25
+    assert log_trade.call_args.kwargs["expected_score_after_risk_usd"] == 1.0
+    assert log_trade.call_args.kwargs["modeled_paired_returned"] == 0.9
+
+
+def test_run_forwards_the_planned_market_exit_route():
+    route = SellRoutePlan(
+        (
+            SellRouteLeg("SUSDT", "S", "input", 1.0),
+            SellRouteLeg("USDCUSDT", "USDT", "previous_received", 1.0),
+        ),
+        name="via_usdt",
+    )
+    execute_chain_and_sell = MagicMock(
+        return_value=(
+            SimpleNamespace(paired_returned=1 * 10**18),
+            SellExecutionResult(1.0, 1.0, "S", "USDC", None),
+        )
+    )
+    orchestrator = TradeExecutionOrchestrator(
+        execute_chain_and_sell_fn=execute_chain_and_sell,
+        collect_balance_snapshot_fn=MagicMock(return_value=SimpleNamespace()),
+        log_trade_fn=MagicMock(return_value=False),
+    )
+
+    result = orchestrator.run(_input(sell_route=route))
+
+    assert result.action == "success"
+    execute_chain_and_sell.assert_called_once_with(10 * 10**18, route)
 
 
 def test_run_failure_sets_changed_state_and_no_wait_true():

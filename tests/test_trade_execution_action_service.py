@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from app.services.trade_execution_action_service import TradeExecutionActionService
+from domain.models.exchange import SellRouteLeg, SellRoutePlan
 
 
 def test_execute_chain_and_sell_executes_expected_calls():
@@ -56,6 +57,40 @@ def test_execute_chain_and_sell_executes_expected_calls():
     )
     assert trade_info.paired_returned == 1500000000000000000
     assert result is sell_result
+
+
+def test_execute_chain_and_sell_passes_selected_route_to_sell_executor():
+    rpc = SimpleNamespace(
+        paired_token_decimals=18,
+        trade=MagicMock(return_value=SimpleNamespace(paired_returned=10**18)),
+    )
+    exchange = SimpleNamespace(
+        paired_token_name="S",
+        get_balance=MagicMock(return_value=2.0),
+    )
+    sell_plan = SimpleNamespace(order_type="single", quantities=(1.0,))
+    sell_executor = SimpleNamespace(
+        plan_sell_execution=MagicMock(return_value=sell_plan),
+        execute_sell_plan=MagicMock(return_value=SimpleNamespace()),
+    )
+    route = SellRoutePlan(
+        (SellRouteLeg("SUSDC", "S", "input", 1.0),),
+        name="direct",
+    )
+    service = TradeExecutionActionService(
+        rpc=rpc,
+        exchange=exchange,
+        sell_plan_executor=sell_executor,
+        trade_logger=SimpleNamespace(),
+    )
+
+    service.execute_chain_and_sell(10**18, sell_route=route)
+
+    sell_executor.execute_sell_plan.assert_called_once_with(
+        paired_amnt_returned=1.0,
+        sell_plan=sell_plan,
+        route_plan=route,
+    )
 
 
 def test_log_trade_delegates_to_trade_logger():

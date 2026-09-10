@@ -12,7 +12,7 @@ def _build_orchestrator(
     ensure_wallet=False,
     recover=False,
 ):
-    sleeps = []
+    observations = []
 
     def _set_state(v):
         state_ref.value = v
@@ -22,19 +22,16 @@ def _build_orchestrator(
         set_balance_state_fn=_set_state,
         run_volatility_gate_fn=lambda: vol_skip,
         reset_state_fn=lambda: reset_result,
-        get_current_deposit_ratio_fn=lambda: deposit_ratio,
-        sleep_fn=lambda sec: sleeps.append(sec),
+        observe_deposit_ratio_fn=lambda: observations.append(deposit_ratio),
         ensure_wallet_deposit_minimum_fn=lambda: ensure_wallet,
         try_recover_unhealthy_balance_state_fn=lambda: recover,
-        deposit_ratio_threshold=0.8,
-        deposit_ratio_sleep_sec=3600,
     )
-    return orchestrator, sleeps
+    return orchestrator, observations
 
 
 def test_orchestrator_stops_when_volatility_gate_requests_skip():
     state = SimpleNamespace(value="ok")
-    orchestrator, sleeps = _build_orchestrator(
+    orchestrator, observations = _build_orchestrator(
         state_ref=state,
         vol_skip=True,
     )
@@ -43,7 +40,7 @@ def test_orchestrator_stops_when_volatility_gate_requests_skip():
 
     assert result.should_stop is True
     assert result.balance_state == "ok"
-    assert sleeps == []
+    assert observations == []
 
 
 def test_orchestrator_recovers_changed_state_before_volatility_skip():
@@ -77,7 +74,7 @@ def test_orchestrator_resets_when_state_is_changed():
 
 def test_orchestrator_stops_before_new_trade_when_reset_is_incomplete():
     state = SimpleNamespace(value="changed")
-    orchestrator, sleeps = _build_orchestrator(
+    orchestrator, observations = _build_orchestrator(
         state_ref=state,
         reset_result="changed",
     )
@@ -87,20 +84,20 @@ def test_orchestrator_stops_before_new_trade_when_reset_is_incomplete():
     assert result.should_stop is True
     assert result.balance_state == "changed"
     assert state.value == "changed"
-    assert sleeps == []
+    assert observations == []
 
 
-def test_orchestrator_sleeps_and_stops_when_deposit_ratio_is_high():
+def test_orchestrator_observes_high_deposit_ratio_without_stopping():
     state = SimpleNamespace(value="ok")
-    orchestrator, sleeps = _build_orchestrator(
+    orchestrator, observations = _build_orchestrator(
         state_ref=state,
         deposit_ratio=0.95,
     )
 
     result = orchestrator.run()
 
-    assert result.should_stop is True
-    assert sleeps == [3600]
+    assert result.should_stop is False
+    assert observations == [0.95]
 
 
 def test_orchestrator_stops_on_wallet_minimum_guard():

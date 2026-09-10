@@ -119,7 +119,6 @@ def test_sleep_with_capital_control_stops_immediately_when_stop_requested():
 def test_pre_trade_recovers_from_failed_balance_state_via_rebalance():
     bot = ArbBot.__new__(ArbBot)
     bot.config = SimpleNamespace(
-        deposit_ratio_thershold=0.98,
         enable_deposit_ratio_check_logging=False,
     )
     bot.capital_policy = SimpleNamespace(check_for_updates=lambda: False)

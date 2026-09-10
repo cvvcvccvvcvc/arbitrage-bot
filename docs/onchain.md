@@ -96,6 +96,22 @@ Uniswap V3 `slot0()` and is not a general AMM abstraction.
 Another pool family needs an explicit reader plus ABI, decimal, and orientation
 tests; do not hide a fallback in this method.
 
+## SUSDC vault planning snapshot
+
+`get_vault_planning_snapshot()` is limited to the validated token1-deposit
+orientation used by Sonic USDC→S. It pins `getTotalAmounts()`, pool
+`globalState()`, and Algebra oracle `getTimepoints()` to one block. The
+plugin address and Vault TWAP periods are refreshed from chain on a 60-second
+cache; the snapshot records the block at which those parameters were observed.
+
+The reader ports TickMath and OracleLibrary integer rounding. It values one
+whole S in raw USDC at the current integer tick, primary TWAP tick, and optional
+auxiliary TWAP tick, then supplies their maximum as the ICHI pool valuation
+price. It also retains the sqrt-price spot for the discrepancy prefilter and
+deposit-ratio observation. This local price model chooses a candidate size;
+the exact pinned-block Vault simulation remains the final contract-behavior
+check.
+
 ## Simulation
 
 Entry planning simulates the same vault cycle before any transaction is sent.
@@ -111,8 +127,9 @@ operations are isolated: the withdraw override reproduces newly minted shares
 and total supply but cannot carry the deposit-token transfer from the first
 call. The simulator therefore adds the new shares' proportional part of that
 missing transfer (`deposit_amount * shares // new_supply`) to the withdraw
-output. Historical SUSDC receipt replay is the required regression evidence
-for changing this correction.
+output. The focused
+[simulation regression](../tests/test_rpc_simulation_service.py) checks this
+correction in both token orientations and pins all reads to one block.
 
 Slot behavior:
 

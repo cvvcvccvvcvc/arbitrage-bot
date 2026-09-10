@@ -1,4 +1,6 @@
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from domain.models.trade_plan import MarketSnapshot, SimulationResult, TradePlanDecision
 from domain.models.exchange import SellExecutionResult
@@ -167,6 +169,40 @@ def test_execute_trade_fixed_amount_converts_to_integer_base_units():
     bot.execute_trade(_accepted_plan(expected_wei))
 
     assert captured["real_amount"] == expected_wei
+
+
+def test_execute_trade_propagates_plan_forecast_and_attempt_identity():
+    bot = _build_bot_for_execution(10 * 10**18, deposit_token_amount="full")
+    runner = SimpleNamespace(
+        run=MagicMock(
+            return_value=SimpleNamespace(
+                new_balance_state=None,
+                new_no_wait=None,
+            )
+        )
+    )
+    bot.trade_execution_orchestrator = runner
+    plan = _accepted_plan(10 * 10**18)
+    plan = replace(
+        plan,
+        attempt_id="attempt-7",
+        planning_elapsed_ms=12.5,
+        simulation=replace(
+            plan.simulation,
+            expected_pnl_after_costs_usd=1.2,
+            latency_risk_usd=0.3,
+            modeled_paired_returned=2.5,
+        ),
+    )
+
+    bot.execute_trade(plan)
+
+    execution_input = runner.run.call_args.args[0]
+    assert execution_input.attempt_id == "attempt-7"
+    assert execution_input.planning_elapsed_ms == 12.5
+    assert execution_input.expected_cash_pnl_usd == 1.5
+    assert execution_input.expected_score_after_risk_usd == 1.2
+    assert execution_input.modeled_paired_returned == 2.5
 
 
 def test_execute_trade_refreshes_balance_caches_before_logging():

@@ -78,7 +78,7 @@ Its outcomes are deliberately explicit:
 | --- | --- | --- |
 | `stopped_in_pretrade` | a guard or recovery path consumed the iteration | set by that path |
 | `planning_failed` | a read/calculation unexpectedly raised | long wait |
-| `plan_rejected` | expected gate rejection | long wait |
+| `plan_rejected` | expected gate rejection | regular delay for economic misses; long wait for read/model failures |
 | `action_disabled` | plan accepted, but the main vault trade is disabled | no long wait; earlier control/recovery work may already have run |
 | `trade_executed` | action path was invoked | no long wait; execution sets detailed state |
 
@@ -108,9 +108,6 @@ RPC owner waits for native balance growth. Observed arrival clears that exact
 withdrawal identity before wrapping; timeout or process death leaves it blocked
 for operator reconciliation instead of allowing another funding/withdrawal.
 
-The 3,600-second deposit-ratio wait is split into `interval` heartbeats that
-continue policy checks. Regular loop sleeps do not run this heartbeat.
-
 ### 2. Pre-trade checks
 
 `ArbBot.pre_trade_things()` runs these checks in order:
@@ -130,10 +127,11 @@ continue policy checks. Regular loop sleeps do not run this heartbeat.
 3. **Volatility gate.** When enabled, warm up the in-memory window and reject
    unfavorable volatility/TWAP. Routed pairs disable the TWAP drawdown check;
    `skip_vol_check=true` bypasses the gate and warm-up.
-4. **Deposit-ratio gate.** Append telemetry when enabled. A ratio strictly above
-   `deposit_ratio_thershold` (historical spelling) waits 3,600 seconds and
-   skips. A vault with non-positive computed total value is assigned ratio
-   `1.0`, which normally selects this safety wait.
+4. **Deposit-ratio observation.** Read the vault token totals, calculate the
+   ratio, append telemetry when enabled, and retain the same snapshot for
+   optimal sizing. The ratio does not reject a trade or introduce a separate
+   sleep. A vault with non-positive computed total value is recorded as
+   ratio `1.0`.
 5. **Wallet minimum.** Require `test_deposit_token_amount`; positive LP with an
    insufficient wallet forces reset, while no LP selects a long wait.
 6. **Unhealthy state.** `balance_state=False` retries reserve recovery and stops
@@ -148,7 +146,9 @@ or transactions.
 #### Discrepancy and simulation
 
 For a direct pair, the first gate is deliberately cheap. It compares the pool
-spot with the current gross best bid:
+spot with the current gross best bid. SUSDC reads the three required top-of-book
+quotes in one request and uses the better of `SUSDC` and
+`SUSDT / USDCUSDT ask`:
 
 ```text
 prefilter_discrepancy_pct = (best_bid / pool_spot_price - 1) * 100
@@ -158,27 +158,50 @@ The discrepancy must be strictly greater than
 `discrepancy_global_threshold`; a non-positive pool price cannot pass a
 positive threshold. This gate only avoids expensive simulations for clearly
 bad candidates; it is not a profitability decision and does not estimate a
-fee. Routed pairs retain their two-ticker, configured-fee prefilter.
+fee. Statically routed pairs retain their two-ticker, configured-fee prefilter.
 
-The bot resolves the exact execution amount from `deposit_token_amount` and
-the current wallet balance, then simulates that full vault cycle with
-`eth_call`. `"full"` leaves one indivisible deposit-token base unit in the
-wallet so a one-unit balance disagreement between RPC reads cannot revert the
-simulation. The accepted plan retains the resulting exact integer base-unit
-amount and execution cannot replace it with a later balance read. Simulation
-failure rejects the plan with `simulation_failed` and never enters actions.
+The bot resolves the execution amount from `deposit_token_amount`.
+`"full"` leaves one indivisible deposit-token base unit in the wallet.
+For the validated Sonic USDC→S vault, `"optimal"` jointly evaluates direct
+`SUSDC` and `SUSDT -> USDCUSDT` exits at both books' depth levels, wallet,
+free Spot S, and exchange-filter boundaries. It
+uses the current vault inventory approximation
+`paired(x)=Q*x/(D+p*Q+x)`, walks the saved book locally, and chooses the
+highest PnL after gas and latency reserve. A routed result must improve modeled
+PnL by at least `route_min_increment_usd`; otherwise the direct result wins.
+This selection performs no network I/O. Here `p` is the Vault's
+contract-rounded maximum of integer-tick spot,
+1,200-second TWAP, and 60-second auxiliary TWAP from the pinned chain snapshot;
+the Binance price and the bot's volatility TWAP are not substituted for it.
 
-#### Direct-pair execution quote and risk
+The selected integer amount is then simulated exactly once with `eth_call`.
+The accepted plan retains that exact amount and execution cannot replace it
+with a later balance read. Simulation failure rejects the plan with
+`simulation_failed` and never enters actions.
 
-After simulation, direct-pair planning normalizes the returned paired quantity
-with the same four-decimal and Binance `LOT_SIZE` rules used by execution. It
-then walks up to 100 current bid levels to calculate gross proceeds and VWAP.
-The account-specific standard, special, tax, seller, and taker components come
-from Binance's account-commission endpoint. The standard BNB discount is used
+#### Executable market exit and risk
+
+Optimal planning reads free Spot S before simulation so an ordinary accepted
+trade fits the existing single-sell path including its inventory buffer.
+Account commissions, one account-balance snapshot, and the direct, routed,
+conversion, and BNB books are fetched concurrently. Commissions are fixed for
+the short lifetime of that plan. After exact simulation it refreshes balances
+and up to 100 levels per book,
+then normalizes the actual returned quantity with the same four-decimal and
+Binance quantity rules used by execution. A reserve drop rejects the candidate
+before the deposit. Unexpected changes after deposit still use the existing
+split/recovery path.
+
+The final quote walks the current bids and, for the routed option, the
+`USDCUSDT` asks funded with the first fill. It calculates proceeds, VWAP and
+depth cost in USDC for both alternatives and reapplies the USD 0.05 route
+increment before accepting the selected route. The account-specific standard,
+special, tax, buyer, seller, and taker components come from Binance's
+account-commission endpoint for every symbol. The standard BNB discount is used
 only when enabled for both account and symbol and the observed BNB balance
-covers 120% of its estimated discounted component. If exact commission data or
-sufficient order-book depth is unavailable, the plan fails closed with
-`market_quote_failed`.
+covers 120% of the estimated total commission after that discount. If exact
+commission data or sufficient order-book depth is unavailable, the plan fails
+closed with `market_quote_failed`.
 
 When `latency_risk_sigma_multiplier` is positive, the planner also reads recent
 one-second closes. It forward-fills them to a one-second grid and calculates
@@ -189,7 +212,7 @@ that estimate and `latency_risk_floor_bps`. Missing or malformed history fails
 closed with `market_risk_failed`; a constant valid window therefore uses the
 configured floor instead of silently producing zero risk.
 
-The final direct-pair economics are:
+The final market-exit economics are:
 
 ```text
 gross_pnl_usd =
@@ -203,9 +226,10 @@ expected_pnl_after_costs_usd = gross_pnl_usd - gas_usd - latency_risk_usd
 The plan passes only when
 `expected_pnl_after_costs_usd >= min_expected_pnl`. Gas uses the last realized
 baseline stored by `TradeLogger`, or its initial value before a trade. There is
-no small-simulation scaling in this path. Routed pairs retain their existing
-fee-adjusted price calculation and are rejected at startup if latency risk is
-enabled for them.
+no small-simulation scaling in this path. The selected immutable route is
+carried into execution. Other statically routed pair configurations retain
+their existing fee-adjusted price calculation and are rejected at startup if
+latency risk is enabled for them.
 
 ### 4. Action execution
 
@@ -214,8 +238,8 @@ The main vault-trade action only begins when the plan is accepted and
 or recovery effects listed above.
 
 `plan_trade_amount()` uses the wallet balance minus one base unit for `"full"`,
-converts a numeric value to base units, and skips a non-positive result. Tracked
-pairs use `"full"`.
+converts a numeric value to base units, and skips a non-positive result. SUSDC
+uses `"optimal"`; the other tracked pairs retain `"full"`.
 
 `TradeExecutionActionService` then:
 
@@ -255,6 +279,17 @@ misclassifying it as a failed monetary action.
 CSV output is off by default (`enable_trade_csv_logging`). Deposit-ratio checks
 append JSONL to `/shared/deposit_ratio_checks.jsonl` with file locking; logging
 failure warns but does not stop trading.
+
+Planning assigns an `attempt_id` and records total planning time plus local
+size-selection time. A completed action records chain-and-sell and
+observability durations. The same attempt logs modeled paired output, exact
+expected economic PnL, risk-adjusted score, actual paired output, actual PnL after
+costs, and forecast error. These metrics add no network request to the sale
+path.
+
+For a two-leg exit, economic PnL includes the separately reported USDT residual
+inventory. The diagnostic field `expected_cash_pnl_usd` retains its original
+name but includes that accrued value; it must not be interpreted as USDC cash.
 
 File locations, first-start checks, and rollback are in
 [Server operations](operations.md).

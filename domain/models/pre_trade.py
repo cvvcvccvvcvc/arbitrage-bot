@@ -7,13 +7,6 @@ from typing import Literal
 
 
 @dataclass(frozen=True)
-class DepositRatioDecision:
-    action: Literal["continue", "sleep_and_skip"]
-    reason: str
-    sleep_seconds: int
-
-
-@dataclass(frozen=True)
 class WalletMinimumDecision:
     action: Literal["continue", "force_reset_retry", "long_wait_skip"]
     reason: str

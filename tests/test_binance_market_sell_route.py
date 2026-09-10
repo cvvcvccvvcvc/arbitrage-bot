@@ -9,7 +9,13 @@ from adapters.exchange.binance.binance_gateway import BinanceGateway
 from app.ports.rpc_models import WrappedNativeDepositSyncExecutionResult
 from app.services.capital_sync_action_service import CapitalSyncActionService
 from app.services.capital_sync_orchestrator import CapitalSyncOrchestrator
-from domain.models.exchange import ExchangeFee, OrderFill, SymbolMeta
+from domain.models.exchange import (
+    ExchangeFee,
+    OrderFill,
+    SellRouteLeg,
+    SellRoutePlan,
+    SymbolMeta,
+)
 
 
 def test_market_sell_direct_pair_uses_single_leg_plan():
@@ -103,14 +109,14 @@ def _two_leg_client(
     return client
 
 
-def test_two_leg_market_sell_uses_99_9_percent_of_previous_received_amount():
+def test_two_leg_market_sell_forwards_full_proceeds_when_fee_is_paid_in_bnb():
     client = _two_leg_client(free_usdt=2000.0)
 
     result = client.market_sell(quantity=12345.0)
 
     assert [call.symbol for call in client.calls] == ["THEUSDT", "BNBUSDT"]
     assert client.calls[0].quantity == pytest.approx(12345.0)
-    assert client.calls[1].quantity == pytest.approx(999.0)
+    assert client.calls[1].quantity == pytest.approx(1000.0)
     assert result.sold == pytest.approx(12345.0)
     assert result.received == pytest.approx(1.7)
     assert result.received_asset == "BNB"
@@ -122,7 +128,47 @@ def test_two_leg_market_sell_uses_99_9_percent_of_previous_received_amount():
     )
 
 
-def test_two_leg_market_sell_applies_buffer_to_eth_route():
+def test_second_leg_keeps_exact_fill_precision_and_records_owned_residual():
+    client = _two_leg_client(
+        free_usdt=2000, symbol="THEUSDC", deposit_token_name="USDC",
+        additional_pair="USDCUSDT", second_leg_received_asset="USDC",
+    )
+    def deal(symbol, quantity, asset_to_sell):
+        if symbol == "THEUSDT":
+            return OrderFill(
+                10, 1000.12345678, "THE", "USDT",
+                {"side": "SELL", "executedQty": "10", "cummulativeQuoteQty": "1000.12345678",
+                 "fills": [{"commissionAsset": "USDT", "commission": "0.00000001"}]},
+                fees=(ExchangeFee("USDT", 0.00000001),),
+            )
+        assert quantity == Decimal("1000.12345677")
+        return OrderFill(1000, 1000, "USDT", "USDC", None)
+    client.deal_on_binance = deal
+    result = client.market_sell(10)
+    assert result.received == 1000
+    assert result.intermediate_residuals[0].amount == pytest.approx(0.12345677)
+    assert result.fees_in_proceeds == (ExchangeFee("USDT", 0.00000001),)
+
+
+def test_empty_route_is_rejected_before_submitting_an_order():
+    client = _two_leg_client(free_usdt=2000)
+    with pytest.raises(ValueError, match="one or two"):
+        client.market_sell(10, SellRoutePlan(legs=()))
+    assert client.calls == []
+
+
+def test_unconfigured_route_is_rejected_before_submitting_an_order():
+    client = _two_leg_client(free_usdt=2000)
+    route = SellRoutePlan((
+        SellRouteLeg("THEETH", "THE", "input", 1.0),
+        SellRouteLeg("BNBUSDT", "USDT", "previous_received", 1.0),
+    ))
+    with pytest.raises(ValueError, match="configured exchange route"):
+        client.market_sell(10, route)
+    assert client.calls == []
+
+
+def test_two_leg_market_sell_forwards_full_proceeds_to_eth_route():
     client = _two_leg_client(
         free_usdt=2000.0,
         symbol="THEETH",
@@ -135,7 +181,7 @@ def test_two_leg_market_sell_applies_buffer_to_eth_route():
     result = client.market_sell(quantity=12345.0)
 
     assert [call.symbol for call in client.calls] == ["THEUSDT", "ETHUSDT"]
-    assert client.calls[1].quantity == pytest.approx(999.0)
+    assert client.calls[1].quantity == pytest.approx(1000.0)
     assert result.received == pytest.approx(0.25)
     assert result.received_asset == "ETH"
 
@@ -145,7 +191,50 @@ def test_two_leg_market_sell_caps_second_leg_to_available_intermediate_balance()
 
     client.market_sell(quantity=12345.0)
 
-    assert client.calls[1].quantity == pytest.approx(989.99)
+    assert client.calls[1].quantity == pytest.approx(990.0)
+
+
+def test_two_leg_market_sell_subtracts_confirmed_intermediate_asset_fee():
+    client = _two_leg_client(free_usdt=2000.0)
+
+    original_deal = client.deal_on_binance
+
+    def deal_with_usdt_fee(symbol, quantity, asset_to_sell):
+        fill = original_deal(symbol, quantity, asset_to_sell)
+        if symbol == "THEUSDT":
+            return OrderFill(
+                **{
+                    **fill.__dict__,
+                    "fees": (ExchangeFee("USDT", 0.75),),
+                }
+            )
+        return fill
+
+    client.deal_on_binance = deal_with_usdt_fee
+    client.market_sell(quantity=12345.0)
+
+    assert client.calls[1].quantity == pytest.approx(999.25)
+
+
+def test_market_sell_executes_explicit_plan_instead_of_static_configuration():
+    client = _two_leg_client(free_usdt=2000.0)
+    client.additional_pair = False
+    client.main_pair = False
+    client.alternative_main_pair = "THEUSDT"
+    client.alternative_additional_pair = "BNBUSDT"
+    client.alternative_token_name = "USDT"
+    route = SellRoutePlan(
+        (
+            SellRouteLeg("THEUSDT", "THE", "input", 1.0),
+            SellRouteLeg("BNBUSDT", "USDT", "previous_received", 1.0),
+        ),
+        name="selected_route",
+    )
+
+    result = client.market_sell(quantity=12345.0, route_plan=route)
+
+    assert [call.symbol for call in client.calls] == ["THEUSDT", "BNBUSDT"]
+    assert result.received == pytest.approx(1.7)
 
 
 def test_route_rejects_an_unexpected_received_asset():
@@ -170,7 +259,7 @@ def test_incomplete_route_preserves_confirmed_amounts_and_stops(failure_stage):
             balances["THE"] -= sold
             balances["USDT"] += sold * 2
             return OrderFill(sold, sold * 2, "THE", "USDT", {"orderId": 1}, completed=sold == 10)
-        sold = 10 if failure_stage == "second_partial" else quantity
+        sold = 10 if failure_stage == "second_partial" else float(quantity)
         balances["USDT"] -= sold
         balances["BNB"] += sold / 2
         if failure_stage == "second_response_lost":
@@ -233,7 +322,7 @@ def test_confirmed_partial_route_is_completed_by_capital_sync_from_residual_usdt
                 assert parameters == {
                     "symbol": "BNBUSDT", "side": "BUY", "type": "MARKET",
                     "newOrderRespType": "FULL", "newClientOrderId": operation_id,
-                    "quoteOrderQty": "1998.00000000",
+                    "quoteOrderQty": "2000.00000000",
                 }
                 balances["USDT"] -= Decimal("500")
                 balances["BNB"] += Decimal("1")

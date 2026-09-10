@@ -6,6 +6,9 @@ from typing import Any, Protocol, runtime_checkable
 
 from domain.models.exchange import (
     DepositFundingExecutionResult,
+    MarketExitContext,
+    MarketExitQuote,
+    MarketSellContext,
     MarketSellQuote,
     OrderFill,
     RebalanceWithdrawExecutionResult,
@@ -29,7 +32,38 @@ class ExchangeReadPort(Protocol):
 
     def get_best_bid_price(self) -> float: ...
 
+    def get_best_market_exit_price(self) -> float: ...
+
     def get_market_sell_quote(self, paired_amount: float) -> MarketSellQuote: ...
+
+    def get_market_sell_context(self) -> MarketSellContext: ...
+
+    def refresh_market_sell_context(
+        self,
+        context: MarketSellContext,
+    ) -> MarketSellContext: ...
+
+    def quote_market_sell_context(
+        self,
+        context: MarketSellContext,
+        paired_amount: float,
+    ) -> MarketSellQuote: ...
+
+    def get_market_exit_contexts(self) -> tuple[MarketExitContext, ...]: ...
+
+    def refresh_market_exit_contexts(
+        self,
+        contexts: tuple[MarketExitContext, ...],
+    ) -> tuple[MarketExitContext, ...]: ...
+
+    def quote_market_exit_contexts(
+        self,
+        contexts: tuple[MarketExitContext, ...],
+        paired_amount: float,
+        *,
+        deposit_price_usd: float,
+        route_min_increment_usd: float,
+    ) -> tuple[MarketExitQuote, dict[str, MarketExitQuote]]: ...
 
     def get_recent_1s_price_points(self, limit: int) -> tuple[tuple[float, float], ...]: ...
 
@@ -47,7 +81,7 @@ class ExchangeReadPort(Protocol):
 
 @runtime_checkable
 class ExchangeActionPort(Protocol):
-    def market_sell(self, quantity: float) -> SellExecutionResult: ...
+    def market_sell(self, quantity: float, route_plan=None) -> SellExecutionResult: ...
 
     def deal_on_exchange(self, symbol: str, quantity: float, asset_to_sell: str) -> OrderFill: ...
 
@@ -124,4 +158,4 @@ class ExchangeSellExecutionPort(Protocol):
         specific_symbol=None,
     ) -> float: ...
 
-    def market_sell(self, quantity: float) -> SellExecutionResult: ...
+    def market_sell(self, quantity: float, route_plan=None) -> SellExecutionResult: ...

@@ -35,25 +35,32 @@ paired futures, and available deposit-spot caches.
 
 For example, `THEBNB` values THE in BNB using `THEUSDT / BNBUSDT`.
 Routed planning includes fees for both legs. Execution uses the confirmed
-first-leg proceeds with the intermediate-balance buffers described below;
-it does not subtract the planner's fee estimate again.
+first-leg proceeds and actual fill fees; it does not subtract the planner's
+fee estimate again.
 
 Direct-pair entry planning does not use `get_price()` or the last-trade ticker.
-`get_best_bid_price()` supplies only the cheap prefilter. After the exact vault
-simulation, `get_market_sell_quote()` normalizes the planned quantity with
-`build_market_order_request()`, consumes current bids in descending order, and
-returns typed gross proceeds, VWAP, depth cost, commission, and net proceeds.
-Insufficient depth in the 100-level snapshot is an error rather than a partial
-quote. Routed pairs do not yet implement this exact quote path.
+For SUSDC, `get_best_market_exit_price()` supplies a one-request prefilter over
+`SUSDC`, `SUSDT`, and `USDCUSDT`. Exact sizing then reads one account snapshot,
+current commissions, and 100 levels from all relevant books. Commissions are
+read once and retained through that plan's post-simulation refresh. Independent
+network reads run concurrently on dedicated sessions. Candidate sizes reuse
+the typed direct and routed snapshots without I/O; bounded immutable prefix
+sums avoid repeatedly walking each book. A snapshot taking over five seconds
+to collect is rejected as stale. After exact vault simulation
+the service refreshes those volatile inputs, normalizes the actual quantity,
+and returns proceeds, VWAP, depth cost, commission, and net proceeds in USDC.
+Insufficient depth in an option makes that option unavailable; if neither exit
+is executable, planning fails closed.
 
 The quote uses Binance's signed `GET /api/v3/account/commission` response,
-including standard, special, tax, taker, and seller components. Only the
+including standard, special, tax, taker, buyer, and seller components. Only the
 standard component receives the configured discount. BNB discounting is
 assumed only when it is enabled for account and symbol and the current BNB
 balance, valued conservatively at the `BNB{quote}` bid, covers the estimated
-discounted standard fee with a 20% balance cushion. An unavailable commission
-endpoint fails the candidate closed; inability to prove sufficient BNB falls
-back to the exact undiscounted rate. See Binance's
+total commission after the standard-component discount, with a 20% balance
+cushion. An unavailable commission endpoint fails the candidate closed;
+inability to prove sufficient BNB falls back to the exact undiscounted rate.
+See Binance's
 [commission FAQ](https://github.com/binance/binance-spot-api-docs/blob/master/faqs/commission_faq.md)
 and [order-book endpoint](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#order-book).
 
@@ -81,13 +88,16 @@ used for reporting and post-trade snapshots.
 
 ## Symbol metadata and order normalization
 
-The general market-order path reads symbol metadata once per lookup, extracts
-`LOT_SIZE`, floors base-asset sells to the
-step size, and floors quote-asset buys to quote precision. The current
-`SymbolMeta` contract does not carry Binance minimum-notional limits, so this
-path relies on Binance to reject an undersized generic order. Focused reserve
-and hedge planners apply their own strategy minimums before reaching it; do not
-mistake those checks for complete exchange-filter validation.
+Route metadata is primed at startup and cached for at most 60 seconds, including
+during execution; an expired entry is refreshed before use. The order path
+extracts `LOT_SIZE`, applicable `MARKET_LOT_SIZE`, and applicable
+`MIN_NOTIONAL`/`NOTIONAL` limits. Base-asset market sells are floored to
+both quantity steps and rejected outside their min/max bounds. The local
+direct quote also rejects a gross book notional outside the market-applicable
+range before an on-chain deposit. It uses the last trade when `avgPriceMins=0`
+and otherwise requires Binance's average-price response to report the same
+interval as the filter. Quote-asset buys retain their existing quote precision
+behavior.
 
 `build_market_order_request()` derives the side from the asset being sold:
 
@@ -109,11 +119,26 @@ logic belongs in the adapter planners.
 `BinanceActionService.market_sell()` executes those legs and aggregates the
 fills into `SellExecutionResult`. Callers consume `sold`, `received`, asset
 names, execution status, skip reason, and optional raw responses. They should
-not interpret vendor dictionaries.
+not interpret vendor dictionaries. Before the first order, the executor rejects
+any plan whose symbols, assets, funding source, or multiplier do not exactly
+match a configured route.
 
-For the second routed leg, execution caps the previous fill to the observed
-free intermediate balance after a `0.999` factor and `0.01` absolute buffer.
-Failure to read that balance falls back to the factored planned amount.
+For the second routed leg, execution starts from confirmed gross first-leg
+proceeds, subtracts only confirmed fees charged in the intermediate asset, and
+caps the result to the observed free balance. A BNB-charged first-leg fee does
+not reduce `quoteOrderQty`. The order builder floors that amount to the symbol's
+quote precision. Existing unrelated USDT dust is never added to the route; a
+failed second leg leaves its confirmed residual for later reconciliation.
+
+The BUY estimate respects base `LOT_SIZE` as well as quote precision and checks
+notional limits after rounding. Unspent USDT is recorded separately from the
+USDC fill and valued at the marginal ask for planning. Realized accounting
+reports accrued residual inventory at the conversion fill VWAP; this is not
+cash already converted into USDC. First-leg commissions deducted from the
+intermediate proceeds are not subtracted again from final PnL. Execution uses
+the original decimal fill strings to fund the next order. There is no automatic
+dust sweep. Binance documents that MARKET `quoteOrderQty` orders obey
+[LOT_SIZE](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#new-order-trade).
 
 ## Reserve-aware sell execution
 

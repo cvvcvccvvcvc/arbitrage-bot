@@ -4,7 +4,7 @@ import pytest
 
 from adapters.observability.TradeLogger import TradeLogger
 from adapters.exchange.binance.binance_read_service import BinanceReadService
-from domain.models.exchange import ExchangeFee, SellExecutionResult
+from domain.models.exchange import ExchangeFee, ExchangeResidual, SellExecutionResult
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 
 
@@ -136,6 +136,23 @@ def test_prepare_data_subtracts_actual_binance_commissions_from_net_pnl():
     assert logger.last_exchange_fee_usd == pytest.approx(0.35)
     assert logger.last_pnl_after_costs == pytest.approx(-0.35)
     assert no_wait is False
+
+
+def test_routed_pnl_counts_residual_inventory_and_each_commission_once():
+    logger = _make_logger(deposit_token_name="USDC")
+    fee = ExchangeFee("USDT", 0.05)
+    result = SellExecutionResult(
+        sold=10, received=99, sold_asset="THE", received_asset="USDC", raw=None,
+        fees=(fee,), fees_in_proceeds=(fee,),
+        intermediate_residuals=(ExchangeResidual("USDT", 0.95, 0.95),),
+    )
+    details, _ = logger.prepare_data(
+        deposit_amount=1000, sell_order=result,
+        trade_info=_trade_info(gas_receipt={}), expected_discrepancy_pct=0,
+        balance_snapshot=_snapshot(),
+    )
+    assert details[20] == pytest.approx(0.05)
+    assert details[21] == pytest.approx(-0.05)
 
 
 def test_prepare_data_requires_balance_snapshot():

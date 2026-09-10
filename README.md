@@ -2,9 +2,10 @@
 
 Python service that opens paired exposure through an ICHI vault cycle
 (`deposit -> withdraw`) and sells the paired token on Binance Spot. Entry is
-not based on the displayed spread alone: the bot simulates the vault cycle,
-scales the simulated result to the available wallet balance, subtracts the
-last observed gas cost, and only then decides whether to trade.
+not based on the displayed spread alone: the bot simulates the exact amount
+planned for execution, values the paired output using Binance pricing (depth
+and account commissions for direct pairs), subtracts gas and any configured
+latency reserve, and only then decides whether to trade.
 
 > **Capital-safety warning**
 >
@@ -25,7 +26,7 @@ The repository contains one bot runtime and six tracked pair configurations:
 | Pair | Network | Deposit token | Paired token | Binance pricing route |
 | --- | --- | --- | --- | --- |
 | `AVNTUSDC` | Base | USDC | AVNT | direct |
-| `SUSDC` | Sonic | USDC | S | direct |
+| `SUSDC` | Sonic | USDC | S | best of `SUSDC` and `SUSDT` + `USDCUSDT` |
 | `THEBNB` | BSC | BNB | THE | `THEUSDT` + `BNBUSDT` |
 | `THEETH` | BSC | ETH | THE | `THEUSDT` + `ETHUSDT` |
 | `THEUSDC` | BSC | USDC | THE | direct |
@@ -44,11 +45,13 @@ documented in its
 
 1. Reload the capital target and reconcile wallet capital when required.
 2. Run pre-trade safety and state-recovery checks.
-3. Read the pool price and Binance executable sell price.
+3. Read the pool price and a cheap Binance price prefilter.
 4. Reject spreads below the configured discrepancy threshold.
-5. Simulate the ICHI `deposit -> withdraw` cycle with a fixed test amount.
-6. Scale the simulated PnL to the current wallet amount and subtract the last
-   measured gas cost.
+5. For Sonic USDC→S, choose a size locally from vault inventory, current depth,
+   free Spot S, and exchange limits; other pairs resolve their configured size.
+6. Simulate the selected ICHI `deposit -> withdraw` cycle exactly once and
+   value its output after Binance fees and depth,
+   then subtract the last measured gas cost and configured latency reserve.
 7. If the plan passes, deposit/withdraw on-chain and sell the paired output on
    Binance.
 8. Record operational metrics and schedule the next iteration.
@@ -103,10 +106,10 @@ pytest tests/
 The default `docker build` also runs this suite in a required Python 3.11 test
 stage before it can produce the final runtime image.
 
-For a faster check of the pure entry and adapter planners:
+For a faster check of entry planning and its economic calculations:
 
 ```bash
-pytest tests/test_plan_logic.py tests/test_binance_planner.py tests/test_rpc_planner.py
+pytest tests/test_plan_logic.py tests/test_market_sell_quote_planner.py tests/test_volatility_metrics_planner.py tests/test_trade_plan_orchestrator.py
 ```
 
 The test strategy and targeted suites are listed in

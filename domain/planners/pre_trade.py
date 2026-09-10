@@ -3,29 +3,9 @@ Pure planners for pre-trade guard decisions.
 """
 
 from domain.models.pre_trade import (
-    DepositRatioDecision,
     UnhealthyBalanceRecoveryDecision,
     WalletMinimumDecision,
 )
-
-
-def plan_deposit_ratio_guard(
-    *,
-    deposit_ratio: float,
-    threshold: float,
-    sleep_seconds: int = 3600,
-) -> DepositRatioDecision:
-    if deposit_ratio > threshold:
-        return DepositRatioDecision(
-            action="sleep_and_skip",
-            reason="deposit_ratio_above_threshold",
-            sleep_seconds=sleep_seconds,
-        )
-    return DepositRatioDecision(
-        action="continue",
-        reason="deposit_ratio_ok",
-        sleep_seconds=0,
-    )
 
 
 def plan_wallet_minimum_guard(
@@ -63,4 +43,3 @@ def plan_unhealthy_balance_recovery(
         action="continue",
         reason="balance_state_ok",
     )
-

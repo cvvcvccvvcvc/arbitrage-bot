@@ -109,6 +109,17 @@ class _UnfundedTransports:
             self.reject(f"Unexpected HTTP action: {request.method} {parsed.hostname}{parsed.path}")
         if parsed.path == "/api/v3/ping":
             payload = {}
+        elif parsed.path == "/api/v3/exchangeInfo":
+            payload = {"symbols": [
+                {
+                    "symbol": base + quote, "baseAsset": base, "quoteAsset": quote,
+                    "status": "TRADING", "isSpotTradingAllowed": True,
+                    "quoteOrderQtyMarketAllowed": True, "quoteAssetPrecision": 8,
+                    "filters": [{"filterType": "LOT_SIZE", "minQty": step,
+                                 "maxQty": "9000000", "stepSize": step}],
+                }
+                for base, quote, step in [("S", "USDC", "0.1"), ("S", "USDT", "0.1"), ("USDC", "USDT", "1")]
+            ]}
         elif parsed.path == "/api/v3/account":
             assets = {"USDT", "USDC", "BNB", "ETH", self.config["deposit_token_name"], self.config["paired_token_name"]}
             payload = {"balances": [{"asset": asset, "free": "0", "locked": "0"} for asset in sorted(assets)]}

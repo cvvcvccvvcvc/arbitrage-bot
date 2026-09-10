@@ -76,3 +76,31 @@ def test_latency_risk_floor_requires_enabled_sigma_model():
 
     with pytest.raises(ValueError, match="requires a positive"):
         BotConfig(**data)
+
+
+def test_optimal_sizing_rejects_unvalidated_vault_orientation():
+    data = json.loads((PROJECT_ROOT / "configs/params_SUSDC.json").read_text())
+    data["log_dir_path"] = "unused.csv"
+    data["vault_address"] = "0x0000000000000000000000000000000000000000"
+
+    with pytest.raises(ValueError, match="validated Sonic"):
+        BotConfig(**data)
+
+
+@pytest.mark.parametrize("value", [-0.01, "nan", "inf"])
+def test_route_increment_rejects_invalid_values(value):
+    data = json.loads((PROJECT_ROOT / "configs/params_SUSDC.json").read_text())
+    data["log_dir_path"] = "unused.csv"
+    data["route_min_increment_usd"] = value
+
+    with pytest.raises(ValueError, match="route_min_increment_usd"):
+        BotConfig(**data)
+
+
+def test_alternative_route_must_be_configured_as_one_validated_unit():
+    data = json.loads((PROJECT_ROOT / "configs/params_SUSDC.json").read_text())
+    data["log_dir_path"] = "unused.csv"
+    data["alternative_additional_pair"] = ""
+
+    with pytest.raises(ValueError, match="configured completely"):
+        BotConfig(**data)

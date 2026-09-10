@@ -9,6 +9,15 @@ from loguru import logger
 
 from domain.models.trade_plan import TradePlanDecision
 
+ECONOMIC_RETRY_REASONS = frozenset(
+    {
+        "below_discrepancy_threshold",
+        "below_min_expected_pnl",
+        "insufficient_ready_reserve",
+        "no_executable_size",
+    }
+)
+
 
 @dataclass(frozen=True)
 class TradingStepInput:
@@ -69,7 +78,7 @@ class TradingStepOrchestrator:
         if not plan.accepted:
             return TradingStepResult(
                 action="plan_rejected",
-                set_long_wait=True,
+                set_long_wait=plan.skip_reason not in ECONOMIC_RETRY_REASONS,
             )
 
         if not step_input.enable_action_execution:

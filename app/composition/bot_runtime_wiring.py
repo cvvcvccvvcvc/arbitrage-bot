@@ -54,6 +54,7 @@ def init_runtime_state(*, bot, slot_rediscovery_interval_sec: int, slot_scan_max
     bot._last_capital_sync_time = 0.0
     bot.last_vol = 0.0
     bot.last_twap = 0.0
+    bot._latest_vault_snapshot = None
 
     bot._last_slot_discovery_attempt = 0.0
     bot._slot_rediscovery_interval_sec = slot_rediscovery_interval_sec

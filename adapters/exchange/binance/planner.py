@@ -14,6 +14,7 @@ from domain.models.exchange import (
     SymbolMeta,
     WithdrawDecision,
 )
+from domain.planners.market_sell_quote import normalize_market_sell_quantity
 
 
 def floor_to_step(qty: Decimal, step: Decimal) -> Decimal:
@@ -41,7 +42,7 @@ def build_market_order_request(
     qty = round_quote(amount_to_sell, symbol_meta.quote_precision)
 
     if asset_to_sell == symbol_meta.base_asset:
-        adj_qty = floor_to_step(qty, symbol_meta.step_size)
+        adj_qty = normalize_market_sell_quantity(qty, symbol_meta)
         return OrderRequest(
             symbol=symbol_meta.symbol,
             side="SELL",

@@ -3,8 +3,11 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.bot import ArbBot
 from domain.models.exchange import MarketSellQuote
+from domain.models.vault import VaultPlanningSnapshot
 
 
 def _market_quote(quantity: float, price: float = 1.01) -> MarketSellQuote:
@@ -46,7 +49,6 @@ def test_pre_trade_skip_vol_check_bypasses_volatility_gate():
 
     bot.config = SimpleNamespace(
         skip_vol_check=True,
-        deposit_ratio_thershold=0.98,
         test_deposit_token_amount=0.01,
         discrepancy_global_threshold=0.4,
     )
@@ -162,7 +164,6 @@ def test_measure_deposit_ratio_for_pre_trade_logs_snapshot():
     bot = ArbBot.__new__(ArbBot)
     bot.config = SimpleNamespace(
         symbol="THEUSDT",
-        deposit_ratio_thershold=0.98,
     )
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=1500.0)
     bot.rpcClient = SimpleNamespace(
@@ -183,11 +184,57 @@ def test_measure_deposit_ratio_for_pre_trade_logs_snapshot():
     )
 
 
+def test_optimal_ratio_observation_reuses_pinned_vault_valuation_snapshot():
+    bot = ArbBot.__new__(ArbBot)
+    bot.config = SimpleNamespace(
+        symbol="SUSDC",
+        deposit_token_amount="optimal",
+    )
+    bot.capital_policy = SimpleNamespace(max_deposit_amnt=1000.0)
+    vault_snapshot = VaultPlanningSnapshot(
+        block_number=123,
+        oracle_config_block=120,
+        vault_deposit_amount=90.0,
+        vault_paired_amount=100.0,
+        pool_spot_price=0.1,
+        spot_tick_price=0.1,
+        twap_price=0.11,
+        aux_twap_price=0.09,
+        valuation_price=0.11,
+        twap_period=1200,
+        aux_twap_period=60,
+        captured_at_monotonic=1.0,
+    )
+    bot.rpcClient = SimpleNamespace(
+        get_vault_planning_snapshot=MagicMock(return_value=vault_snapshot),
+    )
+    bot.exchange = SimpleNamespace(
+        get_price=MagicMock(
+            side_effect=AssertionError("external price must not replace pool snapshot")
+        )
+    )
+    bot.deposit_ratio_check_logger = SimpleNamespace(log_check=MagicMock())
+
+    ratio = bot._measure_deposit_ratio_for_pre_trade()
+
+    assert ratio == pytest.approx(0.9)
+    assert bot._latest_vault_snapshot.vault_valuation_price == 0.11
+    bot.exchange.get_price.assert_not_called()
+    bot.deposit_ratio_check_logger.log_check.assert_called_once_with(
+        deposit_ratio=pytest.approx(0.9),
+        vault_deposit_amount=90.0,
+        vault_paired_amount=100.0,
+        paired_price_in_deposit=0.1,
+        capital_target=1000.0,
+        vault_valuation_price=0.11,
+        block_number=123,
+    )
+
+
 def test_measure_deposit_ratio_for_pre_trade_skips_logging_when_disabled():
     bot = ArbBot.__new__(ArbBot)
     bot.config = SimpleNamespace(
         symbol="THEUSDT",
-        deposit_ratio_thershold=0.98,
         enable_deposit_ratio_check_logging=False,
     )
     bot.capital_policy = SimpleNamespace(max_deposit_amnt=1500.0)

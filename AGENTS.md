@@ -4,7 +4,8 @@
 
 This repository runs a capital-moving cryptocurrency arbitrage bot. It obtains
 paired exposure through an ICHI vault `deposit -> withdraw` cycle and sells the
-paired token on Binance Spot. Entry uses simulated, scaled PnL after gas.
+paired token on Binance Spot. Entry uses exact-amount vault simulation and a
+post-cost PnL gate; direct pairs include executable depth and account fees.
 
 Treat transactions, orders, withdrawals, capital sync, addresses, units, and
 token routing as safety-critical.
@@ -56,7 +57,7 @@ documented line numbers.
 | --- | --- | --- | --- |
 | placement, ports, wiring | `app/ports/`, `app/composition/bot_runtime_wiring.py`, `app/bot.py` | `docs/architecture.md` | `test_bot_init_wiring.py`, `test_bot_runtime_wiring.py`, `test_bot_characterization.py` |
 | loop and step order | `app/services/run_forever_orchestrator.py`, `app/services/trading_step_orchestrator.py` | `docs/trading_logic.md` | `test_run_forever_orchestrator.py`, `test_trading_step_orchestrator.py` |
-| entry price and PnL | `domain/planners/trade.py`, `app/services/trade_plan_orchestrator.py` | `docs/trading_logic.md` | `test_plan_logic.py`, `test_trade_plan_orchestrator.py` |
+| entry quote, latency risk, and PnL | `domain/planners/trade.py`, `domain/planners/market_sell_quote.py`, `domain/planners/volatility_metrics.py`, `app/services/trade_plan_orchestrator.py` | `docs/trading_logic.md`, `docs/exchange.md` | `test_plan_logic.py`, `test_market_sell_quote_planner.py`, `test_volatility_metrics_planner.py`, `test_trade_plan_orchestrator.py` |
 | trade execution | `domain/planners/trade_execution.py`, `app/services/trade_execution_orchestrator.py`, `app/services/trade_execution_action_service.py` | `docs/trading_logic.md` | `test_trade_execution_planner.py`, `test_trade_execution_orchestrator.py`, `test_trade_execution_action_service.py` |
 | pre-trade and recovery | `app/services/pre_trade_orchestrator.py`, `app/services/reset_state_action_service.py`, focused `reserve_*`, `lp_unwind_*`, `spot_hedge_*`, `orphan_spot_*`, `gas_topup_*` services | `docs/trading_logic.md` | matching focused service/planner tests |
 | capital policy and sync | `adapters/config/file_capital_policy.py`, `domain/planners/capital_*`, `app/services/capital_sync_*` | `docs/trading_logic.md`, `../capital-manager/docs/capital-policy-contract.md` | `test_capital_*`, `test_file_capital_policy_reader.py` |

@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from loguru import logger
 
-from domain.models.exchange import SellExecutionResult
+from domain.models.exchange import SellExecutionResult, SellRoutePlan
 from domain.planners.sell_execution import plan_orders
 from app.ports.exchange import ExchangeSellExecutionPort
 
@@ -210,7 +210,23 @@ class ExchangeSellPlanExecutor:
             price=self.exchange_client.get_price(),
         )
 
-    def _sell_with_rebalance_and_wait(self, trade_amount: float) -> SellExecutionResult:
+    def _market_sell(
+        self,
+        quantity: float,
+        route_plan: SellRoutePlan | None,
+    ) -> SellExecutionResult:
+        if route_plan is None:
+            return self.exchange_client.market_sell(quantity=quantity)
+        return self.exchange_client.market_sell(
+            quantity=quantity,
+            route_plan=route_plan,
+        )
+
+    def _sell_with_rebalance_and_wait(
+        self,
+        trade_amount: float,
+        route_plan: SellRoutePlan | None = None,
+    ) -> SellExecutionResult:
         paired_balance_before = self.exchange_client.get_balance("paired")
         rebalance_result = self.rebalance_fn(only_deposit=True)
         has_expected_topup = self._wait_for_exchange_paired_balance_after_rebalance(
@@ -233,7 +249,7 @@ class ExchangeSellPlanExecutor:
                 skip_reason="expected_topup_not_confirmed",
             )
         try:
-            return self.exchange_client.market_sell(quantity=round(trade_amount, 4))
+            return self._market_sell(round(trade_amount, 4), route_plan)
         except Exception as e:
             logger.warning(
                 f"Результат продажи после ребаланса не подтвержден: {e}. "
@@ -254,10 +270,11 @@ class ExchangeSellPlanExecutor:
         self,
         paired_amnt_returned: float,
         first_trade_amount: float,
+        route_plan: SellRoutePlan | None = None,
     ) -> SellExecutionResult:
         # An exception does not establish rejection. Let the caller handle it
         # without a second order or transfer based on an assumed zero fill.
-        first_sell = self.exchange_client.market_sell(quantity=first_trade_amount)
+        first_sell = self._market_sell(first_trade_amount, route_plan)
         if not isinstance(first_sell, SellExecutionResult):
             raise TypeError("market_sell must return SellExecutionResult")
         if not first_sell.executed or first_sell.skip_reason:
@@ -273,7 +290,15 @@ class ExchangeSellPlanExecutor:
         if self.stop_event.is_set():
             return replace(first_sell, skip_reason="split_stopped_before_rebalance")
         try:
-            second_sell = self._sell_with_rebalance_and_wait(paired_amnt_remains_to_trade)
+            if route_plan is None:
+                second_sell = self._sell_with_rebalance_and_wait(
+                    paired_amnt_remains_to_trade
+                )
+            else:
+                second_sell = self._sell_with_rebalance_and_wait(
+                    paired_amnt_remains_to_trade,
+                    route_plan,
+                )
         except Exception as error:
             return replace(first_sell, skip_reason=f"split_remaining_failed:{error}")
 
@@ -290,16 +315,19 @@ class ExchangeSellPlanExecutor:
                 or (None if second_sell.executed else "sell_not_executed")
             ),
             fees=first_sell.fees + second_sell.fees,
+            fees_in_proceeds=first_sell.fees_in_proceeds + second_sell.fees_in_proceeds,
+            intermediate_residuals=first_sell.intermediate_residuals + second_sell.intermediate_residuals,
         )
 
     def execute_sell_plan(
         self,
         paired_amnt_returned: float,
         sell_plan,
+        route_plan: SellRoutePlan | None = None,
     ) -> SellExecutionResult:
         if sell_plan.order_type == "single":
             logger.debug("Резервов хватает. продаю")
-            return self.exchange_client.market_sell(quantity=round(sell_plan.quantities[0], 4))
+            return self._market_sell(round(sell_plan.quantities[0], 4), route_plan)
 
         if sell_plan.order_type == "split":
             first_trade_amount = round(sell_plan.quantities[0], 4)
@@ -309,11 +337,18 @@ class ExchangeSellPlanExecutor:
                 f"{second_trade_amount:.4f} {self.exchange_client.paired_token_name}"
             )
             logger.debug("Обе сделки больше минимального объема. Сделаем")
-            return self._execute_split_sell(paired_amnt_returned, first_trade_amount)
+            return self._execute_split_sell(
+                paired_amnt_returned,
+                first_trade_amount,
+                route_plan,
+            )
 
         if sell_plan.order_type == "wait_then_single":
             logger.debug("Одна из сделок меньше мин объема. Делаем ребаланс и продаем все")
-            return self._sell_with_rebalance_and_wait(paired_amnt_returned)
+            return self._sell_with_rebalance_and_wait(
+                paired_amnt_returned,
+                route_plan,
+            )
 
         raise ValueError(f"Unknown sell plan order_type: {sell_plan.order_type}")
 

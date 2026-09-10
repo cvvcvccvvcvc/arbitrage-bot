@@ -11,6 +11,7 @@ from app.ports.rpc_models import (
     WrappedNativeDepositSyncExecutionResult,
 )
 from app.models.trade_runtime import TradeInfo
+from domain.models.vault import VaultPlanningSnapshot
 
 
 @runtime_checkable
@@ -39,6 +40,8 @@ class RpcReadPort(Protocol):
     def fetch_output(self, receipt) -> dict[str, int]: ...
 
     def get_total_amounts_in_vault(self) -> tuple[float, float]: ...
+
+    def get_vault_planning_snapshot(self) -> VaultPlanningSnapshot: ...
 
     def refresh_paired_cache(self) -> None: ...
 

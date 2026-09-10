@@ -73,7 +73,7 @@ capitalization because changing them is an interface migration.
 
 | Field | Type / unit | Meaning |
 | --- | --- | --- |
-| `deposit_token_amount` | `"full"` or numeric-compatible value | actual on-chain deposit amount; `"full"` uses the current wallet balance minus one indivisible base unit to tolerate one-unit RPC balance skew |
+| `deposit_token_amount` | `"full"`, `"optimal"`, or numeric-compatible value | actual on-chain deposit amount; `"full"` uses wallet balance minus one base unit; `"optimal"` is limited to the validated Sonic USDC→S vault and chooses locally before one exact simulation |
 | `test_deposit_token_amount` | deposit-token units | small amount used only for storage-slot discovery and the wallet-minimum guard |
 | `discrepancy_global_threshold` | percentage points | cheap direct-pair gross-best-bid prefilter (routed pairs retain fee-adjusted pricing); comparison is strict `>` |
 | `min_expected_pnl` | USD | minimum full-size expected PnL after exact modeled commission, depth, last gas baseline, and latency reserve; comparison is `>=` |
@@ -81,14 +81,17 @@ capitalization because changing them is an interface migration.
 | `latency_risk_lookback_seconds` | one-second observations, `2..1000` | recent Binance kline window; it must leave at least 120 horizon returns |
 | `latency_risk_sigma_multiplier` | non-negative multiplier | number of horizon standard deviations reserved from expected PnL; `0` disables the reserve |
 | `latency_risk_floor_bps` | non-negative basis points | minimum reserve applied after scaling horizon volatility; requires a positive sigma multiplier |
+| `route_min_increment_usd` | USD | minimum modeled advantage required before SUSDC uses its two-leg alternative; current value is `0.05` |
 | `enable_action_execution` | boolean, default `false` | gates the main vault `deposit -> withdraw -> sell` action after plan acceptance |
 
 This flag is not a global read-only mode. Capital sync and pre-trade recovery
 run before the main-entry gate and may still move funds.
 
-The planner simulates `deposit_token_amount` at full size and binds that exact
-integer base-unit amount into the accepted execution plan. A fixed amount and
-`"full"` therefore use the same notional in simulation and execution.
+The planner binds one exact integer base-unit amount into the accepted
+execution plan. Fixed and `"full"` amounts are resolved directly.
+`"optimal"` uses the retained vault snapshot, both SUSDC exit routes, Binance
+depth and free Spot S to choose locally, then exact-simulates only the selected
+amount.
 
 Latency risk currently supports direct Binance pairs only. Enabling it on a
 routed pair fails configuration at startup. SUSDC uses a six-second horizon,
@@ -100,19 +103,17 @@ routed pair fails configuration at startup. SUSDC uses a six-second horizon,
 | Field | Unit | Meaning |
 | --- | --- | --- |
 | `short_interval` | seconds | delay selected by short-wait recovery paths |
-| `interval` | seconds | normal loop delay and heartbeat size during long deposit-ratio waits |
-| `long_interval` | seconds | delay after normal plan rejection or planning failure |
+| `interval` | seconds | normal delay; SUSDC uses 5 seconds for economic misses |
+| `long_interval` | seconds | delay after planning/data failures and non-economic rejection |
 
 `no_wait` is not a configuration value; it maps to a fixed two-second minimum
 delay. Capital sync has a fixed 1,200-second minimum interval in `app/bot.py`
-unless a policy update detected during the current step triggers it. The
-deposit-ratio rejection sleep is fixed at 3,600 seconds.
+unless a policy update detected during the current step triggers it.
 
 ### Entry guards and market data
 
 | Field | Type / unit | Meaning |
 | --- | --- | --- |
-| `deposit_ratio_thershold` | ratio from 0 to 1 | skip when measured vault deposit ratio is strictly greater; historical typo is required |
 | `skip_vol_check` | boolean, default `false` | bypass volatility warm-up and gate |
 | `vol_threshold` | strategy volatility unit | upper volatility condition when the gate is enabled |
 | `vol_window_seconds` | seconds | rolling window consumed by `VolatilityService` |
@@ -122,6 +123,10 @@ deposit-ratio rejection sleep is fixed at 3,600 seconds.
 When `additional_pair` is non-empty, the runtime disables the TWAP drawdown
 check because the direct stream is not the final routed price. Every tracked
 pair currently sets `skip_vol_check=true`.
+
+Deposit ratio remains an observed value in
+`/shared/deposit_ratio_checks.jsonl`; it is no longer a configuration field
+or an upper entry gate.
 
 ### Symbols and pricing route
 
@@ -133,11 +138,16 @@ pair currently sets `skip_vol_check=true`.
 | `paired_token_name` | human symbol received from the vault and sold on Binance |
 | `additional_pair` | optional Binance pair used to convert routed price into deposit-token terms |
 | `additional_token_name` | human symbol associated with the additional pricing leg |
+| `alternative_main_pair` | optional first symbol evaluated alongside the normal SUSDC route |
+| `alternative_additional_pair` | quote-to-deposit conversion symbol for that alternative |
+| `alternative_token_name` | intermediate asset sold by the alternative second leg |
 | `futures_symbol` | futures instrument used by balance/hedge reads where applicable |
 
 An empty `additional_pair` selects direct pricing. `THEBNB` and `THEETH` route
 through `THEUSDT` plus a deposit-token/USDT leg; the other tracked pairs are
-direct.
+direct. SUSDC additionally evaluates the validated `SUSDT -> USDCUSDT` exit.
+The three `alternative_*` fields are all-or-none and currently accept only
+that route with `deposit_token_amount="optimal"` on SUSDC.
 
 ### Network and contracts
 

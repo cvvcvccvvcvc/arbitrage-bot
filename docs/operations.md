@@ -71,6 +71,19 @@ Every tracked pair currently has `enable_action_execution=true`. Treat image
 build, configuration selection, policy mounts, and process start as
 capital-moving deployment steps.
 
+SUSDC can now select either direct `SUSDC` or `SUSDT -> USDCUSDT`. The planning
+log records `selected_route`, both modeled PnLs, the refreshed
+`route_increment_usd`, and planning time. A routed trade requires at least USD
+0.05 more expected output than the direct alternative. The second order spends
+only the confirmed first-fill USDT after any USDT-charged fee and never adds an
+older USDT balance. If that order is incomplete or its result is unknown, stop
+and reconcile the residual USDT and durable action state; there is no automatic
+USDT dust sweeper in this release.
+
+Normal conversion rounding can also leave USDT inventory. The route result
+and logs report it separately; after-cost PnL includes its accrued value at
+the actual conversion VWAP and counts each fee once. It is not yet USDC cash.
+
 `enable_action_execution=false` disables only the planned vault
 `deposit -> withdraw -> sell` entry. Capital sync, orphan cleanup, gas top-up,
 wrapped-native synchronization, LP unwind, spot hedge, and reserve recovery

@@ -6,7 +6,7 @@ partial-fill case also connects the next THEUSDT orphan-cleanup owner to the
 residual exchange balance; this does not prove startup or contract execution.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
@@ -20,7 +20,12 @@ from app.bot import ArbBot
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 from app.ports.rpc_models import DepositToBinanceExecutionResult
 from app.services.orphan_spot_cleanup_orchestrator import OrphanSpotCleanupOrchestrator
-from domain.models.exchange import SellExecutionResult, SymbolMeta
+from domain.models.exchange import (
+    SellExecutionResult,
+    SellRouteLeg,
+    SellRoutePlan,
+    SymbolMeta,
+)
 from domain.models.trade_plan import MarketSnapshot, SimulationResult, TradePlanDecision
 
 
@@ -61,6 +66,7 @@ class _ExternalState:
     effects: list = field(default_factory=list)
     violations: list[str] = field(default_factory=list)
     logged_trades: list[dict] = field(default_factory=list)
+    selected_route_name: str | None = None
 
     def require(self, condition, message):
         if not condition:
@@ -170,13 +176,14 @@ class _Exchange(_StrictPort):
         state.apply_due_credit()
         return float(state.spot_paired)
 
-    def market_sell(self, quantity):
+    def market_sell(self, quantity, route_plan=None):
         state = self.state
         amount = Decimal(str(quantity))
         state.require(state.credited, "Sell before confirmed credit")
         state.require(state.stop_at is None or state.now < state.stop_at, "Sell after stop")
         state.require(amount == PAIRED_AMOUNT, "Wrong sell amount")
         state.require(state.spot_paired >= amount, "Sell exceeds available paired balance")
+        state.selected_route_name = route_plan.name if route_plan is not None else None
         state.effects.append(("sell", "THE", "USDC", amount, state.now))
         state.spot_paired -= amount
         state.spot_deposit += amount * 2
@@ -414,3 +421,26 @@ def test_partial_order_residual_is_recovered_by_theusdt_cleanup_owner():
     assert [effect[0] for effect in state.effects] == [
         "chain_trade", "transfer", "credit", "partial_sell", "cleanup_sell",
     ]
+
+
+def test_selected_route_reaches_the_connected_exchange_effect_boundary():
+    state = _ExternalState(credit_amount=PAIRED_AMOUNT, stop_at=None)
+    bot = _execution_bot(state)
+    route = SellRoutePlan(
+        (
+            SellRouteLeg("SUSDT", "S", "input", 1.0),
+            SellRouteLeg("USDCUSDT", "USDT", "previous_received", 1.0),
+        ),
+        name="via_usdt",
+    )
+    plan = TradePlanDecision(
+        accepted=True,
+        skip_reason=None,
+        market=MarketSnapshot(2.0, 2.0, 2.1, 2.09, 0.001, 4.5, 1.0),
+        simulation=replace(_planned_simulation(), sell_route=route),
+    )
+
+    bot.execute_trade(plan)
+
+    assert state.violations == []
+    assert state.selected_route_name == "via_usdt"

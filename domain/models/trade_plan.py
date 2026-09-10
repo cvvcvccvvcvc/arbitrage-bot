@@ -5,7 +5,7 @@ Dataclasses for plan-phase outputs.
 from dataclasses import dataclass
 from typing import Optional
 
-from domain.models.exchange import MarketSellQuote
+from domain.models.exchange import MarketExitQuote, MarketSellQuote, SellRoutePlan
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,16 @@ class SimulationResult:
     expected_pnl_after_costs_usd: float
     trade_amount: float
     market_sell_quote: Optional[MarketSellQuote]
+    modeled_paired_returned: float = 0.0
+    modeled_pnl_after_costs_usd: float = 0.0
+    size_selection_elapsed_ms: float = 0.0
+    size_limiting_factor: str = "configured"
+    paired_available_at_plan: float = 0.0
+    vault_valuation_price: float = 0.0
+    vault_snapshot_block: int | None = None
+    market_exit_quote: Optional[MarketExitQuote] = None
+    sell_route: Optional[SellRoutePlan] = None
+    route_increment_usd: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -41,3 +51,5 @@ class TradePlanDecision:
     skip_reason: Optional[str]
     market: MarketSnapshot
     simulation: Optional[SimulationResult]
+    attempt_id: str = ""
+    planning_elapsed_ms: float = 0.0

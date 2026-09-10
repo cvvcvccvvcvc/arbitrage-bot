@@ -22,7 +22,7 @@ def _accepted_plan() -> TradePlanDecision:
     )
 
 
-def _rejected_plan() -> TradePlanDecision:
+def _rejected_plan(reason="below_discrepancy_threshold") -> TradePlanDecision:
     market = MarketSnapshot(
         pool_spot_price=1.0,
         pool_twap_price=1.0,
@@ -34,7 +34,7 @@ def _rejected_plan() -> TradePlanDecision:
     )
     return TradePlanDecision(
         accepted=False,
-        skip_reason="below_discrepancy_threshold",
+        skip_reason=reason,
         market=market,
         simulation=None,
     )
@@ -87,7 +87,7 @@ def test_run_sets_long_wait_when_planning_fails():
     assert result.set_long_wait is True
 
 
-def test_run_sets_long_wait_when_plan_rejected():
+def test_run_retries_economic_rejection_at_regular_interval():
     run_capital_control = MagicMock()
     pre_trade = MagicMock(return_value=False)
     get_wallet = MagicMock(return_value=10)
@@ -104,6 +104,23 @@ def test_run_sets_long_wait_when_plan_rejected():
     result = orchestrator.run(TradingStepInput(enable_action_execution=True))
 
     execute_trade.assert_not_called()
+    assert result.action == "plan_rejected"
+    assert result.set_long_wait is False
+
+
+def test_run_sets_long_wait_when_plan_rejected_for_operational_failure():
+    orchestrator = TradingStepOrchestrator(
+        run_capital_control_fn=MagicMock(),
+        pre_trade_fn=MagicMock(return_value=False),
+        get_wallet_deposit_balance_with_decimals_fn=MagicMock(return_value=10),
+        build_trade_plan_fn=MagicMock(
+            return_value=_rejected_plan("simulation_failed")
+        ),
+        execute_trade_fn=MagicMock(),
+    )
+
+    result = orchestrator.run(TradingStepInput(enable_action_execution=True))
+
     assert result.action == "plan_rejected"
     assert result.set_long_wait is True
 

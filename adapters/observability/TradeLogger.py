@@ -187,7 +187,17 @@ class TradeLogger:
         PnL_with_gas_pct = (pnl_with_gas / total_value_in_bot_usd) * 100 if total_value_in_bot_usd > 0 else 0.0
         exchange_fee_totals = self._aggregate_exchange_fees(exchange_fees)
         exchange_fee_usd = self._exchange_fee_usd(exchange_fee_totals)
-        pnl_after_costs = pnl_with_gas - exchange_fee_usd
+        included_fee_usd = self._exchange_fee_usd(self._aggregate_exchange_fees(
+            getattr(sell_order, "fees_in_proceeds", ())
+        ))
+        residuals = getattr(sell_order, "intermediate_residuals", ())
+        residual_value_usd = sum(row.deposit_value for row in residuals) * deposit_token_price_usd
+        pnl_after_costs = pnl_with_gas - exchange_fee_usd + included_fee_usd + residual_value_usd
+        if residuals:
+            logger.info(
+                f"Intermediate inventory retained: {residuals}; "
+                f"accrued value in PnL=${residual_value_usd:.6f}"
+            )
         pnl_after_costs_pct = (
             pnl_after_costs / total_value_in_bot_usd * 100
             if total_value_in_bot_usd > 0

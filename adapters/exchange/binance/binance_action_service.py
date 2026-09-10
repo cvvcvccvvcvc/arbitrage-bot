@@ -17,11 +17,13 @@ from adapters.exchange.binance.planner import (
 )
 from domain.models.exchange import (
     DepositFundingExecutionResult,
+    ExchangeResidual,
     HedgeSellDecision,
     OrderFill,
     RebalanceWithdrawDecision,
     RebalanceWithdrawExecutionResult,
     SellExecutionResult,
+    SellRoutePlan,
     SpotHedgeSellExecutionResult,
     WithdrawDecision,
 )
@@ -31,9 +33,6 @@ class BinanceActionService:
     STABLE_DEPOSIT_TOKENS = {"USDT", "USDC"}
     POLICY_SYNC_FUNDING_QUOTES = ("USDT", "USDC")
     POLICY_SYNC_MIN_BUY_USD = 10.0
-    ROUTE_INTERMEDIATE_BALANCE_FACTOR = 0.999
-    ROUTE_INTERMEDIATE_ABSOLUTE_BUFFER = 0.01
-
     def _init_action_service(self, *, gateway, order_executor) -> None:
         self.gateway = gateway
         self.order_executor = order_executor
@@ -42,7 +41,29 @@ class BinanceActionService:
     def _is_stable_token(cls, token_name: str | None) -> bool:
         return str(token_name or "").upper() in cls.STABLE_DEPOSIT_TOKENS
 
-    def _resolve_sell_route_leg_amount(self, *, leg, input_quantity, deal_results) -> float:
+    @staticmethod
+    def _fill_amount(fill: OrderFill, *, received: bool) -> Decimal:
+        raw = fill.raw or {}
+        if raw.get("side") in {"BUY", "SELL"}:
+            quote = received == (raw["side"] == "SELL")
+            key = "cummulativeQuoteQty" if quote else "executedQty"
+            return Decimal(str(raw[key]))
+        return Decimal(str(fill.received if received else fill.sold))
+
+    @staticmethod
+    def _received_fee(fill: OrderFill) -> Decimal:
+        raw_fills = (fill.raw or {}).get("fills")
+        if raw_fills is not None:
+            return sum((
+                Decimal(str(row["commission"])) for row in raw_fills
+                if row["commissionAsset"].upper() == fill.received_asset.upper()
+            ), Decimal("0"))
+        return sum((
+            Decimal(str(fee.amount)) for fee in fill.fees
+            if fee.asset.upper() == fill.received_asset.upper()
+        ), Decimal("0"))
+
+    def _resolve_sell_route_leg_amount(self, *, leg, input_quantity, deal_results) -> Decimal:
         if leg.amount_source == "input":
             return float(input_quantity) * float(leg.amount_multiplier)
 
@@ -52,51 +73,97 @@ class BinanceActionService:
         if not deal_results:
             raise RuntimeError("Route leg requires previous result, but none exists")
 
-        planned_amount = (
-            float(deal_results[-1].received)
-            * float(leg.amount_multiplier)
-            * self.ROUTE_INTERMEDIATE_BALANCE_FACTOR
+        previous = deal_results[-1]
+        received_fee = self._received_fee(previous)
+        planned_amount = max(
+            (
+                self._fill_amount(previous, received=True) - received_fee
+            )
+            * Decimal(str(leg.amount_multiplier)),
+            Decimal("0"),
         )
         try:
-            free_balance = float(
+            free_balance = Decimal(str(
                 self.get_balance(
                     deposit_or_paired=None,
                     specific_symbol=leg.asset_to_sell,
                 )
-            )
+            ))
         except Exception as e:
             logger.warning(
                 f"Failed to fetch intermediate {leg.asset_to_sell} balance before route leg: {e}"
             )
-            return max(planned_amount, 0.0)
+            return planned_amount
+        if not free_balance.is_finite() or free_balance < 0:
+            raise ValueError("Invalid intermediate free balance")
+        return max(min(planned_amount, free_balance), Decimal("0"))
 
-        safe_free_balance = max(
-            free_balance - self.ROUTE_INTERMEDIATE_ABSOLUTE_BUFFER,
-            0.0,
+    def _validate_sell_route(self, route_plan: SellRoutePlan) -> None:
+        legs = route_plan.legs
+        if not 1 <= len(legs) <= 2:
+            raise ValueError("Sell route must contain one or two legs")
+        if (
+            legs[0].amount_source != "input"
+            or legs[0].asset_to_sell != self.paired_token_name
+            or any(leg.amount_multiplier != 1.0 for leg in legs)
+            or (len(legs) == 2 and legs[1].amount_source != "previous_received")
+        ):
+            raise ValueError("Invalid sell route funding contract")
+
+        signatures = {
+            ((str(self.symbol).upper(), self.paired_token_name.upper(), "input"),)
+        }
+        configured_routes = (
+            (
+                getattr(self, "main_pair", ""),
+                getattr(self, "additional_pair", ""),
+                getattr(self, "additional_token_name", ""),
+            ),
+            (
+                getattr(self, "alternative_main_pair", ""),
+                getattr(self, "alternative_additional_pair", ""),
+                getattr(self, "alternative_token_name", ""),
+            ),
         )
-        return max(min(planned_amount, safe_free_balance), 0.0)
-
-    def market_sell(self, quantity) -> SellExecutionResult:
-        route_plan = plan_market_sell_route(
-            symbol=self.symbol,
-            paired_token_name=self.paired_token_name,
-            additional_pair=self.additional_pair,
-            main_pair=self.main_pair,
-            additional_token_name=getattr(self, "additional_token_name", None),
-            taker_fee_main=getattr(self, "taker_fee_main", 0.0),
-            taker_fee_additional=getattr(self, "taker_fee_additional", 0.0),
+        for first_symbol, second_symbol, intermediate_asset in configured_routes:
+            if first_symbol and second_symbol and intermediate_asset:
+                signatures.add((
+                    (str(first_symbol).upper(), self.paired_token_name.upper(), "input"),
+                    (str(second_symbol).upper(), str(intermediate_asset).upper(), "previous_received"),
+                ))
+        actual = tuple(
+            (leg.symbol.upper(), leg.asset_to_sell.upper(), leg.amount_source)
+            for leg in legs
         )
+        if actual not in signatures:
+            raise ValueError("Sell route does not match a configured exchange route")
 
+    def market_sell(
+        self,
+        quantity,
+        route_plan: SellRoutePlan | None = None,
+    ) -> SellExecutionResult:
+        if route_plan is None:
+            route_plan = plan_market_sell_route(
+                symbol=self.symbol,
+                paired_token_name=self.paired_token_name,
+                additional_pair=self.additional_pair,
+                main_pair=self.main_pair,
+                additional_token_name=getattr(self, "additional_token_name", None),
+                taker_fee_main=getattr(self, "taker_fee_main", 0.0),
+                taker_fee_additional=getattr(self, "taker_fee_additional", 0.0),
+            )
+
+        self._validate_sell_route(route_plan)
         deal_results: list[OrderFill] = []
         skip_reason = None
         for leg_number, leg in enumerate(route_plan.legs, start=1):
-            leg_amount = self._resolve_sell_route_leg_amount(
-                leg=leg,
-                input_quantity=quantity,
-                deal_results=deal_results,
-            )
-
             try:
+                leg_amount = self._resolve_sell_route_leg_amount(
+                    leg=leg,
+                    input_quantity=quantity,
+                    deal_results=deal_results,
+                )
                 deal_result = self.deal_on_binance(
                     symbol=leg.symbol,
                     quantity=leg_amount,
@@ -136,6 +203,23 @@ class BinanceActionService:
         # Intermediate proceeds are retained in raw; only confirmed proceeds
         # in the final deposit asset may be added to a split sale's total.
         received = last_leg.received if last_leg.received_asset == self.deposit_token_name else 0.0
+        fees_in_proceeds = ()
+        residuals = ()
+        if len(deal_results) == 2 and last_leg.sold > 0 and received > 0:
+            fees_in_proceeds = tuple(
+                fee for fee in first_leg.fees if fee.asset == first_leg.received_asset
+            )
+            residual = max(
+                self._fill_amount(first_leg, received=True) - self._received_fee(first_leg)
+                - self._fill_amount(last_leg, received=False), Decimal("0")
+            )
+            if residual > 0:
+                residuals = (ExchangeResidual(
+                    asset=first_leg.received_asset,
+                    amount=float(residual),
+                    deposit_value=float(residual * self._fill_amount(last_leg, received=True)
+                                        / self._fill_amount(last_leg, received=False)),
+                ),)
         return SellExecutionResult(
             sold=first_leg.sold,
             received=received,
@@ -146,6 +230,8 @@ class BinanceActionService:
             executed=first_leg.sold > 0,
             skip_reason=skip_reason,
             fees=tuple(fee for result in deal_results for fee in result.fees),
+            fees_in_proceeds=fees_in_proceeds,
+            intermediate_residuals=residuals,
         )
 
     def deal_on_exchange(self, symbol, quantity, asset_to_sell) -> OrderFill:
