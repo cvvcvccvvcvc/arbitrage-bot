@@ -149,14 +149,37 @@ class BinanceGateway:
         parameters = dict(coin=coin, address=address, amount=amount, network=network, withdrawOrderId=operation_id)
         self.action_guard.begin("binance_withdrawal", operation_id, parameters)
         try:
-            result = self.client.withdraw(**parameters)
+            try:
+                result = self.client.withdraw(**parameters)
+            except Exception as error:
+                self.action_guard.observe(
+                    operation_id,
+                    "submission_unknown",
+                    {"error_type": type(error).__name__, "message": str(error)},
+                )
+                raise
             if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
+                self.action_guard.observe(
+                    operation_id,
+                    "response_invalid",
+                    {"response": result},
+                )
                 raise ValueError("Withdrawal response must contain its exchange identity")
             if not retain_until_destination:
-                self.action_guard.complete(operation_id)
+                self.action_guard.complete(
+                    operation_id,
+                    status="accepted",
+                    details={"response": result},
+                )
+            else:
+                self.action_guard.observe(
+                    operation_id,
+                    "accepted_waiting_for_destination",
+                    {"response": result},
+                )
             return {**result, "action_operation_id": operation_id}
         finally:
             self.action_guard.release()
 
     def confirm_withdrawal(self, operation_id):
-        self.action_guard.confirm(operation_id)
+        self.action_guard.confirm(operation_id, status="destination_confirmed")

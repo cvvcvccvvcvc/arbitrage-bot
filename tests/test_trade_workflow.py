@@ -8,6 +8,7 @@ residual exchange balance; this does not prove startup or contract execution.
 
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+import sqlite3
 from threading import Event
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ import pytest
 from adapters.exchange.binance.exchange_sell_plan_executor import ExchangeSellPlanExecutor
 from adapters.exchange.binance.binance_action_service import BinanceActionService
 from adapters.exchange.binance.binance_executor import BinanceOrderExecutor
+from adapters.persistence.operational_journal import SqliteOperationalJournal
 from app.bot import ArbBot
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 from app.ports.rpc_models import DepositToBinanceExecutionResult
@@ -444,3 +446,39 @@ def test_selected_route_reaches_the_connected_exchange_effect_boundary():
 
     assert state.violations == []
     assert state.selected_route_name == "via_usdt"
+
+
+def test_unhandled_trade_failure_is_terminal_in_operational_history(tmp_path):
+    bot = ArbBot.__new__(ArbBot)
+    bot.rpcClient = SimpleNamespace(deposit_token_decimals=18)
+    bot.exchange = SimpleNamespace(deposit_token_name="USDC")
+    bot.last_vol = 0.0
+    bot.last_twap = 0.0
+    bot.operational_journal = SqliteOperationalJournal(
+        tmp_path / "operational.sqlite3",
+        run_id="run-1",
+        symbol="SUSDC",
+    )
+    bot._get_trade_execution_orchestrator = lambda: SimpleNamespace(
+        run=lambda _input: (_ for _ in ()).throw(AssertionError("invariant"))
+    )
+    plan = TradePlanDecision(
+        accepted=True,
+        skip_reason=None,
+        market=MarketSnapshot(2.0, 2.0, 2.1, 2.09, 0.001, 4.5, 1.0),
+        simulation=_planned_simulation(),
+        attempt_id="attempt-1",
+    )
+
+    with pytest.raises(AssertionError, match="invariant"):
+        bot.execute_trade(plan)
+
+    connection = sqlite3.connect(bot.operational_journal.path)
+    try:
+        row = connection.execute(
+            "SELECT event_type, payload_json FROM journal_events ORDER BY event_id DESC LIMIT 1"
+        ).fetchone()
+    finally:
+        connection.close()
+    assert row[0] == "trade_execution_finished"
+    assert '"error_type":"AssertionError"' in row[1]

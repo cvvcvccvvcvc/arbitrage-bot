@@ -267,6 +267,12 @@ selects the minimum-delay path. Other action exceptions are mapped to
 
 ## Observability
 
+The SQLite operational journal is the authoritative source for monitoring and
+analysis. Each loop has a run and iteration identity. Each evaluated opportunity
+has an attempt identity linking its plan, guarded external actions, execution
+result, actual accounting, and forecast error. Rejected plans are retained, so
+analysis can distinguish no opportunity from a stalled process.
+
 `TradeLogger` calculates gross realized P&L, P&L after the vault deposit/withdraw
 gas receipts, actual confirmed Binance commission in USD, and the final
 `pnl_after_costs`. Commission is valued in the asset Binance charged rather than
@@ -276,9 +282,12 @@ commission after a confirmed sell is an observability failure: the sale remains
 successful and the bot moves immediately to balance recovery instead of
 misclassifying it as a failed monetary action.
 
-CSV output is off by default (`enable_trade_csv_logging`). Deposit-ratio checks
-append JSONL to `/shared/deposit_ratio_checks.jsonl` with file locking; logging
-failure warns but does not stop trading.
+CSV output is off by default (`enable_trade_csv_logging`) and remains a
+compatibility export. Each deposit-ratio check appends the same timestamped
+observation to SQLite and to the existing locked JSONL at
+`/shared/deposit_ratio_checks.jsonl`. The capital manager continues reading
+JSONL during migration. A ratio persistence failure warns but does not change a
+trade decision; journal health and ratio freshness must therefore be monitored.
 
 Planning assigns an `attempt_id` and records total planning time plus local
 size-selection time. A completed action records chain-and-sell and

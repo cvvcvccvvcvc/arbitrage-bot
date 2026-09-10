@@ -28,6 +28,8 @@ review JSON value types and units.
 | `BINANCE_API_SECRET` | yes for live runtime | Binance authentication |
 | `PRIVATE_KEY` | yes for on-chain actions | signs EVM transactions; must correspond to `MY_ADDRESS` |
 | `ACTION_STATE_PATH` | yes | absolute persistent pending-action path, shared by all bots using the same funds; its parent directory must exist |
+| `OPERATIONAL_JOURNAL_PATH` | yes | absolute path to the append-only SQLite operational journal; its parent directory must already exist |
+| `APP_REVISION` | no | deployed commit identifier stored with each runtime run; set it to the image's Git SHA |
 | `BSC_RPC` | for BSC pairs | RPC endpoint selected from `network` |
 | `SONIC_RPC` | for Sonic pairs | RPC endpoint selected from `network` |
 | `BASE_RPC` | for Base pairs | RPC endpoint selected from `network` |
@@ -58,6 +60,12 @@ default or bypass flag. Missing configuration or unavailable storage prevents
 submission. Use a local persistent filesystem with POSIX file locks; configure
 the mounts and recovery procedure in
 [operations](operations.md#unresolved-action-recovery).
+
+The operational journal path is validated during startup. The process opens a
+short SQLite transaction per event and uses rollback-journal mode with full
+sync. Put it on a local persistent filesystem. Do not place it on NFS or an
+ephemeral container layer. Multiple pair processes may append to one database;
+each row carries the run ID and symbol.
 
 ### Operator utilities
 

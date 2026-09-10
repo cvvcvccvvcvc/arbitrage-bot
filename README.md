@@ -85,8 +85,9 @@ Then run:
 python main.py
 ```
 
-Before the first run, set `ACTION_STATE_PATH` in `.env` to an absolute path in
-an existing persistent directory. Bots sharing funds must use the same file.
+Before the first run, set `ACTION_STATE_PATH` and `OPERATIONAL_JOURNAL_PATH` in
+`.env` to absolute paths in an existing persistent directory. Bots sharing
+funds must use the same action-state file and may share the SQLite journal.
 See [action-state recovery](docs/operations.md#unresolved-action-recovery); a
 missing setting intentionally prevents startup.
 

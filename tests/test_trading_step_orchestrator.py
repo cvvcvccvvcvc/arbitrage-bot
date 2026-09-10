@@ -63,6 +63,7 @@ def test_run_stops_in_pretrade():
     execute_trade.assert_not_called()
     assert result.action == "stopped_in_pretrade"
     assert result.set_long_wait is None
+    assert result.reason == "pre_trade_stop"
 
 
 def test_run_sets_long_wait_when_planning_fails():
@@ -85,6 +86,7 @@ def test_run_sets_long_wait_when_planning_fails():
     execute_trade.assert_not_called()
     assert result.action == "planning_failed"
     assert result.set_long_wait is True
+    assert result.reason == "RuntimeError:planner failed"
 
 
 def test_run_retries_economic_rejection_at_regular_interval():
@@ -106,6 +108,7 @@ def test_run_retries_economic_rejection_at_regular_interval():
     execute_trade.assert_not_called()
     assert result.action == "plan_rejected"
     assert result.set_long_wait is False
+    assert result.reason == "below_discrepancy_threshold"
 
 
 def test_run_sets_long_wait_when_plan_rejected_for_operational_failure():
@@ -144,6 +147,7 @@ def test_run_keeps_long_wait_false_when_actions_disabled():
     execute_trade.assert_not_called()
     assert result.action == "action_disabled"
     assert result.set_long_wait is False
+    assert result.reason == "action_disabled"
 
 
 def test_run_executes_trade_when_actions_enabled():

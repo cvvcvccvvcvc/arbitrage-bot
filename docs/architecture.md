@@ -117,8 +117,29 @@ not infer units from context.
 
 The process retains loop flags, `balance_state`, volatility/TWAP values,
 discovered simulation slots, the last gas baseline, and the hot-reloaded capital
-target. Policy JSON, ratio JSONL, optional trade CSVs, logs, and artifacts are
-operational state, not source; see [Server operations](operations.md).
+target. Policy JSON, the SQLite operational journal, compatibility ratio JSONL
+and trade CSVs, logs, and artifacts are operational state, not source; see
+[Server operations](operations.md).
+
+## Operational journal
+
+`app/ports/operational_journal.py` defines the append-only event contract;
+`adapters/persistence/operational_journal.py` owns SQLite storage and schema
+validation. The production runner requires the journal before constructing any
+capital-moving adapter. Run, iteration, plan, action, deposit-ratio, execution,
+and accounting events carry stable run, iteration, attempt, and operation
+identities.
+Deterministic event keys make retries idempotent and reject conflicting data.
+
+The journal is the query contract for monitoring and trade analysis. Logs keep
+diagnostic detail and stack traces. Ratio JSONL and optional trade CSV remain
+temporary compatibility outputs and are not the authoritative history.
+
+The database uses `journal_mode=DELETE`, `synchronous=FULL`, bounded lock waits,
+and short transactions. This fits the low-write, multi-process workload and
+avoids relying on WAL behavior in the deployed SQLite runtime. Schema changes
+must use an explicit versioned migration; an unknown or malformed schema blocks
+startup.
 
 ## Durable action barrier
 
@@ -127,6 +148,14 @@ blocked errors. `adapters/persistence/action_guard.py` owns durable JSON and
 POSIX locks. `BinanceOrderExecutor`, `BinanceGateway.withdraw()` and
 `EvmTxSender` reserve an identity before submission and clear it only on their
 documented confirmation boundary. Failed persistence prevents submission.
+
+For every guarded action, the journal sequence is `intent -> ready`, then zero
+or more `observed` events, then `completed`. `ready` is written only after the
+pending-action file is durable;
+the external request starts only after `ready` is durable. Unknown or partial
+outcomes are observations and retain the pending action. Completion is journaled
+before the pending file is cleared. Operator reconciliation appends `resolved`.
+The action-state file remains the submission barrier; SQLite is its audit trail.
 
 For wrapped-native BNB/ETH withdrawals, Binance acceptance is not the
 confirmation boundary. The reservation survives until the RPC owner observes
@@ -170,7 +199,8 @@ to keep one clear owner for each kind of responsibility.
 | Use-case side effects spanning one adapter | `app/services/*_action_service.py` | collect balances after execution |
 | Vendor translation or IO | `adapters/exchange/binance/`, `adapters/chain/evm/` | order placement, transaction send |
 | Environment/file-backed policy | `adapters/config/` | capital target reader |
-| Metrics or append-only operational output | `adapters/observability/` | trade CSV, deposit-ratio JSONL |
+| Structured operational history | `adapters/persistence/operational_journal.py` | SQLite event journal and query views |
+| Compatibility operational output | `adapters/observability/` | trade CSV, deposit-ratio JSONL |
 | Process startup or signal handling | `app/runners/` | production runner |
 | Concrete dependency construction | `app/composition/` | bot runtime wiring |
 | Manual read-only operator utility | `scripts/` | balance report, vault-limit inspection |

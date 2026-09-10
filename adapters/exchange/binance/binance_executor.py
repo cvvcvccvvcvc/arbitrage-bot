@@ -41,17 +41,64 @@ class BinanceOrderExecutor:
                     error.code == -1013
                     or (error.code == -2010 and "duplicate" not in str(error).lower())
                 ):
-                    self.action_guard.complete(operation_id)
+                    self.action_guard.complete(
+                        operation_id,
+                        status="rejected",
+                        details={
+                            "http_status": error.status_code,
+                            "exchange_code": error.code,
+                            "message": str(error),
+                        },
+                    )
+                else:
+                    self.action_guard.observe(
+                        operation_id,
+                        "submission_unknown",
+                        {
+                            "http_status": error.status_code,
+                            "exchange_code": error.code,
+                            "message": str(error),
+                        },
+                    )
                 raise
-            if (
-                order.get("clientOrderId") != operation_id
-                or order.get("symbol") != order_request.symbol
-                or order.get("side") != order_request.side
-            ):
-                raise ValueError("Market order response does not match the submitted identity")
-            fill = self._parse_fill(order_request, order)
+            except Exception as error:
+                self.action_guard.observe(
+                    operation_id,
+                    "submission_unknown",
+                    {"error_type": type(error).__name__, "message": str(error)},
+                )
+                raise
+            try:
+                if (
+                    order.get("clientOrderId") != operation_id
+                    or order.get("symbol") != order_request.symbol
+                    or order.get("side") != order_request.side
+                ):
+                    raise ValueError("Market order response does not match the submitted identity")
+                fill = self._parse_fill(order_request, order)
+            except Exception as error:
+                self.action_guard.observe(
+                    operation_id,
+                    "response_invalid",
+                    {
+                        "error_type": type(error).__name__,
+                        "message": str(error),
+                        "response": order,
+                    },
+                )
+                raise
             if order["status"] in {"FILLED", "CANCELED", "REJECTED", "EXPIRED", "EXPIRED_IN_MATCH"}:
-                self.action_guard.complete(operation_id)
+                self.action_guard.complete(
+                    operation_id,
+                    status=str(order["status"]).lower(),
+                    details={"response": order},
+                )
+            else:
+                self.action_guard.observe(
+                    operation_id,
+                    "response_observed",
+                    {"response": order},
+                )
             return fill
         finally:
             self.action_guard.release()

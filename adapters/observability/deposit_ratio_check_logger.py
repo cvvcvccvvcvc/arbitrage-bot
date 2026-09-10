@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 
 from loguru import logger
 
@@ -18,12 +19,14 @@ class SharedDepositRatioCheckLogger:
         symbol: str,
         threshold: float | None = None,
         log_path: str | None = None,
+        operational_journal=None,
     ):
         self.symbol = str(symbol)
         self.threshold = None if threshold is None else float(threshold)
         self.log_path = Path(
             log_path or os.getenv("DEPOSIT_RATIO_CHECKS_PATH", self.DEFAULT_LOG_PATH)
         )
+        self.operational_journal = operational_journal
 
     @staticmethod
     def _utc_timestamp() -> str:
@@ -59,6 +62,20 @@ class SharedDepositRatioCheckLogger:
         if block_number is not None:
             record["block_number"] = int(block_number)
         line = json.dumps(record, separators=(",", ":")) + "\n"
+
+        if self.operational_journal is not None:
+            try:
+                self.operational_journal.append(
+                    "vault_observation_recorded",
+                    {**record, "source": "pre_trade"},
+                    event_key=f"vault-observation:{uuid4().hex}",
+                    occurred_at=record["ts"],
+                    workflow="pre_trade",
+                )
+            except Exception as e:
+                logger.warning(
+                    f"Failed to append deposit ratio check to operational journal: {e}"
+                )
 
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)

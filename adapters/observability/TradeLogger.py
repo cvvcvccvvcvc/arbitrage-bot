@@ -9,6 +9,16 @@ from loguru import logger
 from app.models.trade_runtime import BalanceSnapshot, TradeInfo
 from domain.models.exchange import ExchangeFee, SellExecutionResult
 
+
+TRADE_CSV_FIELDS = (
+    "timestamp_str", "deposit_amount", "get_deposit_wallet", "get_paired_wallet",
+    "realized_buy_price", "sell_paired_binance", "get_deposit_binance",
+    "realized_sell_price", "expected_discrepancy_pct", "realized_discrepancy_pct",
+    "deposit_left", "paired_left", "total_value_left", "gas_total_cost", "pnl",
+    "pnl_pct", "pnl_with_gas", "PnL_with_gas_pct", "volatility", "twap",
+    "exchange_fee_usd", "pnl_after_costs", "pnl_after_costs_pct", "exchange_fees",
+)
+
 class TradeLogger:
     
     def __init__(self, binanceClient, rpcClient, config):
@@ -24,6 +34,7 @@ class TradeLogger:
         self.last_gas_total_cost = 0
         self.last_exchange_fee_usd = 0
         self.last_pnl_after_costs = 0
+        self.last_trade_record = None
 
     @staticmethod
     def _extract_sell_order_values(
@@ -226,6 +237,15 @@ class TradeLogger:
             volatility, twap, exchange_fee_usd, pnl_after_costs,
             pnl_after_costs_pct, exchange_fees_json
         ]
+        self.last_trade_record = dict(zip(TRADE_CSV_FIELDS, trade_details, strict=True))
+        self.last_trade_record.update(
+            {
+                "sold_amount": sell_paired_binance,
+                "received_amount": get_deposit_binance,
+                "sold_asset": getattr(sell_order, "sold_asset", ""),
+                "received_asset": getattr(sell_order, "received_asset", ""),
+            }
+        )
 
         no_wait = False
         if pnl_after_costs < 0:
@@ -260,14 +280,7 @@ class TradeLogger:
             with open(self.log_dir_path, "a", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
                 if not file_exists:
-                    writer.writerow([
-                        "timestamp_str", 'deposit_amount', 'get_deposit_wallet', 'get_paired_wallet', 'realized_buy_price',
-                        'sell_paired_binance', 'get_deposit_binance', 'realized_sell_price', 'expected_discrepancy_pct',
-                        'realized_discrepancy_pct', 'deposit_left', 'paired_left', 'total_value_left', 'gas_total_cost',
-                        'pnl', 'pnl_pct', 'pnl_with_gas', 'PnL_with_gas_pct',
-                        'volatility', 'twap', 'exchange_fee_usd', 'pnl_after_costs',
-                        'pnl_after_costs_pct', 'exchange_fees'
-                    ])
+                    writer.writerow(TRADE_CSV_FIELDS)
                 writer.writerow(trade_details)
         except IOError as e:
             logger.error(f"Ошибка при записи в файл {self.log_dir_path}: {e}")

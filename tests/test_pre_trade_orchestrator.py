@@ -40,6 +40,7 @@ def test_orchestrator_stops_when_volatility_gate_requests_skip():
 
     assert result.should_stop is True
     assert result.balance_state == "ok"
+    assert result.reason == "volatility_gate"
     assert observations == []
 
 
@@ -69,6 +70,7 @@ def test_orchestrator_resets_when_state_is_changed():
 
     assert result.should_stop is False
     assert result.balance_state == "ok"
+    assert result.reason is None
     assert state.value == "ok"
 
 
@@ -83,6 +85,7 @@ def test_orchestrator_stops_before_new_trade_when_reset_is_incomplete():
 
     assert result.should_stop is True
     assert result.balance_state == "changed"
+    assert result.reason == "reset_incomplete:changed"
     assert state.value == "changed"
     assert observations == []
 
@@ -110,6 +113,7 @@ def test_orchestrator_stops_on_wallet_minimum_guard():
     result = orchestrator.run()
 
     assert result.should_stop is True
+    assert result.reason == "wallet_deposit_minimum"
 
 
 def test_orchestrator_stops_on_unhealthy_balance_recovery():
@@ -122,3 +126,4 @@ def test_orchestrator_stops_on_unhealthy_balance_recovery():
     result = orchestrator.run()
 
     assert result.should_stop is True
+    assert result.reason == "unhealthy_balance_recovery"

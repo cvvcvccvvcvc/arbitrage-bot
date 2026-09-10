@@ -47,6 +47,7 @@ def _isolate_environment(patch, directory):
         "CAPITAL_TARGETS_PATH": str(directory / "capital_targets.json"),
         "DEPOSIT_RATIO_CHECKS_PATH": str(directory / "deposit_ratio_checks.jsonl"),
         "ACTION_STATE_PATH": str(directory / "pending_action.json"),
+        "OPERATIONAL_JOURNAL_PATH": str(directory / "operational_journal.sqlite3"),
         **{f"{network}_RPC": "https://rpc.invalid" for network in ("BSC", "BASE", "SONIC")},
     }
     for key, value in values.items():

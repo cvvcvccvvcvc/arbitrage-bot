@@ -184,6 +184,7 @@ def wire_runtime_services(
         exchange=bot.exchange,
         sell_plan_executor=bot.sell_plan_executor,
         trade_logger=bot.TradeLogger,
+        operational_journal=bot.operational_journal,
     )
     bot.trade_execution_orchestrator = TradeExecutionOrchestrator(
         execute_chain_and_sell_fn=bot.real_trade,

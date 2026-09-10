@@ -8,6 +8,7 @@ is claimed. All tracked configurations currently disable the price stream.
 
 import json
 import signal
+import sqlite3
 from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
@@ -230,3 +231,33 @@ def test_tracked_pair_starts_resets_enters_loop_and_stops(config_path, tmp_path,
     signed = [call for call in transport.http_calls if "signature=" in call.url]
     assert signed
     assert all(call.headers["X-MBX-APIKEY"] == "offline-startup-key" for call in signed)
+
+    connection = sqlite3.connect(tmp_path / "operational_journal.sqlite3")
+    try:
+        event_types = {
+            row[0]
+            for row in connection.execute("SELECT event_type FROM journal_events")
+        }
+        integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+        iterations = connection.execute(
+            """
+            SELECT event_type, iteration_id,
+                   json_extract(payload_json, '$.iteration_id')
+            FROM journal_events
+            WHERE event_type IN (
+                'runtime_iteration_started', 'runtime_iteration_finished'
+            )
+            ORDER BY event_id
+            """
+        ).fetchall()
+    finally:
+        connection.close()
+    assert {
+        "runtime_run_started",
+        "runtime_iteration_started",
+        "runtime_iteration_finished",
+        "runtime_run_finished",
+    } <= event_types
+    assert len(iterations) == 2
+    assert iterations[0][1] == iterations[1][1] == iterations[0][2] == iterations[1][2]
+    assert integrity == "ok"

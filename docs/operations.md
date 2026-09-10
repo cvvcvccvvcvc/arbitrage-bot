@@ -112,11 +112,13 @@ Container paths expected by default:
 | `/shared/capital_targets.json` | read by bots, written by capital manager | symbol-to-target policy |
 | `/shared/deposit_ratio_checks.jsonl` | append by bots | deposit-ratio observations |
 | `/shared/pending_action.json` | read/write and lock by bots | unresolved external-action identity |
+| `/shared/operational_journal.sqlite3` | append by bots, read by monitoring | canonical run, plan, action, ratio, and trade history |
 | `/app/trade_logs/` | write when CSV logging is enabled | per-pair execution CSV |
 
-`CAPITAL_TARGETS_PATH` and `DEPOSIT_RATIO_CHECKS_PATH` may override the first two
-paths. `ACTION_STATE_PATH` selects the third and has no implicit default. Keep
-all processes sharing capital on the same explicit action-state path.
+`CAPITAL_TARGETS_PATH` and `DEPOSIT_RATIO_CHECKS_PATH` may override their paths.
+`ACTION_STATE_PATH` and `OPERATIONAL_JOURNAL_PATH` have no implicit default.
+Keep all processes sharing capital on the same explicit action-state path.
+Multiple pair processes may share one operational journal on the local mount.
 
 Local `runtime/`, `trade_logs/`, `artifacts/`, `.env`, and shared mutable state
 are ignored by Git. They must never be copied back into source control as part
@@ -132,6 +134,7 @@ BINANCE_API_KEY=...
 BINANCE_API_SECRET=...
 PRIVATE_KEY=...
 ACTION_STATE_PATH=/shared/pending_action.json
+OPERATIONAL_JOURNAL_PATH=/shared/operational_journal.sqlite3
 BSC_RPC=...
 SONIC_RPC=...
 BASE_RPC=...
@@ -212,7 +215,8 @@ the RPC provider. Treat its output as live evidence, not tracked state.
   numeric targets. The bot does not duplicate this numeric validation.
 - Confirm the selected symbol key exists and review its value.
 - Confirm the shared directory and trade-log directory have the intended
-  owner/group and are writable by the container user.
+  owner/group and are writable by the container user. Confirm the operational
+  journal can be created and locked on this local filesystem.
 - Ensure only one capital-manager instance writes the policy file.
 - Back up the last known-good policy before changing it.
 
@@ -259,6 +263,8 @@ docker run -d \
   --dns-opt rotate \
   --env-file /srv/arbitrage/env/THEUSDT.env \
   -e ACTION_STATE_PATH=/shared/pending_action.json \
+  -e OPERATIONAL_JOURNAL_PATH=/shared/operational_journal.sqlite3 \
+  -e APP_REVISION=<git-sha> \
   -v /srv/arbitrage/shared:/shared \
   -v /srv/arbitrage/trade_logs:/app/trade_logs \
   arbitrage-bot:<git-sha>
@@ -285,7 +291,28 @@ docker logs --tail 200 arbitrage-THEUSDT
 ```
 
 External monitoring must check restarts, iteration activity, repeated errors,
-policy age, ratio freshness, unresolved state, and unmatched inventory.
+policy age, ratio freshness, unresolved state, and unmatched inventory. Use the
+journal for structured checks and logs for diagnosis:
+
+```bash
+python scripts/operational_journal.py \
+  --path /srv/arbitrage/shared/operational_journal.sqlite3 health
+python scripts/operational_journal.py \
+  --path /srv/arbitrage/shared/operational_journal.sqlite3 iterations --limit 20
+python scripts/operational_journal.py \
+  --path /srv/arbitrage/shared/operational_journal.sqlite3 trades --limit 20
+python scripts/operational_journal.py \
+  --path /srv/arbitrage/shared/operational_journal.sqlite3 ratios --limit 20
+python scripts/operational_journal.py \
+  --path /srv/arbitrage/shared/operational_journal.sqlite3 attempt '<attempt-id>'
+```
+
+`health --json` and `trades --json` are stable machine-readable forms. `health`
+checks database integrity, file size, and event count, then reports the latest
+run/iteration/ratio/trade, unfinished iterations, incomplete pre-submission
+intents, the current `ACTION_STATE_PATH` record, and ready actions without
+completion or operator resolution. A healthy database alone does not prove the
+bot is live; monitor event age and storage growth.
 
 ## Mutable files
 
@@ -297,7 +324,13 @@ policy age, ratio freshness, unresolved state, and unmatched inventory.
   [capital manager](../../capital-manager/docs/capital-policy-contract.md) owns
   publication and schema.
 - **Deposit ratios:** logging failure warns but does not stop trading; monitor
-  file freshness externally.
+  `vault_observation_recorded` freshness. JSONL remains the capital-manager
+  compatibility feed during migration.
+- **Operational journal:** startup requires an accessible SQLite file on the
+  persistent local mount. Runtime writes use short, fully synced transactions.
+  A failed critical action-history write prevents submission or retains the
+  unresolved action barrier. Use the journal for routine reports and logs for
+  detailed incident diagnosis.
 - **Trade CSV:** off unless `enable_trade_csv_logging=true`; metrics and the gas
   baseline still update in memory. New rows preserve the historical columns and
   append `exchange_fee_usd`, `pnl_after_costs`, `pnl_after_costs_pct`, and
@@ -379,15 +412,17 @@ Record the verified outcome before permitting a deliberate restart:
 
 ```bash
 python scripts/action_state.py --path /srv/arbitrage/shared/pending_action.json resolve \
+  --journal-path /srv/arbitrage/shared/operational_journal.sqlite3 \
+  --symbol THEUSDT \
   --operation-id '<recorded-id>' --confirm-stopped \
   --note '<verified order/receipt, fills and resulting inventory>'
 ```
 
 Resolution requires the exact pending ID and an explicit note, refuses a live
-action lock, and preserves the latest acknowledgement in `.resolved.json`
-before clearing the pending record. The command does not query the exchange or
-chain and cannot verify the operator's note. Keep any longer incident history
-in operational logs. This conservative manual recovery is deliberate; automatic
+action lock, and preserves the latest acknowledgement in `.resolved.json` and
+the operational journal before clearing the pending record. The command does
+not query the exchange or chain and cannot verify the operator's note. This
+conservative manual recovery is deliberate; automatic
 reconciliation and replay of a complete arbitrage cycle are not implemented.
 
 ## Failure guide

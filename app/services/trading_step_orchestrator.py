@@ -34,6 +34,7 @@ class TradingStepResult:
         "trade_executed",
     ]
     set_long_wait: bool | None
+    reason: str | None = None
 
 
 class TradingStepOrchestrator:
@@ -61,6 +62,7 @@ class TradingStepOrchestrator:
             return TradingStepResult(
                 action="stopped_in_pretrade",
                 set_long_wait=None,
+                reason="pre_trade_stop",
             )
 
         wallet_deposit_with_decimals = int(
@@ -73,12 +75,14 @@ class TradingStepOrchestrator:
             return TradingStepResult(
                 action="planning_failed",
                 set_long_wait=True,
+                reason=f"{type(e).__name__}:{e}",
             )
 
         if not plan.accepted:
             return TradingStepResult(
                 action="plan_rejected",
                 set_long_wait=plan.skip_reason not in ECONOMIC_RETRY_REASONS,
+                reason=plan.skip_reason,
             )
 
         if not step_input.enable_action_execution:
@@ -86,10 +90,12 @@ class TradingStepOrchestrator:
             return TradingStepResult(
                 action="action_disabled",
                 set_long_wait=False,
+                reason="action_disabled",
             )
 
         self.execute_trade_fn(plan)
         return TradingStepResult(
             action="trade_executed",
             set_long_wait=False,
+            reason=None,
         )

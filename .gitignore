@@ -27,6 +27,7 @@ logs_*.txt
 dep_ratios.jsonl
 capital_targets.json
 last_conversion.json
+operational_journal.sqlite3*
 
 # Generated analysis output
 artifacts/

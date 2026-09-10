@@ -3,6 +3,7 @@
 import json
 import os
 import select
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from adapters.chain.evm.tx_sender import EvmTxSender
 from adapters.exchange.binance.binance_executor import BinanceOrderExecutor
 from adapters.exchange.binance.binance_gateway import BinanceGateway
 from adapters.persistence.action_guard import FileActionGuard
+from adapters.persistence.operational_journal import SqliteOperationalJournal
 from app.bot import ArbBot
 from app.ports.action_guard import ActionBlockedError, ActionBusyError
 from app.runners import runner
@@ -202,6 +204,88 @@ def test_persistence_failure_prevents_order_submission(monkeypatch):
     client.create_order.assert_not_called()
 
 
+def test_journal_intent_failure_prevents_order_submission(tmp_path):
+    class FailingIntentJournal:
+        def append(self, event_type, *args, **kwargs):
+            assert event_type == "capital_action_intent"
+            raise RuntimeError("journal unavailable")
+
+    client = SimpleNamespace(create_order=MagicMock())
+    guard = FileActionGuard(
+        tmp_path / "pending.json",
+        journal=FailingIntentJournal(),
+    )
+
+    with pytest.raises(RuntimeError, match="journal unavailable"):
+        BinanceOrderExecutor(client, action_guard=guard).execute_market_order(ORDER)
+
+    client.create_order.assert_not_called()
+    assert guard.pending() is None
+
+
+def test_journal_completion_failure_keeps_external_order_blocked(tmp_path):
+    class FailingCompletionJournal:
+        def append(self, event_type, *args, **kwargs):
+            if event_type == "capital_action_completed":
+                raise RuntimeError("journal unavailable")
+            return 1
+
+    calls = []
+
+    def create_order(**parameters):
+        calls.append(parameters)
+        return {
+            "symbol": parameters["symbol"],
+            "side": parameters["side"],
+            "clientOrderId": parameters["newClientOrderId"],
+            "orderId": 17,
+            "status": "FILLED",
+            "origQty": "10",
+            "executedQty": "10",
+            "cummulativeQuoteQty": "20",
+            "fills": [{"commission": "0.01", "commissionAsset": "THE"}],
+        }
+
+    guard = FileActionGuard(
+        tmp_path / "pending.json",
+        journal=FailingCompletionJournal(),
+    )
+    executor = BinanceOrderExecutor(
+        SimpleNamespace(create_order=create_order),
+        action_guard=guard,
+    )
+
+    with pytest.raises(RuntimeError, match="journal unavailable"):
+        executor.execute_market_order(ORDER)
+
+    assert len(calls) == 1
+    assert guard.pending()["operation_id"] == calls[0]["newClientOrderId"]
+    with pytest.raises(ActionBlockedError):
+        executor.execute_market_order(ORDER)
+    assert len(calls) == 1
+
+
+def test_missing_journal_configuration_prevents_runtime_adapter_construction(
+    monkeypatch
+):
+    monkeypatch.delenv("OPERATIONAL_JOURNAL_PATH", raising=False)
+    monkeypatch.setattr(
+        runner,
+        "load_bot_config",
+        MagicMock(return_value=SimpleNamespace(symbol="SUSDC")),
+    )
+    exchange_constructor = MagicMock()
+    rpc_constructor = MagicMock()
+    monkeypatch.setattr(runner, "ExchangeTradingService", exchange_constructor)
+    monkeypatch.setattr(runner, "rpcClient", rpc_constructor)
+
+    with pytest.raises(ValueError, match="OPERATIONAL_JOURNAL_PATH is required"):
+        runner.run_bot()
+
+    exchange_constructor.assert_not_called()
+    rpc_constructor.assert_not_called()
+
+
 @pytest.mark.parametrize("content", ["", "{", "{}", '{"version": 2}'])
 def test_corrupt_state_blocks_instead_of_becoming_empty(content):
     guard = FileActionGuard.from_env()
@@ -215,6 +299,12 @@ def test_corrupt_state_blocks_instead_of_becoming_empty(content):
 
 def test_crashed_process_leaves_durable_barrier_and_resolution_requires_exact_identity(capsys):
     guard = FileActionGuard.from_env()
+    journal_path = Path(os.environ["OPERATIONAL_JOURNAL_PATH"])
+    SqliteOperationalJournal(
+        journal_path,
+        run_id="run-before-crash",
+        symbol="THEUSDC",
+    )
     code = "from adapters.persistence.action_guard import FileActionGuard; import os; FileActionGuard.from_env().begin('binance_order', 'crashed-order', {'symbol': 'THEUSDC'}); os._exit(7)"
     result = subprocess.run([sys.executable, "-c", code], timeout=10, capture_output=True)
     assert result.returncode == 7, result.stderr.decode()
@@ -226,11 +316,32 @@ def test_crashed_process_leaves_durable_barrier_and_resolution_requires_exact_id
         guard.resolve("another-order", "checked")
     with pytest.raises(ValueError, match="note"):
         guard.resolve("crashed-order", " ")
-    action_state_main(["--path", str(guard.path), "resolve", "--operation-id", "crashed-order", "--note", "Confirmed fill 17; balances reconciled", "--confirm-stopped"])
+    action_state_main([
+        "--path", str(guard.path), "resolve",
+        "--journal-path", str(journal_path), "--symbol", "THEUSDC",
+        "--operation-id", "crashed-order",
+        "--note", "Confirmed fill 17; balances reconciled", "--confirm-stopped",
+    ])
     guard.ensure_clear()
     record = json.loads(Path(str(guard.path) + ".resolved.json").read_text())
     assert record["action"]["operation_id"] == "crashed-order"
     assert "fill 17" in record["note"]
+    connection = sqlite3.connect(journal_path)
+    try:
+        resolution = connection.execute(
+            """
+            SELECT operation_id, event_type,
+                   json_extract(payload_json, '$.status')
+            FROM journal_events
+            """
+        ).fetchone()
+    finally:
+        connection.close()
+    assert resolution == (
+        "crashed-order",
+        "capital_action_resolved",
+        "operator_resolved",
+    )
 
 
 def test_live_process_lock_prevents_competing_submission_and_manual_resolution():
@@ -283,3 +394,60 @@ def test_state_path_is_required_and_cannot_be_relative(monkeypatch):
     monkeypatch.setenv("ACTION_STATE_PATH", "pending.json")
     with pytest.raises(ValueError, match="absolute"):
         FileActionGuard.from_env()
+
+
+def test_action_guard_journals_intent_ready_observation_and_completion(tmp_path):
+    journal_path = tmp_path / "operational.sqlite3"
+    journal = SqliteOperationalJournal(
+        journal_path,
+        run_id="run-1",
+        symbol="SUSDC",
+    )
+    guard = FileActionGuard(tmp_path / "pending.json", journal=journal)
+
+    with journal.bind(
+        iteration_id="iteration-1",
+        attempt_id="attempt-1",
+        workflow="trade",
+    ):
+        guard.begin("binance_order", "order-1", {"symbol": "SUSDC"})
+        guard.observe("order-1", "submitted", {"exchange_order_id": 10})
+        guard.complete("order-1", status="filled", details={"sold": "12.5"})
+        guard.release()
+
+    connection = sqlite3.connect(journal_path)
+    try:
+        rows = connection.execute(
+            """
+            SELECT event_type, iteration_id, attempt_id, operation_id, workflow
+            FROM journal_events ORDER BY event_id
+            """
+        ).fetchall()
+    finally:
+        connection.close()
+
+    assert rows == [
+        ("capital_action_intent", "iteration-1", "attempt-1", "order-1", "trade"),
+        ("capital_action_ready", "iteration-1", "attempt-1", "order-1", "trade"),
+        ("capital_action_observed", "iteration-1", "attempt-1", "order-1", "trade"),
+        ("capital_action_completed", "iteration-1", "attempt-1", "order-1", "trade"),
+    ]
+    assert guard.pending() is None
+
+
+def test_action_guard_keeps_pending_when_ready_journal_write_fails(tmp_path):
+    class FailingReadyJournal:
+        def append(self, event_type, *args, **kwargs):
+            if event_type == "capital_action_ready":
+                raise RuntimeError("database unavailable")
+            return 1
+
+    guard = FileActionGuard(
+        tmp_path / "pending.json",
+        journal=FailingReadyJournal(),
+    )
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        guard.begin("evm_transaction", "tx-1", {"nonce": 1})
+
+    assert guard.pending()["operation_id"] == "tx-1"

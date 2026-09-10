@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import nullcontext
 from decimal import Decimal, ROUND_DOWN
+from uuid import uuid4
 
 from loguru import logger
 
@@ -92,6 +94,7 @@ class ArbBot:
         initial_reset: bool = True,
         BinanceClient=None,
         action_guard: ActionGuardPort | None = None,
+        operational_journal=None,
     ):
         exchange_service = resolve_exchange_service(
             exchange_service=exchange_service,
@@ -107,6 +110,7 @@ class ArbBot:
 
         self.config = config
         self.action_guard = action_guard
+        self.operational_journal = operational_journal
         if action_guard is not None:
             action_guard.ensure_clear()
         self.rpcClient: RpcPort = rpcClient
@@ -154,13 +158,19 @@ class ArbBot:
 
         if initial_reset:
             logger.info("Initial reset state")
-            if action_guard is None:
-                self.balance_state = self.reset_state()
-            else:
-                with action_guard.hold():
-                    action_guard.ensure_clear()
+            journal_scope = (
+                operational_journal.bind(workflow="initial_reset")
+                if operational_journal is not None
+                else nullcontext()
+            )
+            with journal_scope:
+                if action_guard is None:
                     self.balance_state = self.reset_state()
-                    action_guard.ensure_clear()
+                else:
+                    with action_guard.hold():
+                        action_guard.ensure_clear()
+                        self.balance_state = self.reset_state()
+                        action_guard.ensure_clear()
 
     @property
     def BinanceClient(self):
@@ -257,34 +267,86 @@ class ArbBot:
             self._run_capital_control()
 
     def _run_capital_control(self) -> None:
-        try:
-            policy_updated = False
-            check_for_updates = getattr(self.capital_policy, "check_for_updates", None)
-            if callable(check_for_updates):
-                policy_updated = bool(check_for_updates())
-            now = time.time()
-            last_sync_time = float(getattr(self, "_last_capital_sync_time", 0.0))
-            if not policy_updated and now - last_sync_time < CAPITAL_SYNC_MIN_INTERVAL_SEC:
-                return
-            result = self._run_hourly_capital_sync()
-            self._last_capital_sync_time = time.time()
-            if getattr(result, "submitted", False):
-                self.balance_state = "changed"
-        except Exception as e:
-            logger.warning(f"Error in capital control: {e}")
+        operational_journal = getattr(self, "operational_journal", None)
+        journal_scope = (
+            operational_journal.bind(workflow="capital_sync")
+            if operational_journal is not None
+            else nullcontext()
+        )
+        with journal_scope:
+            try:
+                policy_updated = False
+                check_for_updates = getattr(self.capital_policy, "check_for_updates", None)
+                if callable(check_for_updates):
+                    policy_updated = bool(check_for_updates())
+                now = time.time()
+                last_sync_time = float(getattr(self, "_last_capital_sync_time", 0.0))
+                if not policy_updated and now - last_sync_time < CAPITAL_SYNC_MIN_INTERVAL_SEC:
+                    return
+                result = self._run_hourly_capital_sync()
+                self._last_capital_sync_time = time.time()
+                if getattr(result, "submitted", False):
+                    self.balance_state = "changed"
+            except Exception as e:
+                logger.warning(f"Error in capital control: {e}")
 
     def step(self):
         """Execute one trading iteration via step orchestrator."""
-        guard = getattr(self, "action_guard", None)
-        if guard is None:
-            result = self._run_guarded_step()
-        else:
-            with guard.hold():
-                guard.ensure_clear()
-                result = self._run_guarded_step()
-                guard.ensure_clear()
-        if result.set_long_wait is not None:
-            self.long_wait = result.set_long_wait
+        iteration_id = uuid4().hex
+        self._last_pre_trade_reason = None
+        journal = getattr(self, "operational_journal", None)
+        journal_scope = (
+            journal.bind(iteration_id=iteration_id, workflow="runtime_step")
+            if journal is not None
+            else nullcontext()
+        )
+        with journal_scope:
+            if journal is not None:
+                journal.append(
+                    "runtime_iteration_started",
+                    {"iteration_id": iteration_id},
+                    event_key=f"iteration:{iteration_id}:started",
+                )
+            try:
+                guard = getattr(self, "action_guard", None)
+                if guard is None:
+                    result = self._run_guarded_step()
+                else:
+                    with guard.hold():
+                        guard.ensure_clear()
+                        result = self._run_guarded_step()
+                        guard.ensure_clear()
+            except BaseException as error:
+                if journal is not None:
+                    journal.append(
+                        "runtime_iteration_finished",
+                        {
+                            "iteration_id": iteration_id,
+                            "status": "failed",
+                            "error_type": type(error).__name__,
+                        },
+                        event_key=f"iteration:{iteration_id}:finished",
+                    )
+                raise
+            if result.set_long_wait is not None:
+                self.long_wait = result.set_long_wait
+            if journal is not None:
+                journal.append(
+                    "runtime_iteration_finished",
+                    {
+                        "iteration_id": iteration_id,
+                        "status": "completed",
+                        "action": result.action,
+                        "reason": (
+                            self._last_pre_trade_reason
+                            if result.action == "stopped_in_pretrade"
+                            else result.reason
+                        ),
+                        "set_long_wait": result.set_long_wait,
+                    },
+                    event_key=f"iteration:{iteration_id}:finished",
+                )
+            return result
 
     def _run_guarded_step(self):
         return self._get_trading_step_orchestrator().run(
@@ -355,7 +417,25 @@ class ArbBot:
                 0.05,
             ),
         )
-        return self._get_trade_plan_orchestrator().build_plan(planning_input)
+        decision = self._get_trade_plan_orchestrator().build_plan(planning_input)
+        operational_journal = getattr(self, "operational_journal", None)
+        if operational_journal is not None:
+            if not decision.attempt_id:
+                raise ValueError("Trade plan must provide attempt_id for durable journaling")
+            operational_journal.append(
+                "trade_plan_recorded",
+                {
+                    "accepted": decision.accepted,
+                    "skip_reason": decision.skip_reason,
+                    "planning_elapsed_ms": decision.planning_elapsed_ms,
+                    "market": decision.market,
+                    "simulation": decision.simulation,
+                },
+                event_key=f"trade:{decision.attempt_id}:plan",
+                attempt_id=decision.attempt_id,
+                workflow="trade_planning",
+            )
+        return decision
 
     def execute_trade(self, plan: TradePlanDecision):
         if plan.simulation is None:
@@ -379,7 +459,47 @@ class ArbBot:
             modeled_paired_returned=plan.simulation.modeled_paired_returned,
             sell_route=plan.simulation.sell_route,
         )
-        result = self._get_trade_execution_orchestrator().run(execution_input)
+        journal = getattr(self, "operational_journal", None)
+        journal_scope = (
+            journal.bind(attempt_id=plan.attempt_id, workflow="trade")
+            if journal is not None
+            else nullcontext()
+        )
+        with journal_scope:
+            if journal is not None:
+                journal.append(
+                    "trade_execution_started",
+                    {"execution_input": execution_input},
+                    event_key=f"trade:{plan.attempt_id}:execution_started",
+                    attempt_id=plan.attempt_id,
+                )
+            try:
+                result = self._get_trade_execution_orchestrator().run(execution_input)
+            except BaseException as error:
+                if journal is not None:
+                    journal.append(
+                        "trade_execution_finished",
+                        {
+                            "status": "failed",
+                            "reason": "unhandled_exception",
+                            "error_type": type(error).__name__,
+                        },
+                        event_key=f"trade:{plan.attempt_id}:execution_finished",
+                        attempt_id=plan.attempt_id,
+                    )
+                raise
+            if journal is not None:
+                journal.append(
+                    "trade_execution_finished",
+                    {
+                        "status": result.action,
+                        "reason": result.reason,
+                        "new_balance_state": result.new_balance_state,
+                        "new_no_wait": result.new_no_wait,
+                    },
+                    event_key=f"trade:{plan.attempt_id}:execution_finished",
+                    attempt_id=plan.attempt_id,
+                )
         if result.new_balance_state is not None:
             self.balance_state = result.new_balance_state
         if result.new_no_wait is not None:
@@ -638,6 +758,7 @@ class ArbBot:
         self.first_step = result.first_step
         self.last_vol = result.last_vol
         self.last_twap = result.last_twap
+        self._last_volatility_gate_reason = result.reason
         return result.should_skip
 
     def _get_volatility_gate_orchestrator(self) -> VolatilityGateOrchestrator:
@@ -706,9 +827,22 @@ class ArbBot:
 
     def pre_trade_things(self):
         if self._run_orphan_spot_cleanup():
+            result = getattr(self, "_last_orphan_spot_cleanup_result", None)
+            self._last_pre_trade_reason = (
+                f"orphan_spot_cleanup:{result.action}:{result.reason}"
+                if result is not None
+                else "orphan_spot_cleanup"
+            )
             return True
         result = self._get_pre_trade_orchestrator().run()
         self.balance_state = result.balance_state
+        reason = getattr(result, "reason", None)
+        if reason == "volatility_gate":
+            reason = (
+                "volatility_gate:"
+                f"{getattr(self, '_last_volatility_gate_reason', 'unknown')}"
+            )
+        self._last_pre_trade_reason = reason
         return result.should_stop
 
     def _run_orphan_spot_cleanup(self) -> bool:
@@ -718,6 +852,7 @@ class ArbBot:
             return False
 
         result = self._get_orphan_spot_cleanup_orchestrator().run(enabled=enabled)
+        self._last_orphan_spot_cleanup_result = result
         if result.set_short_wait is not None:
             self.short_wait = result.set_short_wait
         if result.set_long_wait is not None:
@@ -1061,6 +1196,7 @@ class ArbBot:
             service = SharedDepositRatioCheckLogger(
                 symbol=self.config.symbol,
                 threshold=None,
+                operational_journal=getattr(self, "operational_journal", None),
             )
             self.deposit_ratio_check_logger = service
         return service

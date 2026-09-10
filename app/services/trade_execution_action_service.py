@@ -9,11 +9,20 @@ from domain.models.exchange import SellExecutionResult, SellRoutePlan
 
 
 class TradeExecutionActionService:
-    def __init__(self, *, rpc, exchange, sell_plan_executor, trade_logger):
+    def __init__(
+        self,
+        *,
+        rpc,
+        exchange,
+        sell_plan_executor,
+        trade_logger,
+        operational_journal=None,
+    ):
         self.rpc = rpc
         self.exchange = exchange
         self.sell_plan_executor = sell_plan_executor
         self.trade_logger = trade_logger
+        self.operational_journal = operational_journal
 
     def execute_chain_and_sell(
         self,
@@ -73,6 +82,32 @@ class TradeExecutionActionService:
             twap=twap,
             balance_snapshot=balance_snapshot,
         )
+        trade_record = getattr(self.trade_logger, "last_trade_record", None)
+        if self.operational_journal is not None:
+            if not isinstance(trade_record, dict):
+                raise ValueError("Trade logger did not produce a structured accounting record")
+            actual_paired = (
+                float(trade_info.paired_returned)
+                / 10**self.rpc.paired_token_decimals
+            )
+            self.operational_journal.append(
+                "trade_accounting_recorded",
+                {
+                    **trade_record,
+                    "expected_cash_pnl_usd": expected_cash_pnl_usd,
+                    "expected_score_after_risk_usd": expected_score_after_risk_usd,
+                    "modeled_paired_returned": modeled_paired_returned,
+                    "actual_paired_returned": actual_paired,
+                    "action_elapsed_ms": action_elapsed_ms,
+                    "balance_snapshot": balance_snapshot,
+                    "intermediate_residuals": getattr(
+                        sell_order, "intermediate_residuals", ()
+                    ),
+                },
+                event_key=f"trade:{attempt_id}:accounting",
+                attempt_id=attempt_id,
+                workflow="trade",
+            )
         actual_pnl = getattr(self.trade_logger, "last_pnl_after_costs", None)
         if actual_pnl is not None:
             logger.info(

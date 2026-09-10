@@ -17,19 +17,29 @@ from app.ports.action_guard import ActionBlockedError, ActionBusyError
 
 
 class FileActionGuard:
-    def __init__(self, path):
+    def __init__(self, path, *, journal=None):
         self.path = Path(path)
         if not self.path.is_absolute() or not self.path.parent.is_dir():
             raise ValueError("ACTION_STATE_PATH must be absolute with an existing persistent parent directory")
         self._lease = None
         self._lease_depth = 0
+        self.journal = journal
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *, journal=None):
         path = os.environ.get("ACTION_STATE_PATH")
         if not path:
             raise ValueError("ACTION_STATE_PATH is required; configure a shared persistent action-state file")
-        return cls(path)
+        return cls(path, journal=journal)
+
+    def _record_action_event(self, event_type, operation_id, payload, event_key):
+        if self.journal is not None:
+            self.journal.append(
+                event_type,
+                payload,
+                event_key=event_key,
+                operation_id=operation_id,
+            )
 
     def _acquire(self):
         if self._lease is not None:
@@ -127,13 +137,48 @@ class FileActionGuard:
         self._acquire()
         try:
             self._require_clear()
+            self._record_action_event(
+                "capital_action_intent",
+                operation_id,
+                {"kind": kind, "details": details},
+                f"action:{operation_id}:intent",
+            )
             self._write(self.path, {
                 "version": 1, "kind": kind, "operation_id": operation_id,
                 "created_at": datetime.now(timezone.utc).isoformat(), "details": details,
             })
+            self._record_action_event(
+                "capital_action_ready",
+                operation_id,
+                {"kind": kind, "details": details},
+                f"action:{operation_id}:ready",
+            )
         except BaseException:
             self.release()
             raise
+
+    def _require_pending_identity(self, operation_id):
+        record = self.pending()
+        if record is None or record["operation_id"] != operation_id:
+            raise ActionBlockedError("Action identity changed; refusing to update state")
+        return record
+
+    def observe(self, operation_id, status, details=None):
+        if self._lease is None or self._lease_depth < 1:
+            raise ActionBlockedError("Cannot observe an action without its live lock")
+        if not isinstance(status, str) or not status:
+            raise ValueError("Action observation status is required")
+        record = self._require_pending_identity(operation_id)
+        self._record_action_event(
+            "capital_action_observed",
+            operation_id,
+            {
+                "kind": record["kind"],
+                "status": status,
+                "details": details or {},
+            },
+            f"action:{operation_id}:observed:{status}",
+        )
 
     def _remove(self, operation_id):
         record = self.pending()
@@ -145,16 +190,27 @@ class FileActionGuard:
         except OSError as error:
             raise ActionBlockedError(f"Cannot clear confirmed action: {self.path}") from error
 
-    def complete(self, operation_id):
+    def complete(self, operation_id, *, status="confirmed", details=None):
         if self._lease is None or self._lease_depth < 1:
             raise ActionBlockedError("Cannot complete an action without its live lock")
+        record = self._require_pending_identity(operation_id)
+        self._record_action_event(
+            "capital_action_completed",
+            operation_id,
+            {
+                "kind": record["kind"],
+                "status": status,
+                "details": details or {},
+            },
+            f"action:{operation_id}:completed",
+        )
         self._remove(operation_id)
 
-    def confirm(self, operation_id):
+    def confirm(self, operation_id, *, status="confirmed", details=None):
         """Clear an externally confirmed action after its original call returned."""
         self._acquire()
         try:
-            self._remove(operation_id)
+            self.complete(operation_id, status=status, details=details)
         finally:
             self.release()
 
@@ -171,6 +227,12 @@ class FileActionGuard:
                 "action": record, "note": note,
                 "resolved_at": datetime.now(timezone.utc).isoformat(),
             })
+            self._record_action_event(
+                "capital_action_resolved",
+                operation_id,
+                {"kind": record["kind"], "status": "operator_resolved", "note": note},
+                f"action:{operation_id}:resolved",
+            )
             self._remove(operation_id)
         finally:
             self.release()

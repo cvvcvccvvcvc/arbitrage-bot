@@ -35,24 +35,39 @@ class EvmTxSender:
 
     def wait_for_inclusion(self, tx_hash, timeout=600, poll=0.5):
         start = self.time_fn()
+        confirmed_receipt = None
 
         try:
-            while self.time_fn() - start < timeout:
-                try:
-                    logger.debug("Waiting for TX inclusion")
-                    receipt = self.w3.eth.get_transaction_receipt(tx_hash)
-                except Exception:
-                    receipt = None
-                if receipt and receipt.blockNumber is not None:
-                    if self._pending_hash is not None:
-                        if receipt.transactionHash != self._pending_hash or receipt.status not in (0, 1):
-                            raise ActionBlockedError("Receipt does not confirm the pending transaction identity/status")
-                        self.action_guard.complete("0x" + self._pending_hash.hex())
-                    return receipt
-                elapsed = self.time_fn() - start
-                poll_interval = poll if elapsed < 4 else max(poll, 2)
-                self.sleep_fn(poll_interval)
-            raise TimeoutError(f"TX not included in block: {tx_hash.hex()}")
+            try:
+                while self.time_fn() - start < timeout:
+                    try:
+                        logger.debug("Waiting for TX inclusion")
+                        receipt = self.w3.eth.get_transaction_receipt(tx_hash)
+                    except Exception:
+                        receipt = None
+                    if receipt and receipt.blockNumber is not None:
+                        confirmed_receipt = receipt
+                        if self._pending_hash is not None:
+                            if receipt.transactionHash != self._pending_hash or receipt.status not in (0, 1):
+                                raise ActionBlockedError("Receipt does not confirm the pending transaction identity/status")
+                            self.action_guard.complete(
+                                "0x" + self._pending_hash.hex(),
+                                status="included_success" if receipt.status == 1 else "included_revert",
+                                details={"receipt": receipt},
+                            )
+                        return receipt
+                    elapsed = self.time_fn() - start
+                    poll_interval = poll if elapsed < 4 else max(poll, 2)
+                    self.sleep_fn(poll_interval)
+                raise TimeoutError(f"TX not included in block: {tx_hash.hex()}")
+            except BaseException as error:
+                if self._pending_hash is not None and confirmed_receipt is None:
+                    self.action_guard.observe(
+                        "0x" + self._pending_hash.hex(),
+                        "inclusion_unknown",
+                        {"error_type": type(error).__name__, "message": str(error)},
+                    )
+                raise
         finally:
             self.action_guard.release()
             self._pending_hash = None
@@ -67,13 +82,29 @@ class EvmTxSender:
         self.action_guard.begin("evm_transaction", "0x" + signed.hash.hex(), {
             "chain_id": self.chain_id, "sender": self.sender_address,
             "nonce": tx["nonce"], "to": tx.get("to"), "value": str(tx.get("value", 0)),
+            "gas": str(tx.get("gas", 0)),
+            "gas_price": str(tx.get("gasPrice", 0)),
+            "data": tx.get("data", "0x"),
         })
         self._pending_hash = signed.hash
         try:
-            return self._broadcast_signed(signed)
-        except BaseException:
-            self.action_guard.release()
-            self._pending_hash = None
+            tx_hash = self._broadcast_signed(signed)
+            self.action_guard.observe(
+                "0x" + signed.hash.hex(),
+                "submitted",
+                {"transaction_hash": "0x" + tx_hash.hex()},
+            )
+            return tx_hash
+        except BaseException as error:
+            try:
+                self.action_guard.observe(
+                    "0x" + signed.hash.hex(),
+                    "submission_unknown",
+                    {"error_type": type(error).__name__, "message": str(error)},
+                )
+            finally:
+                self.action_guard.release()
+                self._pending_hash = None
             raise
 
     def _broadcast_signed(self, signed):

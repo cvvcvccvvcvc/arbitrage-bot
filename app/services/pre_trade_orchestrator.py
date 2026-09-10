@@ -14,6 +14,7 @@ from loguru import logger
 class PreTradeOrchestrationResult:
     should_stop: bool
     balance_state: str | bool | None
+    reason: str | None
 
 
 class PreTradeOrchestrator:
@@ -52,12 +53,14 @@ class PreTradeOrchestrator:
                 return PreTradeOrchestrationResult(
                     should_stop=True,
                     balance_state=balance_state,
+                    reason=f"reset_incomplete:{balance_state}",
                 )
 
         if self.run_volatility_gate_fn():
             return PreTradeOrchestrationResult(
                 should_stop=True,
                 balance_state=balance_state,
+                reason="volatility_gate",
             )
 
         # Ratio remains observable and supplies the vault inventory used by the
@@ -68,15 +71,18 @@ class PreTradeOrchestrator:
             return PreTradeOrchestrationResult(
                 should_stop=True,
                 balance_state=self.get_balance_state_fn(),
+                reason="wallet_deposit_minimum",
             )
 
         if self.try_recover_unhealthy_balance_state_fn():
             return PreTradeOrchestrationResult(
                 should_stop=True,
                 balance_state=self.get_balance_state_fn(),
+                reason="unhealthy_balance_recovery",
             )
 
         return PreTradeOrchestrationResult(
             should_stop=False,
             balance_state=self.get_balance_state_fn(),
+            reason=None,
         )

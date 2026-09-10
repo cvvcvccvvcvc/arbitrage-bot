@@ -270,6 +270,9 @@ def test_log_trade_does_not_create_csv_when_disabled(tmp_path):
 
     assert no_wait is False
     assert logger.last_gas_total_cost == pytest.approx(0.12)
+    assert logger.last_trade_record["sold_amount"] == 10.0
+    assert logger.last_trade_record["received_asset"] == "USDT"
+    assert logger.last_trade_record["pnl_after_costs"] == pytest.approx(-0.12)
     assert not (tmp_path / "trades.csv").exists()
 
 

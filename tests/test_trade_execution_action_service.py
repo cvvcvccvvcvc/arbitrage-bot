@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import sqlite3
 
+from adapters.persistence.operational_journal import SqliteOperationalJournal
+from app.models.trade_runtime import BalanceSnapshot
 from app.services.trade_execution_action_service import TradeExecutionActionService
 from domain.models.exchange import SellRouteLeg, SellRoutePlan
 
@@ -123,6 +126,66 @@ def test_log_trade_delegates_to_trade_logger():
         twap=2.0,
         balance_snapshot=snapshot,
     )
+
+
+def test_log_trade_records_structured_accounting_in_operational_journal(tmp_path):
+    journal_path = tmp_path / "operational.sqlite3"
+    journal = SqliteOperationalJournal(
+        journal_path,
+        run_id="run-1",
+        symbol="SUSDC",
+    )
+    trade_logger = SimpleNamespace(
+        log_trade=MagicMock(return_value=True),
+        last_pnl_after_costs=0.7,
+        last_trade_record={
+            "sold_amount": 10.0,
+            "received_amount": 20.0,
+            "sold_asset": "S",
+            "received_asset": "USDC",
+            "gas_total_cost": 0.1,
+            "exchange_fee_usd": 0.2,
+            "pnl_after_costs": 0.7,
+            "exchange_fees": '[{"asset":"BNB","amount":0.001}]',
+        },
+    )
+    service = TradeExecutionActionService(
+        rpc=SimpleNamespace(paired_token_decimals=18),
+        exchange=SimpleNamespace(),
+        sell_plan_executor=SimpleNamespace(),
+        trade_logger=trade_logger,
+        operational_journal=journal,
+    )
+
+    with journal.bind(attempt_id="attempt-1", workflow="trade"):
+        service.log_trade(
+            deposit_amount=100.0,
+            sell_order=SimpleNamespace(intermediate_residuals=()),
+            trade_info=SimpleNamespace(paired_returned=10 * 10**18),
+            expected_discrepancy_pct=0.5,
+            volatility=1.0,
+            twap=2.0,
+            balance_snapshot=BalanceSnapshot(0.0, 0.0, 0.0, 0.0),
+            attempt_id="attempt-1",
+            expected_cash_pnl_usd=0.9,
+            expected_score_after_risk_usd=0.8,
+            modeled_paired_returned=9.9,
+            action_elapsed_ms=123.0,
+        )
+
+    connection = sqlite3.connect(journal_path)
+    try:
+        row = connection.execute(
+            """
+            SELECT attempt_id, event_type,
+                   json_extract(payload_json, '$.pnl_after_costs'),
+                   json_extract(payload_json, '$.expected_cash_pnl_usd')
+            FROM journal_events
+            """
+        ).fetchone()
+    finally:
+        connection.close()
+    assert row == ("attempt-1", "trade_accounting_recorded", 0.7, 0.9)
 
 
 def test_collect_balance_snapshot_refreshes_caches_and_returns_snapshot():
