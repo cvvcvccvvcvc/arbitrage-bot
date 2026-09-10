@@ -42,8 +42,10 @@ token routing as safety-critical.
    failure being prevented and the test boundary that can observe it. Add the
    narrowest realistic evidence, run the focused checks, then `pytest tests/`.
    Report missing evidence; a passing unit suite alone is not release approval.
-5. Update the owning document when an interface, workflow, configuration, or
-   operator action changes.
+5. Documentation is part of the same change. For every significant
+   architecture or workflow/process change, update the owning document before
+   moving on; never defer it to a later cleanup. Also update the owner for any
+   changed interface, configuration, or operator action.
 6. Review the final diff for duplicate logic, stale docs, unnecessary branches,
    and unrelated files.
 7. Keep generated files, logs, runtime state, datasets, and reports out of Git.

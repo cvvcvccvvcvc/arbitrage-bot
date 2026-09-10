@@ -324,8 +324,8 @@ bot is live; monitor event age and storage growth.
   [capital manager](../../capital-manager/docs/capital-policy-contract.md) owns
   publication and schema.
 - **Deposit ratios:** logging failure warns but does not stop trading; monitor
-  `vault_observation_recorded` freshness. JSONL remains the capital-manager
-  compatibility feed during migration.
+  `vault_observation_recorded` freshness. JSONL is a temporary compatibility
+  and research output; the current capital manager does not consume it.
 - **Operational journal:** startup requires an accessible SQLite file on the
   persistent local mount. Runtime writes use short, fully synced transactions.
   A failed critical action-history write prevents submission or retains the
