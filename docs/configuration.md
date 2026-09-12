@@ -204,7 +204,7 @@ loader.
 | `min_deposit_wallet_to_rebalance` | deposit-token units | reserve-state threshold used before rebalance |
 | `wrapped_native_deposit` | boolean, default `false` | enables native/wrapped synchronization for a native deposit asset |
 | `native_gas_reserve` | native-token units, default `0.0` | amount preserved for transaction gas |
-| `exchange_deposit_token_reserve` | deposit-token units, default `0.0` | amount preserved on Binance during capital movement |
+| `exchange_deposit_token_reserve` | deposit-token units, default `0.0` | amount preserved on Binance during capital movement; configure it above the active network withdrawal fee when a flow can otherwise drain the free balance |
 
 `max_deposit_amnt` is not the simulated test amount and does not cap
 `TradePlanOrchestrator` directly. The current in-memory target starts at this

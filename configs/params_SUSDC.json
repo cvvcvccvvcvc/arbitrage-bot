@@ -18,6 +18,7 @@
   "vol_window_seconds": 600,
   "max_deposit_amnt": 1000,
   "capital_sync_deadband_usd": 495.0,
+  "exchange_deposit_token_reserve": 0.1,
   "enable_deposit_ratio_check_logging": true,
   "symbol": "SUSDC",
   "main_pair": "SUSDC",

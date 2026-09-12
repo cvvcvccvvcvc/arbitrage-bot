@@ -83,8 +83,11 @@ as a successful hedge.
 
 `get_balance()` returns free spot balance or the configured futures position.
 For deposit spot, `exchange_deposit_token_reserve` is subtracted and the result
-is floored at zero. `refresh_balance_cache()` updates the three cached values
-used for reporting and post-trade snapshots.
+is floored at zero. For a pair whose capital sync can flush the exchange tail,
+this reserve must exceed the selected network's withdrawal fee; otherwise
+Binance can reject a request whose amount is below the displayed free balance
+but whose amount plus fee is not. `refresh_balance_cache()` updates the three
+cached values used for reporting and post-trade snapshots.
 
 ## Symbol metadata and order normalization
 
@@ -209,13 +212,16 @@ performed. Recovery uses the recorded identity and the
 [operator procedure](operations.md#unresolved-action-recovery).
 
 `BinanceGateway.withdraw()` similarly persists `withdrawOrderId` before the
-request. Errors and malformed responses retain it. A non-empty exchange
-withdrawal ID confirms acceptance. Ordinary calls clear the submission
-reservation at that boundary; wrapped-native BNB/ETH capital-sync and rebalance
-calls retain it until the RPC owner observes destination credit. The retained
-record blocks a fresh runtime and all monetary adapters if the process dies
-during that wait. After observed credit it is cleared before the wrap
-transaction records its own EVM identity.
+request. Malformed responses and errors with an uncertain submission outcome
+retain it. Binance wallet error `-4026` is a documented insufficient-balance
+rejection, so that specific attempt is recorded as rejected and clears the
+reservation before the error is propagated; it cannot have submitted a
+withdrawal. A non-empty exchange withdrawal ID confirms acceptance. Ordinary
+calls clear the submission reservation at that boundary; wrapped-native
+BNB/ETH capital-sync and rebalance calls retain it until the RPC owner observes
+destination credit. The retained record blocks a fresh runtime and all monetary
+adapters if the process dies during that wait. After observed credit it is
+cleared before the wrap transaction records its own EVM identity.
 
 ## Capital sync, withdrawals, and hedging
 

@@ -7,6 +7,8 @@ import json
 import requests
 from uuid import uuid4
 
+from binance.exceptions import BinanceAPIException
+
 from adapters.persistence.action_guard import FileActionGuard
 
 
@@ -152,11 +154,23 @@ class BinanceGateway:
             try:
                 result = self.client.withdraw(**parameters)
             except Exception as error:
-                self.action_guard.observe(
-                    operation_id,
-                    "submission_unknown",
-                    {"error_type": type(error).__name__, "message": str(error)},
-                )
+                error_details = {
+                    "error_type": type(error).__name__,
+                    "message": str(error),
+                }
+                if isinstance(error, BinanceAPIException) and error.code == -4026:
+                    error_details["code"] = error.code
+                    self.action_guard.complete(
+                        operation_id,
+                        status="rejected",
+                        details=error_details,
+                    )
+                else:
+                    self.action_guard.observe(
+                        operation_id,
+                        "submission_unknown",
+                        error_details,
+                    )
                 raise
             if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
                 self.action_guard.observe(

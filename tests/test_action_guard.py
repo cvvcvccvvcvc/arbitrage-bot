@@ -152,7 +152,10 @@ def test_lost_withdrawal_response_preserves_request_identity_and_blocks_orders(m
         calls.append(request)
         fields = parse_qs(request.body)
         assert request.url.endswith("/sapi/v1/capital/withdraw/apply")
-        assert FileActionGuard.from_env().pending()["operation_id"] == fields["withdrawOrderId"][0]
+        assert (
+            FileActionGuard.from_env().pending()["operation_id"]
+            == fields["withdrawOrderId"][0]
+        )
         raise requests.Timeout("Withdrawal accepted; response lost")
 
     monkeypatch.setattr(requests.Session, "send", transport)
@@ -162,6 +165,37 @@ def test_lost_withdrawal_response_preserves_request_identity_and_blocks_orders(m
             BinanceGateway(client).withdraw(coin="USDC", address="0xabc", amount=20, network="BSC")
         with pytest.raises(ActionBlockedError):
             BinanceOrderExecutor(client).execute_market_order(ORDER)
+        assert len(calls) == 1
+    finally:
+        client.close_connection()
+
+
+def test_confirmed_withdrawal_rejection_clears_guard(monkeypatch):
+    calls = []
+
+    def transport(_session, request, **kwargs):
+        calls.append(request)
+        fields = parse_qs(request.body)
+        assert request.url.endswith("/sapi/v1/capital/withdraw/apply")
+        assert FileActionGuard.from_env().pending()["operation_id"] == fields["withdrawOrderId"][0]
+        return _response(
+            request,
+            {"code": -4026, "msg": "User has insufficient balance"},
+            400,
+        )
+
+    monkeypatch.setattr(requests.Session, "send", transport)
+    client = Client("test-key", "test-secret", ping=False)
+    try:
+        with pytest.raises(BinanceAPIException) as raised:
+            BinanceGateway(client).withdraw(
+                coin="USDC",
+                address="0xabc",
+                amount=20,
+                network="BSC",
+            )
+        assert raised.value.code == -4026
+        assert FileActionGuard.from_env().pending() is None
         assert len(calls) == 1
     finally:
         client.close_connection()
