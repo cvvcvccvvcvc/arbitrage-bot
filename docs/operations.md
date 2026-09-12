@@ -255,7 +255,7 @@ Start one pair with explicit mounts and restart policy:
 ```bash
 docker run -d \
   --name arbitrage-THEUSDT \
-  --restart unless-stopped \
+  --restart on-failure:5 \
   --dns 1.1.1.1 \
   --dns 8.8.8.8 \
   --dns-opt timeout:1 \
@@ -269,6 +269,12 @@ docker run -d \
   -v /srv/arbitrage/trade_logs:/app/trade_logs \
   arbitrage-bot:<git-sha>
 ```
+
+The retry limit prevents a durable action barrier or invalid startup state from
+creating an unbounded restart storm. After the fifth consecutive failure the
+container remains stopped for inspection; monitoring must alert on both that
+state and a non-empty action-state file. A deliberate `docker stop` is not a
+failure and does not consume the retry budget.
 
 The DNS options are part of the latency boundary: Python HTTP timeouts do not
 reliably interrupt a blocked system resolver. Keep at least two reachable DNS
@@ -372,10 +378,12 @@ reviewed policy. Code rollback cannot undo submitted external actions.
 
 ## Unresolved action recovery
 
-`ACTION_STATE_PATH` is mandatory in this version. For the container command
-above, `/shared/pending_action.json` maps to
-`/srv/arbitrage/shared/pending_action.json` on the host. The directory must be
-persistent, writable and shared by every bot using the same account/wallet.
+`ACTION_STATE_PATH` is mandatory in this version. In the live SUSDC deployment,
+`/shared/pending_action.json` maps to
+`/var/lib/arbitrage/susdc/pending_action.json` on the host. A deployment using
+the generic lifecycle example above maps it to
+`/srv/arbitrage/shared/pending_action.json`. The directory must be persistent,
+writable and shared by every bot using the same account/wallet.
 Use a local filesystem supporting POSIX locks and file/directory sync; an
 ephemeral container layer or a network filesystem is not this contract.
 
@@ -392,7 +400,7 @@ Use the matching source checkout on the host; `scripts/` is excluded from the
 production image. Inspection does not clear state:
 
 ```bash
-python scripts/action_state.py --path /srv/arbitrage/shared/pending_action.json status
+python scripts/action_state.py --path /var/lib/arbitrage/susdc/pending_action.json status
 ```
 
 Before resolving, stop **all** bots sharing the file, including their restart
@@ -411,9 +419,9 @@ loops. Reconcile the recorded operation:
 Record the verified outcome before permitting a deliberate restart:
 
 ```bash
-python scripts/action_state.py --path /srv/arbitrage/shared/pending_action.json resolve \
-  --journal-path /srv/arbitrage/shared/operational_journal.sqlite3 \
-  --symbol THEUSDT \
+python scripts/action_state.py --path /var/lib/arbitrage/susdc/pending_action.json resolve \
+  --journal-path /var/lib/arbitrage/susdc/operational_journal.sqlite3 \
+  --symbol SUSDC \
   --operation-id '<recorded-id>' --confirm-stopped \
   --note '<verified order/receipt, fills and resulting inventory>'
 ```

@@ -32,6 +32,36 @@ class EvmTxSender:
         self.time_fn = time_fn
         self.action_guard = action_guard or FileActionGuard.from_env()
         self._pending_hash = None
+        self._pending_nonce = None
+        self._confirmed_next_nonce = None
+
+    def next_nonce(self) -> int:
+        """Return a nonce that never regresses behind this sender's receipts.
+
+        RPC endpoints can briefly disagree immediately after inclusion. The
+        sender's own confirmed receipt is stronger evidence than a later stale
+        ``eth_getTransactionCount(..., "pending")`` response.
+        """
+        rpc_nonce = int(
+            self.w3.eth.get_transaction_count(self.sender_address, "pending")
+        )
+        if rpc_nonce < 0:
+            raise ValueError(f"RPC returned a negative transaction nonce: {rpc_nonce}")
+        if self._confirmed_next_nonce is None or rpc_nonce >= self._confirmed_next_nonce:
+            return rpc_nonce
+
+        logger.warning(
+            "[RPC] stale transaction count ignored "
+            f"rpc_nonce={rpc_nonce} confirmed_next_nonce={self._confirmed_next_nonce}"
+        )
+        return self._confirmed_next_nonce
+
+    def _mark_nonce_consumed(self, nonce: int) -> None:
+        next_nonce = int(nonce) + 1
+        if self._confirmed_next_nonce is None:
+            self._confirmed_next_nonce = next_nonce
+        else:
+            self._confirmed_next_nonce = max(self._confirmed_next_nonce, next_nonce)
 
     def wait_for_inclusion(self, tx_hash, timeout=600, poll=0.5):
         start = self.time_fn()
@@ -50,6 +80,11 @@ class EvmTxSender:
                         if self._pending_hash is not None:
                             if receipt.transactionHash != self._pending_hash or receipt.status not in (0, 1):
                                 raise ActionBlockedError("Receipt does not confirm the pending transaction identity/status")
+                            if self._pending_nonce is None:
+                                raise ActionBlockedError(
+                                    "Pending transaction nonce is unavailable after inclusion"
+                                )
+                            self._mark_nonce_consumed(self._pending_nonce)
                             self.action_guard.complete(
                                 "0x" + self._pending_hash.hex(),
                                 status="included_success" if receipt.status == 1 else "included_revert",
@@ -71,6 +106,7 @@ class EvmTxSender:
         finally:
             self.action_guard.release()
             self._pending_hash = None
+            self._pending_nonce = None
 
     def send_with_nonce_retry(self, tx):
         """Keep the existing entry point, but never resend at a new nonce.
@@ -87,6 +123,7 @@ class EvmTxSender:
             "data": tx.get("data", "0x"),
         })
         self._pending_hash = signed.hash
+        self._pending_nonce = int(tx["nonce"])
         try:
             tx_hash = self._broadcast_signed(signed)
             self.action_guard.observe(
@@ -105,6 +142,7 @@ class EvmTxSender:
             finally:
                 self.action_guard.release()
                 self._pending_hash = None
+                self._pending_nonce = None
             raise
 
     def _broadcast_signed(self, signed):
@@ -146,12 +184,14 @@ class EvmTxSender:
     def build_sign_send(self, func_tx, *, tx_overrides=None):
         tx_dict = {
             "from": self.sender_address,
-            "nonce": self.w3.eth.get_transaction_count(self.sender_address, "pending"),
+            "nonce": self.next_nonce(),
             "value": 0,
             "chainId": self.chain_id,
             "gasPrice": self.w3.eth.generate_gas_price() or self.w3.eth.gas_price,
         }
         if tx_overrides:
+            if "nonce" in tx_overrides:
+                raise ValueError("Transaction nonce is owned by EvmTxSender")
             tx_dict.update(tx_overrides)
 
         panic_0x11_attempts = 3

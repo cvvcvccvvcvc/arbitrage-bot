@@ -153,7 +153,8 @@ simulation compatibility change, not only an address edit.
 
 `EvmTxSender` centralizes this sequence:
 
-1. get the pending nonce;
+1. get the pending nonce, but never go below the next nonce established by a
+   receipt already confirmed by this sender;
 2. fetch gas price and build transaction parameters;
 3. build the transaction once and reuse Web3's included gas estimate;
 4. apply a `1.5x` gas-limit multiplier;
@@ -174,12 +175,18 @@ Failure rules:
   second transaction for the same invocation;
 - an `already known` response is treated as evidence of broadcast, then the
   mempool/receipt path continues;
+- a matching receipt with status 0 or 1 consumes its nonce. The shared sender
+  advances an in-process monotonic floor before clearing the durable action;
+  if a later RPC response regresses below that floor, it is logged and ignored.
+  This protects sequential vault, approval, wrap and wallet-transfer actions
+  from briefly inconsistent failover RPC backends;
 - inclusion polling is bounded, with a 600-second default timeout; it polls at
   0.5 seconds for the first four seconds, then backs off to two seconds;
 - a receipt with failed status is an error, not success.
 
 Executors use this sender unless a use case has distinct documented semantics
-and tests.
+and tests. A fresh process still initializes from RPC state; an unresolved
+action remains the cross-process safety barrier and requires reconciliation.
 
 `send_with_nonce_retry()` retains its existing name for callers, but no longer
 retries with a refreshed nonce. A lookup timeout or a transaction not visible to

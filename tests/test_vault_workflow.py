@@ -79,7 +79,10 @@ class _VaultTransport:
                 result = hex(1_000_000_000)
             elif method == "eth_getTransactionCount":
                 assert params == [self.config.MY_ADDRESS, "pending"]
-                result = hex(11 + len(self.sent))
+                if self.failure == "stale_nonce_after_confirmed_deposit" and self.sent:
+                    result = hex(11)
+                else:
+                    result = hex(11 + len(self.sent))
             elif method == "eth_estimateGas":
                 result = hex(100_000)
             elif method == "eth_call":
@@ -144,7 +147,14 @@ class _VaultTransport:
             assert data[:4] == _selector("withdraw(uint256,address)")
             name, args = "withdraw", decode(["uint256", "address"], data[4:])
         tx_hash = Web3.to_hex(Web3.keccak(raw))
-        self.sent.append({"name": name, "args": args, "hash": tx_hash, "at": self.now, "applied": False})
+        self.sent.append({
+            "name": name,
+            "args": args,
+            "hash": tx_hash,
+            "nonce": int.from_bytes(nonce, "big"),
+            "at": self.now,
+            "applied": False,
+        })
         return tx_hash
 
     def receipt(self, tx_hash):
@@ -304,6 +314,16 @@ def test_vault_cycle_uses_confirmed_events_without_balance_reads(vault, token0):
     ]
     assert transport.sent[1]["at"] == 2
     assert transport.now == 4
+
+
+def test_vault_cycle_never_reuses_confirmed_nonce_when_rpc_pending_state_lags(vault):
+    rpc, transport = vault(failure="stale_nonce_after_confirmed_deposit")
+
+    result = rpc.trade(DEPOSIT, with_decimal=True)
+
+    assert (result.deposit_returned, result.paired_returned) == (DEPOSIT_OUT, PAIRED_OUT)
+    assert [tx["name"] for tx in transport.sent] == ["deposit", "withdraw"]
+    assert [tx["nonce"] for tx in transport.sent] == [11, 12]
 
 
 def test_vault_cycle_waits_for_balance_deltas_when_receipt_has_no_outputs(vault):

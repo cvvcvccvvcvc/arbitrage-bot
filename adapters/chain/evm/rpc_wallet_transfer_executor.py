@@ -31,7 +31,7 @@ class RpcWalletTransferExecutor:
             "from": self.MY_ADDRESS,
             "to": self.DEPOSIT_ADDRESS,
             "value": int(amount_with_decimals),
-            "nonce": self.w3.eth.get_transaction_count(self.MY_ADDRESS, "pending"),
+            "nonce": self._get_tx_sender().next_nonce(),
             "chainId": self.CHAIN_ID,
             "gasPrice": self.w3.eth.gas_price,
         }
