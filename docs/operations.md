@@ -319,10 +319,11 @@ run/iteration/ratio/trade, unfinished iterations, incomplete pre-submission
 intents, the current `ACTION_STATE_PATH` record, and ready actions without
 completion or operator resolution. A healthy database alone does not prove the
 bot is live; monitor event age and storage growth.
-On a large live journal, `health` runs `PRAGMA quick_check` over the whole file;
-its read lock can delay or fail runtime writes. Run that check with the bot
-stopped or against a snapshot. For live liveness, use bounded `iterations`
-queries, container state, and recent logs instead.
+On a large live journal in SQLite DELETE mode, `health` runs `PRAGMA quick_check`
+over the whole file, and even bounded report queries may hold a read lock long
+enough to fail runtime writes. Run journal inspection with the bot stopped or
+against a consistent offline snapshot. For live liveness, use container state,
+the action-state file, and bounded recent logs without querying the journal.
 
 ## Mutable files
 
