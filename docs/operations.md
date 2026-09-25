@@ -412,6 +412,9 @@ loops. Reconcile the recorded operation:
   final status and destination credit or rejection, and reconcile both balances.
   For a wrapped-native withdrawal retained after acceptance, confirm the native
   wallet increase and whether it was already wrapped before resolving.
+  For the previously unrecognized `[RW00441]` pending-deposit refusal, verify
+  that exact withdrawal was not accepted before resolving an old guard. New code
+  records this refusal as rejected and waits 120 seconds before another request.
 - `evm_transaction`: check the exact signed hash on the recorded chain, its
   receipt/status and wallet/LP effects. A missing lookup or RPC timeout is not
   evidence of failure; do not resolve while the outcome remains uncertain.

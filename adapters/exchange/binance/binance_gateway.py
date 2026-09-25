@@ -5,6 +5,7 @@ Thin transport wrapper over python-binance client.
 from concurrent.futures import ThreadPoolExecutor
 import json
 import requests
+import time
 from uuid import uuid4
 
 from binance.exceptions import BinanceAPIException
@@ -12,11 +13,19 @@ from binance.exceptions import BinanceAPIException
 from adapters.persistence.action_guard import FileActionGuard
 
 
+WITHDRAWAL_RETRY_DELAY_SECONDS = 120
+
+
+class WithdrawalRetryCooldown(RuntimeError):
+    """A confirmed temporary Binance rejection deferred the next withdrawal."""
+
+
 class BinanceGateway:
     def __init__(self, client, action_guard=None):
         self.client = client
         self.action_guard = action_guard or FileActionGuard.from_env()
         self._parallel_sessions = {}
+        self._withdraw_retry_at = 0.0
 
     def get_trade_fee(self, symbol):
         return self.client.get_trade_fee(symbol=symbol)
@@ -147,6 +156,12 @@ class BinanceGateway:
         network,
         retain_until_destination=False,
     ):
+        retry_after = self._withdraw_retry_at - time.monotonic()
+        if retry_after > 0:
+            self.action_guard.ensure_clear()
+            raise WithdrawalRetryCooldown(
+                f"Binance withdrawal cooldown: retry in {retry_after:.0f}s after pending-deposit rejection"
+            )
         operation_id = "arb-" + uuid4().hex
         parameters = dict(coin=coin, address=address, amount=amount, network=network, withdrawOrderId=operation_id)
         self.action_guard.begin("binance_withdrawal", operation_id, parameters)
@@ -158,13 +173,22 @@ class BinanceGateway:
                     "error_type": type(error).__name__,
                     "message": str(error),
                 }
-                if isinstance(error, BinanceAPIException) and error.code == -4026:
+                pending_deposit_rejection = (
+                    isinstance(error, BinanceAPIException)
+                    and error.code == -9000
+                    and error.message.startswith("[RW00441]")
+                )
+                if isinstance(error, BinanceAPIException) and (
+                    error.code == -4026 or pending_deposit_rejection
+                ):
                     error_details["code"] = error.code
                     self.action_guard.complete(
                         operation_id,
                         status="rejected",
                         details=error_details,
                     )
+                    if pending_deposit_rejection:
+                        self._withdraw_retry_at = time.monotonic() + WITHDRAWAL_RETRY_DELAY_SECONDS
                 else:
                     self.action_guard.observe(
                         operation_id,

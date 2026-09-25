@@ -201,6 +201,65 @@ def test_confirmed_withdrawal_rejection_clears_guard(monkeypatch):
         client.close_connection()
 
 
+def test_pending_deposit_rejection_cools_down_without_blocking_other_actions(monkeypatch):
+    calls = []
+    now = [1000.0]
+
+    def transport(_session, request, **kwargs):
+        calls.append(request)
+        if len(calls) == 1:
+            return _response(
+                request,
+                {"code": -9000, "msg": "[RW00441] Deposited funds are still being confirmed on the blockchain."},
+                400,
+            )
+        return _response(request, {"id": "withdraw-after-cooldown"})
+
+    monkeypatch.setattr(requests.Session, "send", transport)
+    monkeypatch.setattr("time.monotonic", lambda: now[0])
+    client = Client("test-key", "test-secret", ping=False)
+    try:
+        gateway = BinanceGateway(client)
+        with pytest.raises(BinanceAPIException) as raised:
+            gateway.withdraw(coin="USDC", address="0xabc", amount=20, network="BSC")
+        assert raised.value.code == -9000
+        assert FileActionGuard.from_env().pending() is None
+        other_action = FileActionGuard.from_env()
+        other_action.begin("binance_order", "unrelated-order", {})
+        other_action.complete("unrelated-order")
+        other_action.release()
+        with pytest.raises(RuntimeError, match="cooldown"):
+            gateway.withdraw(coin="USDC", address="0xabc", amount=20, network="BSC")
+        assert len(calls) == 1
+        assert FileActionGuard.from_env().pending() is None
+        now[0] += 120
+        assert gateway.withdraw(coin="USDC", address="0xabc", amount=20, network="BSC")["id"] == "withdraw-after-cooldown"
+        assert len(calls) == 2
+        assert FileActionGuard.from_env().pending() is None
+    finally:
+        client.close_connection()
+
+
+def test_other_minus_9000_withdrawal_remains_unknown(monkeypatch):
+    calls = []
+
+    def transport(_session, request, **kwargs):
+        calls.append(request)
+        return _response(request, {"code": -9000, "msg": "Internal withdrawal error"}, 400)
+
+    monkeypatch.setattr(requests.Session, "send", transport)
+    client = Client("test-key", "test-secret", ping=False)
+    try:
+        with pytest.raises(BinanceAPIException):
+            BinanceGateway(client).withdraw(coin="USDC", address="0xabc", amount=20, network="BSC")
+        assert FileActionGuard.from_env().pending() is not None
+        with pytest.raises(ActionBlockedError):
+            BinanceGateway(client).withdraw(coin="USDC", address="0xabc", amount=20, network="BSC")
+        assert len(calls) == 1
+    finally:
+        client.close_connection()
+
+
 def test_accepted_withdrawal_stays_blocked_until_destination_confirmation():
     client = SimpleNamespace(withdraw=MagicMock(return_value={"id": "withdraw-1"}))
     gateway = BinanceGateway(client)

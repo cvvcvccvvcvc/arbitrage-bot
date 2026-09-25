@@ -216,8 +216,14 @@ request. Malformed responses and errors with an uncertain submission outcome
 retain it. Binance wallet error `-4026` is a documented insufficient-balance
 rejection, so that specific attempt is recorded as rejected and clears the
 reservation before the error is propagated; it cannot have submitted a
-withdrawal. A non-empty exchange withdrawal ID confirms acceptance. Ordinary
-calls clear the submission reservation at that boundary; wrapped-native
+withdrawal. The observed Binance `-9000` response beginning `[RW00441]`
+(incoming deposit still confirming) is also an explicit rejection: the guard
+records it as rejected and defers further withdrawal requests from this runtime
+for 120 seconds. Other `-9000` messages, transport failures and malformed
+responses remain unresolved; the delay does not replace reconciliation. The
+delay is in memory, so a fresh process may receive one further explicit refusal
+before it defers again. A non-empty exchange withdrawal ID confirms acceptance.
+Ordinary calls clear the submission reservation at that boundary; wrapped-native
 BNB/ETH capital-sync and rebalance calls retain it until the RPC owner observes
 destination credit. The retained record blocks a fresh runtime and all monetary
 adapters if the process dies during that wait. After observed credit it is
